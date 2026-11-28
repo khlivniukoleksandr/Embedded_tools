@@ -12,6 +12,7 @@ from core.notifier import Notifier
 from core.styles import apply_theme
 from board_designer.page import BoardDesignerPage
 from devices.page import UsbPage
+from projects.page import BuildPage
 from firmware.esp32 import Esp32Page
 from firmware.stm32 import Stm32Page
 from serial_tools.monitor import SerialMonitorPage
@@ -23,7 +24,8 @@ from .home import HomePage
 
 NAV = [("home", "🏠", "Головна"), ("ssh", "🖥", "SSH & SFTP"), ("serial", "📟", "Serial-монітор"),
        ("esp32", "⚡", "ESP32"), ("stm32", "🔷", "STM32"), ("boards", "🧩", "Конструктор плат"),
-       ("sim", "🧪", "Симулятор"), ("tools", "🧮", "Інструменти"), ("usb", "🔌", "USB і доступ")]
+       ("sim", "🧪", "Симулятор"), ("tools", "🧮", "Інструменти"), ("build", "🛠", "Збірка"),
+       ("usb", "🔌", "USB і доступ")]
 APP_TITLE = "Embedded Dev Toolkit"
 
 
@@ -101,10 +103,11 @@ class ShellWindow(QMainWindow):
         self.boards = BoardDesignerPage()
         self.sim = SimulatorPage()
         self.usb = UsbPage()
+        self.build = BuildPage()
         self.home = HomePage(self._status)
         self.pages = {"home": self.home, "ssh": self.ssh, "serial": self.serial, "esp32": self.esp,
                       "stm32": self.stm32, "boards": self.boards, "sim": self.sim,
-                      "tools": self.tools, "usb": self.usb}
+                      "tools": self.tools, "build": self.build, "usb": self.usb}
         self._holders = {}
         for key, w in self.pages.items():
             holder = self._scroll_wrap(w) if key != "home" else w
@@ -121,6 +124,8 @@ class ShellWindow(QMainWindow):
             page.notify.connect(self.notifier.show_message)
         self.boards.open_monitor.connect(self._designer_monitor)
         self.boards.request_flash.connect(self._designer_flash)
+        self.build.request_flash.connect(self._designer_flash)
+        self.build.open_monitor.connect(self._designer_monitor)
         self.serial.notify.connect(self.notifier.show_message)
         self.serial.open_simulator.connect(lambda: self.go("sim"))
         self.sim.run_in_monitor.connect(lambda sid: (self.go("serial"), self.serial.start_simulation(sid)))

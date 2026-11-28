@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 
-from PyQt6.QtCore import QMimeData, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QMimeData, QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QDrag, QImage, QKeySequence, QPageLayout, QPageSize, QPainter, QPdfWriter, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                              QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget,
@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QColorDialog, QComboBox, QDialog
                              QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSplitter, QTableWidget,
                              QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton,
-                            ToolButton, TransparentDropDownPushButton, TransparentPushButton, TransparentToolButton,
+                            ToolButton, TransparentPushButton, TransparentToolButton,
                             FluentIcon as FIF)
 
 from core.app_paths import data_file
@@ -752,8 +752,10 @@ class BoardDesignerPage(QWidget):
 
         def btn(text, tip, fn=None, menu=None, needs_project=True):
             if menu:
-                b = TransparentDropDownPushButton(text)
-                b.setMenu(menu)
+                # DropDownPushButton з qfluentwidgets вимагає RoundMenu (падає на QMenu: немає .view),
+                # тому звичайний QMenu показуємо самі під кнопкою
+                b = TransparentPushButton(f"{text} ▾")
+                b.clicked.connect(lambda *_, b=b, m=menu: m.exec(b.mapToGlobal(QPoint(0, b.height()))))
             else:
                 b = TransparentPushButton(text)
                 b.clicked.connect(fn)

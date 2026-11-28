@@ -35,7 +35,7 @@ class SidePanel(QWidget):
         self.pages[key] = w
         self.titles[key] = text
         self.stack.addWidget(w)
-        self.seg.addItem(routeKey=key, text=text, onClick=lambda k=key: self.show_page(k))
+        self.seg.addItem(routeKey=key, text=text, onClick=lambda *_, k=key: self.show_page(k))
         if len(self.pages) == 1:
             self.seg.setCurrentItem(key)
 

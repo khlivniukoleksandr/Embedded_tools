@@ -45,3 +45,29 @@ exe = EXE(
     entitlements_file=None,
     # icon='app.ico',   # для Windows/macOS: додайте файл іконки і розкоментуйте
 )
+
+# ---- Після збірки: копія бінарника на Робочий стіл (Linux: xdg-user-dir DESKTOP, інакше ~/Desktop) ----
+import os, shutil, subprocess, sys
+def _desktop_dir():
+    try:
+        d = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if d and os.path.isdir(d) and os.path.realpath(d) != os.path.realpath(os.path.expanduser("~")):
+            return d
+    except Exception:
+        pass
+    d = os.path.join(os.path.expanduser("~"), "Desktop")
+    return d if os.path.isdir(d) else None
+
+_name = os.path.basename(exe.name)   # у PyInstaller 6 exe.name — повний шлях у dist/ (з .exe на Windows)
+_src = os.path.join(DISTPATH, _name)
+_dst_dir = _desktop_dir()
+if _dst_dir and os.path.isfile(_src):
+    _dst = os.path.join(_dst_dir, _name)
+    _tmp = _dst + ".new"
+    try:
+        # копія у тимчасовий файл + атомарна заміна: працює, навіть якщо стара версія зараз запущена
+        shutil.copy2(_src, _tmp)
+        os.replace(_tmp, _dst)
+        print(f"[main.spec] Скопійовано на Робочий стіл: {_dst}")
+    except Exception as e:
+        print(f"[main.spec] Не вдалося скопіювати на Робочий стіл: {e}")

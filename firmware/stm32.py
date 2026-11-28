@@ -88,7 +88,7 @@ class Stm32Page(QWidget):
                               ("dfu", "🔗 USB DFU", self._build_dfu())):
             self.stack.addWidget(w)
             self.seg.addItem(routeKey=key, text=title,
-                             onClick=lambda k=key: self._switch(k))
+                             onClick=lambda *_, k=key: self._switch(k))
         root.addWidget(self.seg)
 
         split = QSplitter(Qt.Orientation.Horizontal)

@@ -78,12 +78,22 @@ class PageHeader(QWidget):
         super().__init__(parent)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(2, 0, 2, 4)
-        lay.setSpacing(12)
-        ic = QLabel(icon)
-        f = ic.font()
-        f.setPointSize(22)
-        ic.setFont(f)
-        lay.addWidget(ic)
+        lay.setSpacing(14)
+        from .icons import EMOJI_TO_KEY, badge_pixmap
+        key = EMOJI_TO_KEY.get(icon.replace("\ufe0f", ""))
+        ic = QLabel()
+        if key:
+            # векторна Fluent-іконка розділу в тонованому бейджі — однаково на всіх сторінках і в навігації
+            self._badge_key = key
+            ic.setPixmap(badge_pixmap(key, 44, is_dark()))
+            ic.setFixedSize(44, 44)
+            settings.changed.connect(lambda: ic.setPixmap(badge_pixmap(key, 44, is_dark())))
+        else:
+            ic.setText(icon)
+            f = ic.font()
+            f.setPointSize(22)
+            ic.setFont(f)
+        lay.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
         col = QVBoxLayout()
         col.setSpacing(0)
         col.addWidget(TitleLabel(title))

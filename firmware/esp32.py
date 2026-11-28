@@ -306,7 +306,8 @@ class Esp32Page(QWidget):
         _sc.setWidgetResizable(True)
         _sc.setFrameShape(QFrame.Shape.NoFrame)
         _sc.setWidget(left)
-        _sc.setMinimumWidth(360)
+        _sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        _sc.setMinimumWidth(max(360, left.sizeHint().width() + 16))   # кнопки «Інших дій» не обрізаються
         split.addWidget(_sc)
 
         # ---------------- права колонка: файли + прошивка ----------------

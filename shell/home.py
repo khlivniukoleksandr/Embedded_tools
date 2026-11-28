@@ -5,57 +5,58 @@ from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollAre
 from qfluentwidgets import CaptionLabel, CheckBox, PushButton, StrongBodyLabel, SubtitleLabel, TitleLabel
 
 from core.app_settings import settings
-from core.ui import Card, card_qss, is_dark, kind_color
+from core.icons import SECTIONS, badge_pixmap
+from core.ui import Card, Chip, card_qss, is_dark, kind_color
 from serial_tools.ports import FAMILY_ICON, FAMILY_LABEL, PortRegistry, PortWatcher
 
-MODULES = [
-    ("ssh", "🖥", "SSH & SFTP", "Термінали, файли, сервіси systemd, GPIO, моніторинг груп пристроїв і метрики"),
-    ("serial", "📟", "Serial-монітор", "UART: термінал Text/HEX, живі графіки, пакети з перевіркою CRC, макроси"),
-    ("esp32", "⚡", "ESP32 / ESP8266", "Визначення чипа й flash, прошивка з build/, стирання, бекап, merge-bin"),
-    ("stm32", "🔷", "STM32", "UART-загрузчик без утиліт, ST-Link (SWD), USB DFU, верифікація, зняття захисту"),
-    ("mcu", "🧷", "Інші МК", "RP2040/RP2350 (UF2, picotool), AVR/Arduino (avrdude), Zephyr/nRF (MCUmgr), ESP OTA по Wi-Fi"),
-    ("debug", "🐞", "Налагодження", "ST-Link / CMSIS-DAP / J-Link: RTT-консоль, регістри з SVD, живі змінні з ELF, SWO"),
-    ("buses", "🧵", "Шини й адаптери", "I2C/SPI через FT232H, Bus Pirate, CH341A; SPI-flash (flashrom); логічний аналізатор"),
-    ("boards", "🧩", "Конструктор плат", "Проєкти підключень: плата, датчики, дроти між пінами, перевірка помилок, pins.h"),
-    ("sim", "🧪", "Симулятор пристроїв", "Віртуальні GPS, ELRS/CRSF, MAVLink, MSP, Modbus, CAN, свій протокол — без заліза"),
-    ("tools", "🧮", "Інструменти", "CRC, калькулятори схем, C-структури, кодування кадрів, таблиці, розмір прошивки"),
-    ("build", "🛠", "Збірка", "PlatformIO / ESP-IDF / CMake / Make: зібрати → прошити → монітор, помилки, розмір"),
-    ("iot", "📡", "IoT і мережа", "MQTT-клієнт і локальний брокер, графіки значень, BLE-сканер і GATT, mDNS-пошук"),
-    ("usb", "🔌", "USB і доступ", "Підключені USB-пристрої, драйвери, права на порти, хто тримає порт, udev-правила"),
-]
+MODULES = [(k, k, t, d) for _g, items in SECTIONS for k, _i, t, d, _c in items if k != "home"]
+
+
+def _resized(font, delta):
+    """Шрифти qfluentwidgets задані в пікселях (pointSize() = -1) — змінюємо ту одиницю, в якій заданий шрифт."""
+    if font.pointSize() > 0:
+        font.setPointSize(max(7, font.pointSize() + delta))
+    elif font.pixelSize() > 0:
+        font.setPixelSize(max(9, font.pixelSize() + delta))
+    return font
 
 
 class ModuleTile(QFrame):
+    """Плитка розділу: бейдж-іконка, назва, опис у два рядки, рядок стану."""
     clicked = pyqtSignal(str)
 
-    def __init__(self, key, icon, title, desc):
+    def __init__(self, key, _icon, title, desc):
         super().__init__()
         self.key = key
         self.setObjectName("tile")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setMinimumHeight(150)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 16, 18, 14)
-        lay.setSpacing(6)
+        self.setMinimumHeight(112)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 14, 14, 12)
+        lay.setSpacing(14)
+        self.icon = QLabel()
+        self.icon.setFixedSize(40, 40)
+        lay.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(3)
         top = QHBoxLayout()
-        ic = QLabel(icon)
-        f = ic.font()
-        f.setPointSize(26)
-        ic.setFont(f)
-        top.addWidget(ic)
+        t = StrongBodyLabel(title)
+        t.setFont(_resized(t.font(), +1))
+        top.addWidget(t)
         top.addStretch(1)
         self.badge = QLabel("")
-        top.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)
-        lay.addLayout(top)
-        lay.addWidget(SubtitleLabel(title))
+        top.addWidget(self.badge)
+        col.addLayout(top)
         d = CaptionLabel(desc)
         d.setWordWrap(True)
         d.setStyleSheet("color: gray;")
-        lay.addWidget(d)
-        lay.addStretch(1)
+        col.addWidget(d)
+        col.addStretch(1)
         self.status = QLabel("")
         self.status.setWordWrap(True)
-        lay.addWidget(self.status)
+        self.status.setFont(_resized(self.status.font(), -1))
+        col.addWidget(self.status)
+        lay.addLayout(col, 1)
         self.restyle()
 
     def restyle(self):
@@ -68,11 +69,12 @@ class ModuleTile(QFrame):
             hover = "background: #f7f9fc;"
         self.setStyleSheet(f"QFrame#tile {{ {base} border-radius: 12px; }}"
                            f"QFrame#tile:hover {{ {hover} border: 1px solid {acc}; }}")
+        self.icon.setPixmap(badge_pixmap(self.key, 40, is_dark()))
 
     def set_status(self, text, kind="dim", badge=""):
         col = kind_color(kind) or "gray"
         self.status.setText(f"<span style='color:{col}'>{text}</span>")
-        self.badge.setText(badge)
+        self.badge.setText(f"<span style='color:{kind_color('ok')}'>{badge}</span>" if badge else "")
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
@@ -107,8 +109,8 @@ class HomePage(QWidget):
         col = QVBoxLayout()
         col.setSpacing(2)
         col.addWidget(TitleLabel("Embedded Dev Toolkit"))
-        sub = CaptionLabel("SSH-доступ до пристроїв, UART, прошивка ESP32 і STM32 — в одному вікні. "
-                           "Оберіть, з чим працюємо (Ctrl+1…8 — швидке перемикання).")
+        sub = CaptionLabel("Усе для роботи з мікроконтролерами в одному вікні: зв'язок, прошивка, налагодження, "
+                           "шини й інструменти. Ctrl+1…9 — швидкий перехід між розділами.")
         sub.setStyleSheet("color: gray;")
         sub.setWordWrap(True)
         col.addWidget(sub)
@@ -118,20 +120,32 @@ class HomePage(QWidget):
         self.chk_remember.toggled.connect(lambda v: settings.put(remember_last_page=v))
         head.addWidget(self.chk_remember, 0, Qt.AlignmentFlag.AlignBottom)
         lay.addLayout(head)
+        self.summary = QHBoxLayout()
+        self.summary.setSpacing(8)
+        lay.addLayout(self.summary)
 
-        grid = QGridLayout()
-        grid.setSpacing(14)
         self.tiles = {}
-        for i, (key, icon, title, desc) in enumerate(MODULES):
-            t = ModuleTile(key, icon, title, desc)
-            t.clicked.connect(self.open_module.emit)
-            self.tiles[key] = t
-            grid.addWidget(t, i // 3, i % 3)
-        for c in range(3):
-            grid.setColumnStretch(c, 1)
-        lay.addLayout(grid)
+        for group, items in SECTIONS:
+            items = [x for x in items if x[0] != "home"]
+            if not items:
+                continue
+            cap = QLabel(group.upper())
+            cap.setStyleSheet("color: gray; font-size: 11px; font-weight: 700; letter-spacing: 1px; "
+                              "padding-top: 6px;")
+            lay.addWidget(cap)
+            grid = QGridLayout()
+            grid.setSpacing(12)
+            cols = min(4, len(items))          # повні ряди: група з 3 — три колонки, з 4 — чотири
+            for i, (key, _ic, title, desc, _col) in enumerate(items):
+                t = ModuleTile(key, key, title, desc)
+                t.clicked.connect(self.open_module.emit)
+                self.tiles[key] = t
+                grid.addWidget(t, i // cols, i % cols)
+            for c in range(cols):
+                grid.setColumnStretch(c, 1)
+            lay.addLayout(grid)
 
-        self.dev_card = Card("🔌 Підключені пристрої", "Оновлюється автоматично. Тип плати визначається за USB VID:PID "
+        self.dev_card = Card("Підключені пристрої", "Оновлюється автоматично. Тип плати визначається за USB VID:PID "
                                                      "мосту — для точної моделі чипа натисніть ESP32 / STM32.")
         self.dev_box = QVBoxLayout()
         self.dev_box.setSpacing(6)
@@ -222,13 +236,34 @@ class HomePage(QWidget):
             h.addWidget(b)
         return row
 
+    def _summary(self, st):
+        while self.summary.count():
+            it = self.summary.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+        n_ser = len(self.watcher.ports)
+        n_usb = len(self.watcher.usb)
+        self.summary.addWidget(Chip(f"Плат і адаптерів: {n_ser + n_usb}", "ok" if n_ser + n_usb else "dim"))
+        ser = st.get("serial")
+        self.summary.addWidget(Chip(f"Serial: {ser}" if ser else "Serial: не підключено", "ok" if ser else "dim"))
+        ssh = st.get("ssh")
+        if ssh and ssh.get("total"):
+            self.summary.addWidget(Chip(f"SSH онлайн: {ssh['online']} з {ssh['total']}",
+                                        "ok" if ssh["online"] else "warn"))
+        for key, name in (("esp32", "ESP32"), ("stm32", "STM32")):
+            if st.get(key + "_busy"):
+                self.summary.addWidget(Chip(f"{name}: триває операція", "warn"))
+        self.summary.addStretch(1)
+
     def refresh_status(self):
         if not self.isVisible():
             return
         st = self.status_provider() or {}
+        self._summary(st)
         ssh = st.get("ssh")
         if ssh:
-            txt = f"Профілів: {ssh['total']} · 🟢 {ssh['online']} · 🔴 {ssh['offline']}"
+            txt = f"Профілів: {ssh['total']} · онлайн {ssh['online']} · офлайн {ssh['offline']}"
             if ssh.get("sessions"):
                 txt += f" · відкритих сесій: {ssh['sessions']}"
             txt += " · моніторинг " + ("увімкнено" if ssh.get("monitor") else "вимкнено")
@@ -243,6 +278,11 @@ class HomePage(QWidget):
         self.tiles["stm32"].set_status(f"Схожих пристроїв: {stm_n}" if stm_n else "ST-Link / DFU / VCP не видно",
                                        "ok" if stm_n else "dim", "●" if stm_n else "")
         self.tiles["tools"].set_status("Працює без підключення", "dim")
+        for key, text in (("debug", "pyOCD / OpenOCD"), ("buses", "FT232H · Bus Pirate · CH341A"),
+                          ("mcu", "UF2 · avrdude · MCUmgr · OTA"), ("build", "PIO · IDF · CMake · Make"),
+                          ("iot", "MQTT · BLE · mDNS"), ("usb", "Права, драйвери, udev")):
+            if key in self.tiles:
+                self.tiles[key].set_status(text, "dim")
         if "sim" in self.tiles:
             n = len(settings.get("serial_sim_scenarios") or [])
             self.tiles["sim"].set_status(f"Сценаріїв: {n}" if n else "Створіть сценарій", "ok" if n else "dim")

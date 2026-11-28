@@ -12,3 +12,4 @@ esp-coredump
 paho-mqtt
 bleak
 zeroconf
+cbor2

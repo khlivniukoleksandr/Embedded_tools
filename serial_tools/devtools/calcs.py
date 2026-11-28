@@ -441,3 +441,7 @@ CALCS = [
     {"key": "xtal", "name": "💎 Конденсатори кварцу", "fn": c_crystal, "inputs": [
         ("cl", "CL кварцу (з datasheet)", "12", "пФ"), ("cs", "Паразитна ємність", "3", "пФ")]},
 ]
+
+# Додаткові калькулятори (живлення, CAN, PCB, ключі, IWDG, РЧ, обмін) — окремий модуль, щоб файл не розростався
+from .calcs_extra import EXTRA_CALCS  # noqa: E402
+CALCS += EXTRA_CALCS

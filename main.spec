@@ -9,7 +9,8 @@ datas = (collect_data_files('esptool') + collect_data_files('esp_pylib') + colle
 hiddenimports = (collect_submodules('esptool') + collect_submodules('esp_pylib') + collect_submodules('espefuse')
                  + collect_submodules('esp_coredump') + collect_submodules('esp_idf_nvs_partition_gen')
                  + collect_submodules('serial.tools') + collect_submodules('serial.urlhandler')
-                 + collect_submodules('elftools') + ['keyring.backends', 'openpyxl'])
+                 + collect_submodules('elftools') + collect_submodules('bleak') + collect_submodules('zeroconf')
+                 + collect_submodules('paho') + ['keyring.backends', 'openpyxl'])
 
 a = Analysis(
     ['main.py'],

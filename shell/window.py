@@ -13,6 +13,7 @@ from core.styles import apply_theme
 from board_designer.page import BoardDesignerPage
 from devices.page import UsbPage
 from projects.page import BuildPage
+from iot.page import IotPage
 from firmware.esp32 import Esp32Page
 from firmware.stm32 import Stm32Page
 from serial_tools.monitor import SerialMonitorPage
@@ -25,7 +26,7 @@ from .home import HomePage
 NAV = [("home", "🏠", "Головна"), ("ssh", "🖥", "SSH & SFTP"), ("serial", "📟", "Serial-монітор"),
        ("esp32", "⚡", "ESP32"), ("stm32", "🔷", "STM32"), ("boards", "🧩", "Конструктор плат"),
        ("sim", "🧪", "Симулятор"), ("tools", "🧮", "Інструменти"), ("build", "🛠", "Збірка"),
-       ("usb", "🔌", "USB і доступ")]
+       ("iot", "📡", "IoT і мережа"), ("usb", "🔌", "USB і доступ")]
 APP_TITLE = "Embedded Dev Toolkit"
 
 
@@ -104,10 +105,11 @@ class ShellWindow(QMainWindow):
         self.sim = SimulatorPage()
         self.usb = UsbPage()
         self.build = BuildPage()
+        self.iot = IotPage()
         self.home = HomePage(self._status)
         self.pages = {"home": self.home, "ssh": self.ssh, "serial": self.serial, "esp32": self.esp,
                       "stm32": self.stm32, "boards": self.boards, "sim": self.sim,
-                      "tools": self.tools, "build": self.build, "usb": self.usb}
+                      "tools": self.tools, "build": self.build, "iot": self.iot, "usb": self.usb}
         self._holders = {}
         for key, w in self.pages.items():
             holder = self._scroll_wrap(w) if key != "home" else w
@@ -300,13 +302,13 @@ class ShellWindow(QMainWindow):
             pass
 
     def closeEvent(self, event):
-        busy = [n for n, p in (("ESP32", self.esp), ("STM32", self.stm32)) if p.busy()]
+        busy = [n for n, p in (("ESP32", self.esp), ("STM32", self.stm32), ("Збірка", self.build)) if p.busy()]
         if busy and QMessageBox.question(self, "Вихід", f"Зараз іде операція ({', '.join(busy)}). "
                                          "Перервати й вийти? Прошивка може залишитись неповною.") \
                 != QMessageBox.StandardButton.Yes:
             event.ignore()
             return
-        for p in (self.esp, self.stm32, self.serial, self.boards, self.sim):
+        for p in (self.esp, self.stm32, self.serial, self.boards, self.sim, self.iot):
             try:
                 p.shutdown()
             except Exception:

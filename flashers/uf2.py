@@ -54,20 +54,24 @@ def parse_uf2(data):
 def find_drives(roots=None):
     """Змонтовані диски UF2-завантажувачів: [(шлях, опис)]. Ознака — файл INFO_UF2.TXT у корені."""
     user = os.environ.get("USER") or ""
-    roots = roots or [f"/media/{user}", f"/run/media/{user}", "/media", "/Volumes"]
+    if roots is None and os.name == "nt":            # Windows: диски C:\ … Z:\
+        import string
+        cands = [f"{c}:\\" for c in string.ascii_uppercase[2:] if os.path.exists(f"{c}:\\")]
+    else:
+        roots = roots or [f"/media/{user}", f"/run/media/{user}", "/media", "/Volumes"]
+        cands = [d for r in roots for d in glob.glob(os.path.join(r, "*"))]
     out = []
-    for r in roots:
-        for d in glob.glob(os.path.join(r, "*")):
-            info = os.path.join(d, "INFO_UF2.TXT")
-            if os.path.isfile(info):
-                try:
-                    with open(info, encoding="utf-8", errors="replace") as f:
-                        lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
-                except OSError:
-                    lines = []
-                board = next((ln.split(":", 1)[1].strip() for ln in lines if ln.lower().startswith("board-id")), "")
-                name = os.path.basename(d)
-                out.append((d, name + (f" — {board}" if board and board != name else "")))
+    for d in cands:
+        info = os.path.join(d, "INFO_UF2.TXT")
+        if os.path.isfile(info):
+            try:
+                with open(info, encoding="utf-8", errors="replace") as f:
+                    lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+            except OSError:
+                lines = []
+            board = next((ln.split(":", 1)[1].strip() for ln in lines if ln.lower().startswith("board-id")), "")
+            name = os.path.basename(d.rstrip("\\/")) or d
+            out.append((d, name + (f" — {board}" if board and board != name else "")))
     return out
 
 

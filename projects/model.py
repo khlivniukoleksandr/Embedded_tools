@@ -281,6 +281,8 @@ def editor_command(path, line, col=0):
         found = shutil.which(exe)
         if found:
             return [found, *args]
+    if os.name == "nt":
+        return ["cmd", "/c", "start", "", path]
     opener = shutil.which("xdg-open") or shutil.which("open")
     return [opener, path] if opener else []
 

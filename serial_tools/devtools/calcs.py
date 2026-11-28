@@ -58,6 +58,14 @@ E_SERIES["E96"] = [1.00, 1.02, 1.05, 1.07, 1.10, 1.13, 1.15, 1.18, 1.21, 1.24, 1
                    7.68, 7.87, 8.06, 8.25, 8.45, 8.66, 8.87, 9.09, 9.31, 9.53, 9.76]
 
 
+def bits_of(text, default):
+    """Розрядність АЦП/таймера: 1…32. Без обмеження 2 ** 1e30 вішає програму."""
+    b = num(text, default)
+    if b is None or b != b or b in (float("inf"), float("-inf")):
+        return default
+    return min(32, max(1, int(b)))
+
+
 def nearest_e(v, series="E24", mode="near"):
     """Найближчий номінал ряду. mode: near / up / down."""
     if not v or v <= 0:
@@ -137,7 +145,7 @@ def c_led(v):
     vf = next((x[2] for x in LED_VF if x[0] == col), None)
     if vf is None:
         vf = num(v["vf"])
-    n = max(1, int(num(v["n"], 1)))
+    n = min(1000, max(1, int(num(v["n"], 1) or 1)))
     vf_tot = vf * n
     if vs <= vf_tot:
         return [("Помилка", f"Напруги {vs:g} В не вистачає на {n}×{vf:g} В", "err")], ""
@@ -158,7 +166,7 @@ def c_led(v):
 
 def c_divider(v):
     vin, r1, r2 = num(v["vin"]), num(v["r1"]), num(v["r2"])
-    vadc, bits = num(v["vadc"]), int(num(v["bits"], 12))
+    vadc, bits = num(v["vadc"]), bits_of(v["bits"], 12)
     out = []
     if r1 and r2:
         k = r2 / (r1 + r2)
@@ -271,7 +279,7 @@ def c_uart(v):
 
 def c_timer(v):
     ftim, f, duty = num(v["ftim"]), num(v["f"]), num(v["duty"], 50)
-    bits = int(num(v["bits"], 16))
+    bits = bits_of(v["bits"], 16)
     if not ftim or not f:
         return [("Підказка", "Вкажіть частоту таймера і потрібну частоту")], ""
     top = 2 ** bits
@@ -332,7 +340,7 @@ def c_battery(v):
 
 def c_ntc(v):
     r25, b, rf = num(v["r25"]), num(v["b"]), num(v["rf"])
-    bits, raw = int(num(v["bits"], 12)), num(v["raw"])
+    bits, raw = bits_of(v["bits"], 12), num(v["raw"])
     t = num(v["t"])
     pos = v["pos"]
     out = []
@@ -393,7 +401,7 @@ def c_resistor_code(v):
 
 
 def c_adc(v):
-    bits, vref, raw, volt = int(num(v["bits"], 12)), num(v["vref"]), num(v["raw"]), num(v["volt"])
+    bits, vref, raw, volt = bits_of(v["bits"], 12), num(v["vref"]), num(v["raw"]), num(v["volt"])
     top = 2 ** bits - 1
     out = [("1 LSB", f"{vref / (top + 1) * 1000:.4f} мВ")]
     if raw is not None:

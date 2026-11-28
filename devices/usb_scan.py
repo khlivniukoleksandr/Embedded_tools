@@ -3,9 +3,7 @@
 Linux: дані беруться з sysfs (/sys/bus/usb/devices) і /proc; назви виробників — з usb.ids (пакет hwdata/usbutils).
 На інших ОС scan_usb() повертає порожній список, а сторінка показує лише послідовні порти з pyserial."""
 import glob
-import grp
 import os
-import pwd
 import re
 import signal
 import stat
@@ -13,6 +11,12 @@ import sys
 from dataclasses import dataclass, field
 
 from serial_tools.ports import KNOWN_USB, KNOWN_USB_NOSERIAL
+
+try:                     # лише POSIX; на Windows права/групи не перевіряються
+    import grp
+    import pwd
+except ImportError:
+    grp = pwd = None
 
 SYSFS = "/sys/bus/usb/devices"
 USB_IDS_PATHS = ("/usr/share/hwdata/usb.ids", "/usr/share/misc/usb.ids", "/var/lib/usbutils/usb.ids",
@@ -260,6 +264,9 @@ def node_access(path):
         st = os.stat(path)
     except OSError:
         return NodeAccess(path, False)
+    if pwd is None:
+        return NodeAccess(path, True, "", "", stat.filemode(st.st_mode), os.access(path, os.R_OK),
+                          os.access(path, os.W_OK))
     try:
         owner = pwd.getpwuid(st.st_uid).pw_name
     except KeyError:
@@ -273,6 +280,8 @@ def node_access(path):
 
 
 def current_user():
+    if pwd is None:
+        return os.environ.get("USERNAME") or os.environ.get("USER", "")
     try:
         return pwd.getpwuid(os.getuid()).pw_name
     except KeyError:
@@ -281,6 +290,8 @@ def current_user():
 
 def group_status(names):
     """{група: 'active' | 'relogin' (додано, але сесія стара) | 'missing' | 'nogroup'}."""
+    if grp is None:
+        return {n: "nogroup" for n in names}
     user = current_user()
     active = set()
     for gid in os.getgroups():

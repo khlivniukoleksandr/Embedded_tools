@@ -15,6 +15,7 @@
 - [Перший запуск і використання](#перший-запуск-і-використання)
 - [Доступ до портів і USB (Linux)](#доступ-до-портів-і-usb-linux)
 - [Збірка власного бінарника](#збірка-власного-бінарника)
+- [Тести і CI](#тести-і-ci)
 - [Діагностика проблем](#діагностика-проблем)
 - [Структура проєкту](#структура-проєкту)
 - [Стан перевірки на залізі](#стан-перевірки-на-залізі)
@@ -129,17 +130,24 @@
 
 ## Встановлення
 
-> Застосунок розробляється й перевіряється на **Linux** (Ubuntu / Mint / Debian). Частина функцій працює лише на Linux: udev, i2c-dev/spidev, «хто тримає порт», rfkill. На Windows і macOS запуск із вихідних кодів не перевірявся.
+Готові збірки для **Linux, Windows і macOS** лежать у [Releases](https://github.com/khlivniukoleksandr/Embedded_tools/releases): стабільні версії й `nightly`, яка автоматично збирається з кожного коміту в `main`. Python і залежності для них не потрібні.
 
-### Варіант 1: готовий бінарник
+| ОС | Файл | Як встановити |
+|---|---|---|
+| Ubuntu / Debian / Mint | `dev-toolkit_X.Y.Z_amd64.deb` | `sudo apt install ./dev-toolkit_*.deb`, після чого програма з'явиться в меню |
+| Будь-який Linux | `Dev_Toolkit-X.Y.Z-x86_64.AppImage` | `chmod +x Dev_Toolkit-*.AppImage` і запуск |
+| Linux (архів) | `dev-toolkit-X.Y.Z-linux-x86_64.tar.gz` | розпакувати й запустити `dev-toolkit/dev-toolkit` |
+| Windows 10/11 x64 | `Dev_Toolkit-X.Y.Z-windows-x64-setup.exe` | інсталятор зі значком у меню «Пуск»; права адміністратора не потрібні |
+| Windows (портативна) | `dev-toolkit-X.Y.Z-windows-x64-portable.zip` | розпакувати й запустити `dev-toolkit.exe` |
+| macOS 11+ (Apple Silicon) | `Dev_Toolkit-X.Y.Z-macos-arm64.dmg` | перетягнути в «Програми» |
 
-Якщо у вас є зібрана папка `dev-toolkit/`, запустіть її без Python і без залежностей:
+> **Збірки не підписані сертифікатом розробника**, тому під час першого запуску система попередить:
+> - **Windows** (SmartScreen): «Докладніше» → «Виконати в будь-якому разі».
+> - **macOS** (Gatekeeper): правий клік на застосунку → «Відкрити» → «Відкрити». Або в терміналі: `xattr -dr com.apple.quarantine "/Applications/Dev Toolkit.app"`.
 
-```bash
-./dev-toolkit/dev-toolkit
-```
+> **Підтримка ОС.** Основна платформа — Linux, на ній перевірено все. На Windows і macOS CI щоразу проганяє автотести, запускає зібрану програму й перевіряє, що всі компоненти на місці, але робота з реальним залізом там не перевірялася. Лише в Linux працюють udev-правила, i2c-dev/spidev, «хто тримає порт» і віртуальний порт `/dev/pts` у симуляторі. На Windows для USB-адаптерів (FT232H, CH341A, ST-Link) може знадобитися драйвер WinUSB через [Zadig](https://zadig.akeo.ie/).
 
-Якщо вікно не відкривається з помилкою про плагін `xcb`, встановіть:
+Якщо в Linux вікно не відкривається з помилкою про плагін `xcb`:
 
 ```bash
 sudo apt install libxcb-cursor0
@@ -228,21 +236,44 @@ IoT → MQTT → *Запустити локальний брокер* → вка
 
 ```bash
 source .venv/bin/activate
-pip install pyinstaller
+pip install pyinstaller pillow
+python packaging/make_icons.py          # іконки .png/.ico/.icns з core/appicon.py
 pyinstaller --noconfirm main.spec
 ```
 
-Результат з'явиться в `dist/dev-toolkit/`. Після збірки spec також копіює папку на Робочий стіл користувача; якщо вам це не потрібно, приберіть останній блок у `main.spec`.
+- **Linux, за замовчуванням:** один файл `dist/dev-toolkit`. Після збірки spec копіює його на Робочий стіл; у CI цього не відбувається.
+- **`EDT_ONEDIR=1` (і завжди на macOS):** папка `dist/dev-toolkit/` (на macOS — `dist/Dev Toolkit.app`), з якої пакуються інсталятори:
+  - Linux: `packaging/linux/build_packages.sh <версія> release` → AppImage, .deb, tar.gz (`SKIP_APPIMAGE=1` пропускає AppImage);
+  - Windows: `packaging/windows/installer.iss` (Inno Setup 6);
+  - macOS: `packaging/macos/build_dmg.sh <версія> release`.
 
-Перевірити, що всі компоненти потрапили в бінарник:
+Перевірити зібрану програму:
 
 ```bash
-./dist/dev-toolkit/dev-toolkit --self-test
+./dist/dev-toolkit --self-test               # OK / ERR на кожен компонент
+python packaging/smoke.py dist/dev-toolkit   # self-test + 12 с роботи вікна без дисплея
 ```
 
-Команда виводить по рядку `OK` / `ERR` на кожен компонент (esptool, espefuse, core dump, NVS, pyOCD і його плагіни, libusb, BLE, MQTT, FTDI тощо).
+## Тести і CI
 
----
+```bash
+pip install pytest
+python -m pytest -q tests
+```
+
+Понад 100 тестів без заліза перевіряють:
+- формати ESP (таблиця розділів, NVS, eFuse, core dump), SVD, RTT, ITM/SWO, UF2, MCUmgr (SMP), CRC, COBS/SLIP/HDLC;
+- протоколи за схемою «симулятор → декодер»: CRSF, MAVLink, MSP, SBUS, iBUS, SmartPort, Modbus, SLCAN, NMEA;
+- розшифровку падінь, MQTT-брокер, ESP OTA на фальшивому пристрої, калькулятори з некоректним введенням;
+- відкриття всіх сторінок інтерфейсу.
+
+GitHub Actions (`.github/workflows/ci.yml`) на кожен push:
+1. запускає тести на Linux, Windows і macOS;
+2. збирає програму під кожну ОС і перевіряє її через `packaging/smoke.py`;
+3. пакує AppImage, .deb, tar.gz, інсталятор і zip для Windows, .dmg;
+4. публікує пакети в Releases: push у `main` оновлює пререліз `nightly`, тег `vX.Y.Z` створює стабільний реліз.
+
+**Як випустити версію:** змініть `VERSION` у `core/version.py`, закомітьте, потім `git tag v1.2.0 && git push origin v1.2.0`.
 
 ## Діагностика проблем
 
@@ -259,7 +290,10 @@ pyinstaller --noconfirm main.spec
 
 ```
 main.py               точка входу, обробники аварій, --self-test
-main.spec             конфігурація PyInstaller
+main.spec             конфігурація PyInstaller (onefile / onedir / .app)
+packaging/            іконки, AppImage/.deb, інсталятор Windows, .dmg, smoke-перевірка збірки
+tests/                автотести (pytest)
+.github/workflows/    CI: тести й збірка під Linux / Windows / macOS, публікація в Releases
 shell/                головне вікно, навігація, головний екран
 core/                 тема, стилі, іконки розділів, спільні віджети, шляхи до даних
 ssh/                  SSH-термінал, SFTP, systemd, GPIO, моніторинг і метрики

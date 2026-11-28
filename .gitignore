@@ -186,3 +186,6 @@ fabric.properties
 uv.lock
 pyproject.toml
 .pyproject.toml
+
+# Пакети з packaging/*
+release/

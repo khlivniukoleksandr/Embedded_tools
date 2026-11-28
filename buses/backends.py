@@ -3,7 +3,6 @@
 I2C: Linux i2c-dev (smbus2), FT232H (pyftdi), Bus Pirate (бінарний режим), CH341A (pyusb).
 SPI: Linux spidev (ioctl), FT232H (pyftdi), Bus Pirate, CH341A."""
 import ctypes
-import fcntl
 import glob
 import os
 import struct
@@ -151,6 +150,7 @@ class LinuxSPI(SPIBus):
             self.fd = os.open(self.dev, os.O_RDWR)
         except PermissionError:
             raise BusError(f"Немає прав на {self.dev} (група spi або udev-правило)") from None
+        import fcntl                       # spidev є лише в Linux
         fcntl.ioctl(self.fd, SPI_IOC_WR_MODE, struct.pack("B", mode))
         fcntl.ioctl(self.fd, SPI_IOC_WR_MAX_SPEED_HZ, struct.pack("I", speed_hz))
         self.speed = speed_hz
@@ -166,6 +166,7 @@ class LinuxSPI(SPIBus):
         rxb = ctypes.create_string_buffer(len(tx))
         x = _SpiXfer(tx_buf=ctypes.addressof(txb), rx_buf=ctypes.addressof(rxb), len=len(tx), speed_hz=self.speed,
                      bits_per_word=8)
+        import fcntl
         fcntl.ioctl(self.fd, SPI_IOC_MESSAGE_1, x)
         return rxb.raw[len(data):]
 

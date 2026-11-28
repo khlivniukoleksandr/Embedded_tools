@@ -9,22 +9,9 @@ from .app_settings import settings
 KIND_COLOR = {"online": "#22c55e", "offline": "#ef4444", "alert": "#f59e0b", "info": "#38bdf8"}
 
 
-def make_icon(accent="#0078d4"):
-    pm = QPixmap(64, 64)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setBrush(QColor(accent))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.drawRoundedRect(4, 4, 56, 56, 14, 14)
-    p.setPen(QColor("#ffffff"))
-    f = QFont()
-    f.setBold(True)
-    f.setPixelSize(30)
-    p.setFont(f)
-    p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "SSH")
-    p.end()
-    return QIcon(pm)
+def make_icon(accent=None):
+    from core.appicon import ACCENT, app_icon
+    return app_icon(accent or ACCENT)
 
 
 class ToastHost(QWidget):

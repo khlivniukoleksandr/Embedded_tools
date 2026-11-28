@@ -9,6 +9,7 @@
 """
 import datetime
 import faulthandler
+import os
 import sys
 import threading
 import traceback
@@ -120,8 +121,13 @@ def self_test():
     check("pyftdi", lambda: __import__("pyftdi").__version__)
     check("smbus2", lambda: __import__("smbus2") and "ok")
     check("pyelftools", lambda: __import__("elftools").__version__)
-    for name, ok, info in checks:
-        print(f"{'OK ' if ok else 'ERR'}  {name:<18} {info}")
+    lines = [f"{'OK ' if ok else 'ERR'}  {name:<18} {info}" for name, ok, info in checks]
+    out = os.environ.get("EDT_SELFTEST_OUT")       # Windows-збірка без консолі: stdout = None → пишемо у файл
+    if out:
+        with open(out, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    if sys.stdout is not None:
+        print("\n".join(lines))
     return 0 if all(ok for _, ok, _ in checks) else 1
 
 
@@ -132,7 +138,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("SSH-SFTP-Manager")     # не змінювати: від цього залежить папка з профілями
     app.setApplicationDisplayName("Embedded Dev Toolkit")
-    app.setDesktopFileName("ssh-sftp-manager")
+    app.setDesktopFileName("dev-toolkit")          # = packaging/linux/dev-toolkit.desktop (іконка в панелі)
     # Іконку ставимо ДО створення вікна — тоді вона одразу є в панелі задач
     app.setWindowIcon(make_icon())
     setup_app_theme(app)

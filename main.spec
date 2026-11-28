@@ -1,6 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Збірка: pyinstaller main.spec   (з папки ssh_manager, у venv проєкту)
+#   Linux локально: один файл dist/dev-toolkit (+ копія на Робочий стіл).
+#   EDT_ONEDIR=1 (CI) або macOS: папка dist/dev-toolkit/ — з неї пакуються AppImage, .deb, інсталятор Windows, .app.
+import os
+import sys
+
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
+
+sys.path.insert(0, os.path.abspath('.'))
+from core.version import APP_ID, VERSION  # noqa: E402
+
+ONEDIR = os.environ.get('EDT_ONEDIR') == '1' or sys.platform == 'darwin'
+ICON = {'win32': 'packaging/icons/app.ico', 'darwin': 'packaging/icons/app.icns'}.get(sys.platform)
+if ICON and not os.path.isfile(ICON):
+    ICON = None          # спершу: python packaging/make_icons.py
 
 # esptool підвантажує stub-прошивки (targets/stub_flasher/*.json) і модулі чипів динамічно
 datas = (collect_data_files('esptool') + collect_data_files('esp_pylib') + collect_data_files('qfluentwidgets')
@@ -34,30 +47,29 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    [],
-    name='dev-toolkit',
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-    # icon='app.ico',   # для Windows/macOS: додайте файл іконки і розкоментуйте
-)
+_exe_opts = dict(name='dev-toolkit', debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
+                 console=False, disable_windowed_traceback=False, argv_emulation=False, target_arch=None,
+                 codesign_identity=None, entitlements_file=None, icon=ICON)
+
+if ONEDIR:
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, **_exe_opts)
+    coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='dev-toolkit')
+    if sys.platform == 'darwin':
+        app = BUNDLE(
+            coll, name='Dev Toolkit.app', icon=ICON, bundle_identifier=APP_ID, version=VERSION,
+            info_plist={
+                'CFBundleDisplayName': 'Embedded Dev Toolkit',
+                'CFBundleShortVersionString': VERSION,
+                'NSHighResolutionCapable': True,
+                'LSMinimumSystemVersion': '11.0',
+                'NSBluetoothAlwaysUsageDescription': 'BLE-сканер і GATT-клієнт на сторінці «IoT і мережа».',
+                'NSLocalNetworkUsageDescription': 'Пошук пристроїв (mDNS), MQTT і оновлення ESP по Wi-Fi.',
+            })
+else:
+    exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], upx_exclude=[], runtime_tmpdir=None, **_exe_opts)
 
 # ---- Після збірки: копія бінарника на Робочий стіл (Linux: xdg-user-dir DESKTOP, інакше ~/Desktop) ----
-import os, shutil, subprocess, sys
+import shutil, subprocess
 def _desktop_dir():
     try:
         d = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, timeout=5).stdout.strip()
@@ -70,7 +82,7 @@ def _desktop_dir():
 
 _name = os.path.basename(exe.name)   # у PyInstaller 6 exe.name — повний шлях у dist/ (з .exe на Windows)
 _src = os.path.join(DISTPATH, _name)
-_dst_dir = _desktop_dir()
+_dst_dir = None if (ONEDIR or os.environ.get('CI')) else _desktop_dir()
 if _dst_dir and os.path.isfile(_src):
     _dst = os.path.join(_dst_dir, _name)
     _tmp = _dst + ".new"

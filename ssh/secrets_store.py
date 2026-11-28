@@ -35,7 +35,7 @@ def _probe():
             pass
         _kr = keyring
         _ok = True
-        _reason = type(kr).__name__
+        _reason = f"{type(kr).__module__.rsplit('.', 1)[-1]}.{type(kr).__name__}"
     except Exception as e:
         _ok, _reason = False, f"сховище не відповідає: {e}"
 
@@ -50,8 +50,12 @@ def backend_name():
     if not _ok:
         return _reason
     n = _reason
-    return {"WinVaultKeyring": "Windows Credential Manager", "Keyring": "macOS Keychain",
-            "SecretService": "Linux Secret Service", "Windows": "Windows Credential Manager"}.get(n, n)
+    # у keyring класи macOS і Secret Service обидва звуться «Keyring» — розрізняємо за модулем
+    names = {"Windows": "Windows Credential Manager", "macOS": "macOS Keychain",
+             "SecretService": "Linux Secret Service (GNOME Keyring / KWallet)", "kwallet": "KWallet",
+             "libsecret": "Linux Secret Service (libsecret)"}
+    mod, _, cls = n.partition(".")
+    return names.get(mod) or {"WinVaultKeyring": "Windows Credential Manager"}.get(cls) or cls or n
 
 
 def reset_for_tests(keyring_module=None):

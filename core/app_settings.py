@@ -53,6 +53,9 @@ DEFAULTS = {
     "last_page": "home",
     "nav_collapsed": False,
     "notify_usb": True,              # сповіщення про підключення / відключення USB-пристроїв
+    "check_updates": True,           # раз на добу питати GitHub Releases про нову версію
+    "last_update_check": 0,
+    "skipped_version": "",
     # ---- Serial-монітор ----
     "serial_last_port": "",
     "serial_baud": 115200,

@@ -194,6 +194,8 @@ class ShellWindow(QMainWindow):
         start = settings.get("last_page") if settings.get("remember_last_page") else "home"
         self.go(start if start in self.pages else "home")
         self._update_rail()
+        self._upd = None
+        QTimer.singleShot(6000, self._auto_update_check)
 
     @staticmethod
     def _scroll_wrap(widget):
@@ -260,6 +262,47 @@ class ShellWindow(QMainWindow):
             key = "dfu" if info and info.pid == 0xDF11 else "swd"
             self.stm32.seg.setCurrentItem(key)
             self.stm32._switch(key)
+
+    # ------------------------------ оновлення ------------------------------
+    def _auto_update_check(self):
+        from core.updates import due
+        if settings.get("check_updates") and due(settings.get("last_update_check")):
+            settings.put(last_update_check=__import__("time").time())
+            self.check_updates(manual=False)
+
+    def check_updates(self, manual=True):
+        from core.updates import UpdateChecker
+        if self._upd is not None and self._upd.isRunning():
+            return
+        self._upd = UpdateChecker(self)
+        self._upd.found.connect(lambda *a, m=manual: self._on_update(*a, manual=m))
+        if manual:
+            self._upd.checked.connect(lambda msg: self.notifier.show_message("Оновлення", msg, "info"))
+        self._upd.start()
+
+    def _on_update(self, version, page, fname, url, notes, manual=False):
+        if not manual and version == settings.get("skipped_version"):
+            return
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        from qfluentwidgets import InfoBar, InfoBarIcon, InfoBarPosition, PushButton
+        from core.version import VERSION
+        bar = InfoBar(InfoBarIcon.INFORMATION, f"Доступна версія {version}", f"у вас {VERSION}",
+                      orient=Qt.Orientation.Horizontal, isClosable=True, duration=-1,
+                      position=InfoBarPosition.BOTTOM_RIGHT, parent=self)
+        if fname:
+            bar.setToolTip(fname)
+        b = PushButton("Завантажити" if url else "Відкрити реліз")
+        b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url or page)))
+        bar.addWidget(b)
+        if url:
+            n = PushButton("Що нового")
+            n.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(page)))
+            bar.addWidget(n)
+        s = PushButton("Пропустити версію")
+        s.clicked.connect(lambda: (settings.put(skipped_version=version), bar.close()))
+        bar.addWidget(s)
+        bar.show()
 
     def open_settings(self):
         self.ssh.show_settings()

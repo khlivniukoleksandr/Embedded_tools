@@ -172,6 +172,32 @@ class SettingsPanel(QWidget):
         g4.addWidget(self.btn_migrate, 3, 0)
         lay.addWidget(card4)
 
+        # ---------------- програма: версія, оновлення, ярлик ----------------
+        from core import desktop_entry
+        from core.version import VERSION
+        card5 = CardWidget()
+        g5 = QGridLayout(card5)
+        g5.setContentsMargins(18, 16, 18, 16)
+        g5.setHorizontalSpacing(14)
+        g5.setVerticalSpacing(10)
+        g5.addWidget(SubtitleLabel("📦 Програма"), 0, 0, 1, 3)
+        g5.addWidget(BodyLabel(f"Версія {VERSION}"), 1, 0)
+        self.chk_updates = QCheckBox("Перевіряти оновлення раз на добу (запит до GitHub Releases, без ваших даних)")
+        self.chk_updates.toggled.connect(lambda on: settings.update(check_updates=on))
+        g5.addWidget(self.chk_updates, 2, 0, 1, 3)
+        btns = QHBoxLayout()
+        b_check = PushButton("🔄 Перевірити зараз")
+        b_check.clicked.connect(self._check_updates_now)
+        btns.addWidget(b_check)
+        self.btn_menu = PushButton("")
+        self.btn_menu.clicked.connect(self._toggle_menu_entry)
+        self.btn_menu.setVisible(desktop_entry.supported())
+        btns.addWidget(self.btn_menu)
+        btns.addStretch()
+        g5.addLayout(btns, 3, 0, 1, 3)
+        lay.addWidget(card5)
+        self._refresh_menu_btn()
+
         row = QHBoxLayout()
         btn_reset = PushButton("↩ Скинути до стандартних")
         btn_reset.clicked.connect(settings.reset)
@@ -186,6 +212,29 @@ class SettingsPanel(QWidget):
         settings.changed.connect(self.refresh)
         self.refresh()
         self._refresh_security()
+
+    def _check_updates_now(self):
+        w = self.window()
+        if hasattr(w, "check_updates"):
+            w.check_updates(manual=True)
+
+    def _refresh_menu_btn(self):
+        from core import desktop_entry
+        self.btn_menu.setText("🗑 Прибрати з меню програм" if desktop_entry.installed() else "📌 Додати в меню програм")
+
+    def _toggle_menu_entry(self):
+        from core import desktop_entry
+        try:
+            if desktop_entry.installed():
+                desktop_entry.uninstall()
+            else:
+                path = desktop_entry.install()
+                QMessageBox.information(self, "Меню програм", f"Ярлик створено:\n{path}\n\n"
+                                        "Програма з'явиться в меню (іноді — після повторного входу в систему). "
+                                        "Якщо перемістите файл програми — натисніть кнопку ще раз.")
+        except OSError as e:
+            QMessageBox.warning(self, "Меню програм", f"Не вдалося: {e}")
+        self._refresh_menu_btn()
 
     def _refresh_security(self):
         avail = secrets_store.available()
@@ -245,6 +294,9 @@ class SettingsPanel(QWidget):
         for b in self.accent_btns:
             b.setStyleSheet(_swatch_css(b.property("accent"), selected=(b.property("accent").lower() == acc.lower())))
         self.accent_custom.set_color(acc)
+        self.chk_updates.blockSignals(True)
+        self.chk_updates.setChecked(bool(s.get("check_updates")))
+        self.chk_updates.blockSignals(False)
 
         self.preset_combo.blockSignals(True)
         i = self.preset_combo.findText(s.get("console_preset"))

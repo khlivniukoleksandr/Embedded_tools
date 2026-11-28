@@ -90,7 +90,42 @@ def fit_to_screen(window, pref_w=1600, pref_h=960):
     window.move(max(avail.left(), frame.left()), max(avail.top(), frame.top()))
 
 
+def self_test():
+    """dev-toolkit --self-test: чи всі компоненти потрапили в збірку (для діагностики на іншій машині)."""
+    checks = []
+
+    def check(name, fn):
+        try:
+            checks.append((name, True, str(fn() or "ok")))
+        except Exception as e:
+            checks.append((name, False, f"{type(e).__name__}: {e}"))
+    check("esptool", lambda: __import__("esptool").__version__)
+    check("espefuse", lambda: __import__("espefuse") and "ok")
+    check("esp_coredump", lambda: __import__("esp_coredump.corefile.loader") and "ok")
+    check("nvs_partition_gen", lambda: __import__("esp_idf_nvs_partition_gen.nvs_partition_gen") and "ok")
+    def pyocd_plugins():
+        from pyocd.core.plugin import load_plugin_classes_of_type
+        found = {}
+        load_plugin_classes_of_type("pyocd.probe", found, object)
+        if not found:
+            raise RuntimeError("плагіни програматорів не знайдено (метадані pyocd не в збірці?)")
+        return ", ".join(sorted(found))
+    check("pyocd probes", pyocd_plugins)
+    check("pyocd svd", lambda: f"{len(__import__('debug.svd', fromlist=['x']).builtin_list())} файлів")
+    check("libusb", lambda: __import__("libusb_package").find_library("libusb-1.0") or "не знайдено")
+    check("bleak", lambda: __import__("bleak") and "ok")
+    check("zeroconf", lambda: __import__("zeroconf").__version__)
+    check("paho-mqtt", lambda: __import__("paho.mqtt").mqtt.__version__)
+    check("cbor2", lambda: __import__("cbor2") and "ok")
+    check("pyelftools", lambda: __import__("elftools").__version__)
+    for name, ok, info in checks:
+        print(f"{'OK ' if ok else 'ERR'}  {name:<18} {info}")
+    return 0 if all(ok for _, ok, _ in checks) else 1
+
+
 def main():
+    if "--self-test" in sys.argv:
+        sys.exit(self_test())
     install_crash_handlers()
     app = QApplication(sys.argv)
     app.setApplicationName("SSH-SFTP-Manager")     # не змінювати: від цього залежить папка з профілями

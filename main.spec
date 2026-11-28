@@ -1,21 +1,27 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Збірка: pyinstaller main.spec   (з папки ssh_manager, у venv проєкту)
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 # esptool підвантажує stub-прошивки (targets/stub_flasher/*.json) і модулі чипів динамічно
 datas = (collect_data_files('esptool') + collect_data_files('esp_pylib') + collect_data_files('qfluentwidgets')
          + collect_data_files('espefuse') + collect_data_files('esp_coredump')
+         # pyOCD знаходить драйвери програматорів через entry points → потрібні метадані пакета
+         + collect_data_files('pyocd') + copy_metadata('pyocd') + collect_data_files('libusb_package')
+         + collect_data_files('cmsis_pack_manager')
          + [('serial_tools/protocols/mavlink_defs.json', 'serial_tools/protocols')])   # описи MAVLink-повідомлень
 hiddenimports = (collect_submodules('esptool') + collect_submodules('esp_pylib') + collect_submodules('espefuse')
                  + collect_submodules('esp_coredump') + collect_submodules('esp_idf_nvs_partition_gen')
                  + collect_submodules('serial.tools') + collect_submodules('serial.urlhandler')
                  + collect_submodules('elftools') + collect_submodules('bleak') + collect_submodules('zeroconf')
-                 + collect_submodules('paho') + collect_submodules('cbor2') + ['keyring.backends', 'openpyxl'])
+                 + collect_submodules('paho') + collect_submodules('cbor2') + collect_submodules('pyocd')
+                 + collect_submodules('usb') + collect_submodules('pylink') + ['keyring.backends', 'openpyxl'])
+binaries = (collect_dynamic_libs('libusb_package') + collect_dynamic_libs('capstone')
+            + collect_dynamic_libs('cmsis_pack_manager'))
 
 a = Analysis(
     ['main.py'],
     pathex=[],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

@@ -13,3 +13,4 @@ paho-mqtt
 bleak
 zeroconf
 cbor2
+pyocd

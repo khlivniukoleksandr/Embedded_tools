@@ -21,6 +21,8 @@ permissions:
 env:
   PYTHON_VERSION: "3.12"
   QT_QPA_PLATFORM: offscreen
+  PYTHONUTF8: "1"                # Windows-консоль cp1252 не друкує кирилицю → UnicodeEncodeError
+  PYTHONIOENCODING: utf-8
 
 jobs:
   test:

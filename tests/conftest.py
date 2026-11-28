@@ -7,6 +7,8 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Мова не має залежати від локалі машини (на CI раннери англійські) — за замовчуванням українська.
+os.environ.setdefault("EDT_LANG", "uk")
 
 
 @pytest.fixture(scope="session", autouse=True)

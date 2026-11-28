@@ -120,7 +120,8 @@ def self_test():
     check("paho-mqtt", lambda: __import__("paho.mqtt").mqtt.__version__)
     check("cbor2", lambda: __import__("cbor2") and "ok")
     check("pyftdi", lambda: __import__("pyftdi").__version__)
-    check("smbus2", lambda: __import__("smbus2") and "ok")
+    if sys.platform.startswith("linux"):           # smbus2 = Linux i2c-dev (на Windows немає fcntl)
+        check("smbus2", lambda: __import__("smbus2") and "ok")
     check("pyelftools", lambda: __import__("elftools").__version__)
     lines = [f"{'OK ' if ok else 'ERR'}  {name:<18} {info}" for name, ok, info in checks]
     out = os.environ.get("EDT_SELFTEST_OUT")       # Windows-збірка без консолі: stdout = None → пишемо у файл

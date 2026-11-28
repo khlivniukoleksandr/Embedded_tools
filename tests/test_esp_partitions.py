@@ -53,15 +53,16 @@ def test_not_a_partition_table():
 
 
 @pytest.mark.parametrize("csv, needle", [
-    ("factory, app, factory, 0x10000, 1M\nfactory2, app, factory, 0x80000, 1M\n", "перекрива"),
-    ("factory, app, factory, 0x11000, 1M\n", "вирівн"),
+    ("factory, app, factory, 0x10000, 1M\nfactory2, app, factory, 0x80000, 1M\n", ("перекрива", "overlap")),
+    ("factory, app, factory, 0x11000, 1M\n", ("вирівн", "not aligned")),
     ("nvs, data, nvs, 0x9000, 0x6000\n", "app"),
     ("factory, app, factory, 0x10000, 8M\n", "flash"),
     ("ota_0, app, ota_0, 0x10000, 1M\nnvs, data, nvs, 0x9000, 0x6000\n", "otadata"),
 ])
 def test_validate_errors(csv, needle):
     msgs = x.validate(x.parse_pt_csv(csv), flash_size=4 << 20)
-    assert any(lvl == "err" and needle in txt for lvl, txt in msgs), msgs
+    needles = needle if isinstance(needle, tuple) else (needle,)     # uk / en
+    assert any(lvl == "err" and any(n in txt for n in needles) for lvl, txt in msgs), msgs
 
 
 def test_csv_errors_report_line():

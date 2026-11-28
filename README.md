@@ -165,13 +165,13 @@ python main.py
 Основні функції працюють на чистому Python. Кілька вкладок використовують зовнішні програми. Якщо програми немає, вкладка підкаже, що встановити.
 
 ```bash
-sudo apt install avrdude picotool flashrom sigrok-cli openocd libxcb-cursor0
+sudo apt install avrdude flashrom sigrok-cli openocd libxcb-cursor0
 ```
 
 | Утиліта | Для чого |
 |---|---|
 | `avrdude` | AVR / Arduino |
-| `picotool` | RP2040: info, reboot у BOOTSEL (копіювання UF2 працює й без нього) |
+| `picotool` | RP2040: info, reboot у BOOTSEL. Копіювання UF2 працює й без нього. На Ubuntu 24.04 / Mint 22 його немає в apt, тож зберіть із [github.com/raspberrypi/picotool](https://github.com/raspberrypi/picotool) або встановіть разом із Pico SDK |
 | `flashrom` | SPI-flash програматор |
 | `sigrok-cli` | Логічний аналізатор і декодери протоколів |
 | `openocd` | Альтернативний до pyOCD бекенд налагодження |

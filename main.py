@@ -117,6 +117,8 @@ def self_test():
     check("zeroconf", lambda: __import__("zeroconf").__version__)
     check("paho-mqtt", lambda: __import__("paho.mqtt").mqtt.__version__)
     check("cbor2", lambda: __import__("cbor2") and "ok")
+    check("pyftdi", lambda: __import__("pyftdi").__version__)
+    check("smbus2", lambda: __import__("smbus2") and "ok")
     check("pyelftools", lambda: __import__("elftools").__version__)
     for name, ok, info in checks:
         print(f"{'OK ' if ok else 'ERR'}  {name:<18} {info}")

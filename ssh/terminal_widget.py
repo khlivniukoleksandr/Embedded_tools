@@ -4,6 +4,7 @@
 Використовує емулятор VT100/xterm `pyte` для розбору потоку та власне
 малювання сітки символів через QPainter з палітрою Ubuntu (Tango).
 """
+from core.i18n import _T, _TF
 import sys
 import time
 import threading
@@ -510,14 +511,14 @@ class TerminalView(QWidget):
 
     def contextMenuEvent(self, e):
         m = QMenu(self)
-        a_copy = QAction("Копіювати (Ctrl+Shift+C)", self)
+        a_copy = QAction(_T("Копіювати (Ctrl+Shift+C)"), self)
         a_copy.setEnabled(bool(self._sel_range()))
         a_copy.triggered.connect(self.copy_selection)
-        a_paste = QAction("Вставити (Ctrl+Shift+V)", self)
+        a_paste = QAction(_T("Вставити (Ctrl+Shift+V)"), self)
         a_paste.triggered.connect(self.paste_clipboard)
-        a_clr = QAction("Очистити історію прокрутки", self)
+        a_clr = QAction(_T("Очистити історію прокрутки"), self)
         a_clr.triggered.connect(self.clear_scrollback)
-        a_clear_screen = QAction("Очистити екран (Ctrl+L)", self)
+        a_clear_screen = QAction(_T("Очистити екран (Ctrl+L)"), self)
         a_clear_screen.triggered.connect(lambda: self.send_bytes.emit(b"\x0c"))
         for a in (a_copy, a_paste):
             m.addAction(a)
@@ -667,7 +668,7 @@ class InteractiveTerminalDialog(QDialog):
         self.channel = None
         self.reader = None
         self._started = False
-        self.setWindowTitle(title or f"Термінал — {command}")
+        self.setWindowTitle(title or _TF('Термінал — {0}', command))
         self.resize(1000, 640)
         self.setStyleSheet(f"QDialog {{ background: {_bg()}; }}")
 
@@ -705,8 +706,8 @@ class InteractiveTerminalDialog(QDialog):
                 prefix += f"cd {shlex.quote(self.cwd)} 2>/dev/null; "
             self.channel.exec_command(prefix + self.command)
         except Exception as ex:
-            self.view.feed(f"\r\n[Не вдалося відкрити термінал: {ex}]\r\n".encode())
-            self._show_status(f"Помилка: {ex}", error=True)
+            self.view.feed(_TF('\r\n[Не вдалося відкрити термінал: {0}]\r\n', ex).encode())
+            self._show_status(_TF('Помилка: {0}', ex), error=True)
             return
         self.reader = _ReaderThread(self.channel)
         self.reader.data.connect(self.view.feed)
@@ -744,7 +745,7 @@ class InteractiveTerminalDialog(QDialog):
         if code == 0:
             QTimer.singleShot(150, self.accept)
         else:
-            self._show_status(f"Процес завершився з кодом {code}. Закрийте вікно (Esc / ✕).", error=True)
+            self._show_status(_TF('Процес завершився з кодом {0}. Закрийте вікно (Esc / ✕).', code), error=True)
 
     def keyPressEvent(self, e):
         # Коли процес уже завершився — Esc/Enter закривають вікно.

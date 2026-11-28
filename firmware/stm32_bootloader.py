@@ -2,6 +2,7 @@
 
 Підключення: USB-UART адаптер → USART1 (зазвичай PA9=TX, PA10=RX), 8E1. BOOT0=1 + RESET → загрузчик.
 Керування BOOT0/NRST через RTS/DTR адаптера — необов'язково (див. BOOT_MODES)."""
+from core.i18n import _T, _TF
 import time
 
 ACK, NACK = 0x79, 0x1F
@@ -79,7 +80,7 @@ DEVICES = {
 
 # Як увімкнути загрузчик через лінії адаптера. Значення pyserial: True = лінія активна = на виводі НИЗЬКИЙ рівень.
 BOOT_MODES = {
-    "none": "Вручну (BOOT0=1, натиснути RESET)",
+    "none": _T("Вручну (BOOT0=1, натиснути RESET)"),
     "dtr_reset_rts_boot0": "DTR → NRST, RTS → BOOT0",
     "rts_reset_dtr_boot0": "RTS → NRST, DTR → BOOT0",
 }
@@ -90,7 +91,7 @@ class BootloaderError(Exception):
 
 
 def device_info(pid):
-    return DEVICES.get(pid, (f"Невідомий STM32 (PID 0x{pid:03X})", None, None))
+    return DEVICES.get(pid, (_TF('Невідомий STM32 (PID 0x{0:03X})', pid), None, None))
 
 
 class Stm32Bootloader:
@@ -120,12 +121,12 @@ class Stm32Bootloader:
     def _ack(self, what, timeout=None):
         b = self._read(1, timeout)
         if not b:
-            raise BootloaderError(f"{what}: немає відповіді (таймаут)")
+            raise BootloaderError(_TF('{0}: немає відповіді (таймаут)', what))
         if b[0] == ACK:
             return
         if b[0] == NACK:
-            raise BootloaderError(f"{what}: NACK (команду відхилено — захист читання/запису або неправильна адреса?)")
-        raise BootloaderError(f"{what}: несподіваний байт 0x{b[0]:02X}")
+            raise BootloaderError(_TF('{0}: NACK (команду відхилено — захист читання/запису або неправильна адреса?)', what))
+        raise BootloaderError(_TF('{0}: несподіваний байт 0x{1:02X}', what, b[0]))
 
     def _write(self, data):
         self.ser.write(bytes(data))
@@ -183,18 +184,18 @@ class Stm32Bootloader:
                 # вже синхронізований раніше — це теж нормально
                 return True
             time.sleep(0.1)
-        raise BootloaderError("Немає відповіді від загрузчика STM32.\n"
+        raise BootloaderError(_T("Немає відповіді від загрузчика STM32.\n"
                               "Перевірте: BOOT0=1 і RESET, TX↔RX перехрещені, GND спільний, USART1 (PA9/PA10), "
-                              "парність Even (8E1), швидкість ≤ 115200.")
+                              "парність Even (8E1), швидкість ≤ 115200."))
 
     # ------------------------- команди -------------------------
     def get(self):
         self._cmd(CMD_GET)
         n = self._read(1)
         if not n:
-            raise BootloaderError("Get: немає даних")
+            raise BootloaderError(_T("Get: немає даних"))
         data = self._read(n[0] + 1)
-        self._ack("Get (кінець)")
+        self._ack(_T("Get (кінець)"))
         self.version = data[0]
         self.commands = list(data[1:])
         return self.version, self.commands
@@ -202,63 +203,63 @@ class Stm32Bootloader:
     def get_version(self):
         self._cmd(CMD_GET_VERSION)
         d = self._read(3)
-        self._ack("Get Version (кінець)")
+        self._ack(_T("Get Version (кінець)"))
         return d
 
     def get_id(self):
         self._cmd(CMD_GET_ID)
         n = self._read(1)
         if not n:
-            raise BootloaderError("Get ID: немає даних")
+            raise BootloaderError(_T("Get ID: немає даних"))
         pid = self._read(n[0] + 1)
-        self._ack("Get ID (кінець)")
+        self._ack(_T("Get ID (кінець)"))
         self.pid = int.from_bytes(pid, "big")
         return self.pid
 
     def read_memory(self, addr, n):
         if not 1 <= n <= 256:
-            raise ValueError("n має бути 1..256")
+            raise ValueError(_T("n має бути 1..256"))
         self._cmd(CMD_READ)
         self._write(self._addr(addr))
-        self._ack(f"Read 0x{addr:08X} (адреса)")
+        self._ack(_TF('Read 0x{0:08X} (адреса)', addr))
         self._write([n - 1, (n - 1) ^ 0xFF])
-        self._ack("Read (довжина)")
+        self._ack(_T("Read (довжина)"))
         data = self._read(n)
         if len(data) != n:
-            raise BootloaderError(f"Read: отримано {len(data)} з {n} байт")
+            raise BootloaderError(_TF('Read: отримано {0} з {1} байт', len(data), n))
         return data
 
     def write_memory(self, addr, data):
         if not data:
             return
         if len(data) > 256:
-            raise ValueError("макс. 256 байт")
+            raise ValueError(_T("макс. 256 байт"))
         if len(data) % 4:
             data = bytes(data) + b"\xFF" * (4 - len(data) % 4)
         self._cmd(CMD_WRITE)
         self._write(self._addr(addr))
-        self._ack(f"Write 0x{addr:08X} (адреса)")
+        self._ack(_TF('Write 0x{0:08X} (адреса)', addr))
         n = len(data) - 1
         chk = n
         for b in data:
             chk ^= b
         self._write(bytes([n]) + bytes(data) + bytes([chk]))
-        self._ack(f"Write 0x{addr:08X} (дані)", timeout=2)
+        self._ack(_TF('Write 0x{0:08X} (дані)', addr), timeout=2)
 
     def go(self, addr=FLASH_BASE):
         self._cmd(CMD_GO)
         self._write(self._addr(addr))
-        self._ack("Go (адреса)")
+        self._ack(_T("Go (адреса)"))
 
     def mass_erase(self):
         if CMD_EXT_ERASE in self.commands:
             self._cmd(CMD_EXT_ERASE)
             self._write([0xFF, 0xFF, 0x00])
-            self._ack("Extended Erase (масове)", timeout=120)
+            self._ack(_T("Extended Erase (масове)"), timeout=120)
         else:
             self._cmd(CMD_ERASE)
             self._write([0xFF, 0x00])
-            self._ack("Erase (масове)", timeout=60)
+            self._ack(_T("Erase (масове)"), timeout=60)
 
     def erase_pages(self, pages):
         pages = list(pages)
@@ -274,7 +275,7 @@ class Stm32Bootloader:
                 for b in payload:
                     chk ^= b
                 self._write(payload + bytes([chk]))
-                self._ack("Extended Erase (сторінки)", timeout=60)
+                self._ack(_T("Extended Erase (сторінки)"), timeout=60)
         else:
             for i in range(0, len(pages), 255):
                 chunk = pages[i:i + 255]
@@ -285,7 +286,7 @@ class Stm32Bootloader:
                 for b in payload:
                     chk ^= b
                 self._write(payload + bytes([chk]))
-                self._ack("Erase (сторінки)", timeout=30)
+                self._ack(_T("Erase (сторінки)"), timeout=30)
 
     def readout_unprotect(self):
         self._cmd(CMD_READOUT_UNPROTECT)
@@ -330,7 +331,7 @@ class Stm32Bootloader:
         for addr, data in segments:
             for off in range(0, len(data), block):
                 if cancel and cancel():
-                    raise BootloaderError("Скасовано")
+                    raise BootloaderError(_T("Скасовано"))
                 chunk = data[off:off + block]
                 if chunk.count(0xFF) == len(chunk) and len(segments) == 1 and off > 0:
                     done += len(chunk)   # стерта flash вже = 0xFF; пропускаємо порожні блоки
@@ -338,7 +339,7 @@ class Stm32Bootloader:
                 self.write_memory(addr + off, chunk)
                 done += len(chunk)
                 if progress:
-                    progress(done * 100 // total, f"Запис 0x{addr + off:08X}")
+                    progress(done * 100 // total, _TF('Запис 0x{0:08X}', addr + off))
 
     def verify_image(self, segments, progress=None, cancel=None, block=256):
         total = sum(len(d) for _, d in segments) or 1
@@ -346,24 +347,23 @@ class Stm32Bootloader:
         for addr, data in segments:
             for off in range(0, len(data), block):
                 if cancel and cancel():
-                    raise BootloaderError("Скасовано")
+                    raise BootloaderError(_T("Скасовано"))
                 want = data[off:off + block]
                 got = self.read_memory(addr + off, len(want))
                 if got != want:
                     bad = next(i for i in range(len(want)) if got[i] != want[i])
-                    raise BootloaderError(f"Верифікація: розбіжність за адресою 0x{addr + off + bad:08X} "
-                                          f"(очікувалось 0x{want[bad]:02X}, прочитано 0x{got[bad]:02X})")
+                    raise BootloaderError(_TF('Верифікація: розбіжність за адресою 0x{0:08X} (очікувалось 0x{1:02X}, прочитано 0x{2:02X})', addr + off + bad, want[bad], got[bad]))
                 done += len(want)
                 if progress:
-                    progress(done * 100 // total, f"Перевірка 0x{addr + off:08X}")
+                    progress(done * 100 // total, _TF('Перевірка 0x{0:08X}', addr + off))
 
     def read_range(self, addr, size, progress=None, cancel=None):
         out = bytearray()
         while len(out) < size:
             if cancel and cancel():
-                raise BootloaderError("Скасовано")
+                raise BootloaderError(_T("Скасовано"))
             n = min(256, size - len(out))
             out += self.read_memory(addr + len(out), n)
             if progress:
-                progress(len(out) * 100 // size, f"Читання 0x{addr + len(out):08X}")
+                progress(len(out) * 100 // size, _TF('Читання 0x{0:08X}', addr + len(out)))
         return bytes(out)

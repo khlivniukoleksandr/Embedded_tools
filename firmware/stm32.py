@@ -1,5 +1,6 @@
 """STM32: прошивка через вбудований UART-загрузчик (без утиліт), ST-Link/SWD (CubeProgrammer / st-flash /
 OpenOCD) або USB DFU (dfu-util). Визначення чипа, верифікація, бекап, зняття захисту."""
+from core.i18n import _T, _TF
 import os
 import re
 import tempfile
@@ -50,10 +51,10 @@ class Stm32Page(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
         root.setSpacing(10)
-        hdr = PageHeader("🔷", "STM32", "UART-загрузчик (вбудований, без утиліт) · ST-Link / SWD · USB DFU")
-        self.chip_state = Chip("Чип не визначено", "dim")
-        b_design = PushButton("🧩 Конструктор плат")
-        b_design.setToolTip("Проєкт підключень: розпіновка плати, датчики, дроти, pins.h")
+        hdr = PageHeader("🔷", "STM32", _T("UART-загрузчик (вбудований, без утиліт) · ST-Link / SWD · USB DFU"))
+        self.chip_state = Chip(_T("Чип не визначено"), "dim")
+        b_design = PushButton(_T("🧩 Конструктор плат"))
+        b_design.setToolTip(_T("Проєкт підключень: розпіновка плати, датчики, дроти, pins.h"))
         b_design.clicked.connect(self.open_designer)
         hdr.right.addWidget(b_design)
         hdr.right.addWidget(self.chip_state)
@@ -63,18 +64,18 @@ class Stm32Page(QWidget):
         fcard = Card()
         fr = QHBoxLayout()
         self.file_edit = LineEdit()
-        self.file_edit.setPlaceholderText("firmware.bin або firmware.hex (можна перетягнути)")
+        self.file_edit.setPlaceholderText(_T("firmware.bin або firmware.hex (можна перетягнути)"))
         self.file_edit.setText(settings.get("stm32_last_file") or "")
         self.file_edit.textChanged.connect(self._file_changed)
-        fr.addLayout(field("Файл прошивки", self.file_edit), 4)
-        b = PushButton("📂 Обрати…")
+        fr.addLayout(field(_T("Файл прошивки"), self.file_edit), 4)
+        b = PushButton(_T("📂 Обрати…"))
         b.clicked.connect(self.pick_file)
         fr.addLayout(field(" ", b))
         self.addr_edit = LineEdit()
         self.addr_edit.setText(settings.get("stm32_address") or "0x08000000")
         self.addr_edit.setFixedWidth(130)
-        self.addr_edit.setToolTip("Початкова адреса для .bin (для .hex адреси беруться з файлу)")
-        fr.addLayout(field("Адреса (.bin)", self.addr_edit))
+        self.addr_edit.setToolTip(_T("Початкова адреса для .bin (для .hex адреси беруться з файлу)"))
+        fr.addLayout(field(_T("Адреса (.bin)"), self.addr_edit))
         fcard.body.addLayout(fr)
         self.file_info = QLabel("")
         self.file_info.setStyleSheet("color: gray;")
@@ -83,7 +84,7 @@ class Stm32Page(QWidget):
 
         self.seg = SegmentedWidget()
         self.stack = QStackedWidget()
-        for key, title, w in (("uart", "🔌 UART-загрузчик", self._build_uart()),
+        for key, title, w in (("uart", _T("🔌 UART-загрузчик"), self._build_uart()),
                               ("swd", "🧷 ST-Link / SWD", self._build_swd()),
                               ("dfu", "🔗 USB DFU", self._build_dfu())):
             self.stack.addWidget(w)
@@ -101,8 +102,8 @@ class Stm32Page(QWidget):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(6, 0, 0, 0)
-        info = Card("🧾 Чип")
-        self.info_lbl = QLabel("Натисніть «Визначити»")
+        info = Card(_T("🧾 Чип"))
+        self.info_lbl = QLabel(_T("Натисніть «Визначити»"))
         self.info_lbl.setWordWrap(True)
         self.info_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         info.body.addWidget(self.info_lbl)
@@ -112,7 +113,7 @@ class Stm32Page(QWidget):
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         pr.addWidget(self.progress, 1)
-        self.btn_cancel = PushButton("✖ Скасувати")
+        self.btn_cancel = PushButton(_T("✖ Скасувати"))
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(lambda: self.job and self.job.cancel())
         pr.addWidget(self.btn_cancel)
@@ -134,49 +135,49 @@ class Stm32Page(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 6, 0)
-        c = Card("Підключення через USB-UART", "USART1: PA9 (TX) → RX адаптера, PA10 (RX) ← TX адаптера, GND. "
-                                              "BOOT0 = 1 і RESET — чип у загрузчику. Формат 8E1.")
+        c = Card(_T("Підключення через USB-UART"), _T("USART1: PA9 (TX) → RX адаптера, PA10 (RX) ← TX адаптера, GND. "
+                                              "BOOT0 = 1 і RESET — чип у загрузчику. Формат 8E1."))
         g = QGridLayout()
         self.u_port = PortPicker("stm32")
-        g.addLayout(field("Порт", self.u_port), 0, 0, 1, 2)
+        g.addLayout(field(_T("Порт"), self.u_port), 0, 0, 1, 2)
         self.u_baud = EditableComboBox()
         self.u_baud.addItems(["115200", "57600", "38400", "19200", "9600", "230400", "460800"])
         self.u_baud.setText(str(settings.get("stm32_baud")))
-        g.addLayout(field("Швидкість", self.u_baud), 1, 0)
+        g.addLayout(field(_T("Швидкість"), self.u_baud), 1, 0)
         self.u_boot = ComboBox()
         for k, v in BOOT_MODES.items():
             self.u_boot.addItem(v, userData=k)
         self.u_boot.setCurrentIndex(list(BOOT_MODES).index(settings.get("stm32_boot_ctrl") or "none"))
         self.u_boot.currentIndexChanged.connect(lambda: settings.put(stm32_boot_ctrl=self.u_boot.currentData()))
         g.addLayout(field("BOOT0 / RESET", self.u_boot), 1, 1)
-        self.u_inv = CheckBox("Інвертувати BOOT0 (є транзистор)")
+        self.u_inv = CheckBox(_T("Інвертувати BOOT0 (є транзистор)"))
         g.addWidget(self.u_inv, 2, 0, 1, 2)
         c.body.addLayout(g)
         lay.addWidget(c)
 
-        o = Card("Параметри")
+        o = Card(_T("Параметри"))
         self.u_erase = ComboBox()
-        self.u_erase.addItem("Стерти всю flash (mass erase)", userData="mass")
-        self.u_erase.addItem("Не стирати", userData="none")
-        o.body.addLayout(field("Стирання перед записом", self.u_erase))
-        self.u_verify = CheckBox("Перевірити після запису (читання назад)")
+        self.u_erase.addItem(_T("Стерти всю flash (mass erase)"), userData="mass")
+        self.u_erase.addItem(_T("Не стирати"), userData="none")
+        o.body.addLayout(field(_T("Стирання перед записом"), self.u_erase))
+        self.u_verify = CheckBox(_T("Перевірити після запису (читання назад)"))
         self.u_verify.setChecked(bool(settings.get("stm32_verify")))
         self.u_verify.toggled.connect(lambda v: settings.put(stm32_verify=v))
         o.body.addWidget(self.u_verify)
-        self.u_go = CheckBox("Запустити програму після прошивки")
+        self.u_go = CheckBox(_T("Запустити програму після прошивки"))
         self.u_go.setChecked(True)
         o.body.addWidget(self.u_go)
-        self.u_monitor = CheckBox("Відкрити Serial-монітор після прошивки (115200 8N1)")
+        self.u_monitor = CheckBox(_T("Відкрити Serial-монітор після прошивки (115200 8N1)"))
         o.body.addWidget(self.u_monitor)
         lay.addWidget(o)
 
-        a = Card("Дії")
+        a = Card(_T("Дії"))
         grid = QGridLayout()
         self.u_buttons = []
-        items = [("🔍 Визначити чип", self.uart_detect, True), ("⚡ Прошити", self.uart_flash, True),
-                 ("🧽 Стерти все", self.uart_erase, False), ("💾 Бекап flash → файл", self.uart_read, False),
-                 ("▶ Запустити (Go)", self.uart_go, False), ("🔓 Зняти захист читання", self.uart_unprotect, False),
-                 ("🔏 Зняти захист запису", self.uart_wunprotect, False)]
+        items = [(_T("🔍 Визначити чип"), self.uart_detect, True), (_T("⚡ Прошити"), self.uart_flash, True),
+                 (_T("🧽 Стерти все"), self.uart_erase, False), (_T("💾 Бекап flash → файл"), self.uart_read, False),
+                 (_T("▶ Запустити (Go)"), self.uart_go, False), (_T("🔓 Зняти захист читання"), self.uart_unprotect, False),
+                 (_T("🔏 Зняти захист запису"), self.uart_wunprotect, False)]
         for i, (t, fn, primary) in enumerate(items):
             b = PrimaryPushButton(t) if primary else PushButton(t)
             b.clicked.connect(fn)
@@ -191,11 +192,11 @@ class Stm32Page(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 6, 0)
-        c = Card("Програматор ST-Link (SWD)", "Використовується встановлена утиліта. Підтримуються "
-                                             "STM32CubeProgrammer CLI, stlink (st-flash) і OpenOCD.")
+        c = Card(_T("Програматор ST-Link (SWD)"), _T("Використовується встановлена утиліта. Підтримуються "
+                                             "STM32CubeProgrammer CLI, stlink (st-flash) і OpenOCD."))
         self.s_tool = ComboBox()
         self.s_tool.currentIndexChanged.connect(self._update_cmd_preview)
-        c.body.addLayout(field("Утиліта", self.s_tool))
+        c.body.addLayout(field(_T("Утиліта"), self.s_tool))
         self.s_tools_lbl = QLabel("")
         self.s_tools_lbl.setWordWrap(True)
         self.s_tools_lbl.setStyleSheet("color: gray;")
@@ -204,13 +205,13 @@ class Stm32Page(QWidget):
         self.s_target.addItems(OPENOCD_TARGETS)
         self.s_target.setCurrentText("stm32f4x")
         self.s_target.currentIndexChanged.connect(self._update_cmd_preview)
-        c.body.addLayout(field("Ціль OpenOCD", self.s_target))
+        c.body.addLayout(field(_T("Ціль OpenOCD"), self.s_target))
         self.s_freq = ComboBox()
-        self.s_freq.addItems(["за замовчуванням", "4000", "1800", "950", "480", "100"])
-        c.body.addLayout(field("Частота SWD, кГц (CubeProgrammer/OpenOCD)", self.s_freq))
-        self.s_ur = CheckBox("Connect under reset (якщо чип «спить» / SWD вимкнено)")
+        self.s_freq.addItems([_T("за замовчуванням"), "4000", "1800", "950", "480", "100"])
+        c.body.addLayout(field(_T("Частота SWD, кГц (CubeProgrammer/OpenOCD)"), self.s_freq))
+        self.s_ur = CheckBox(_T("Connect under reset (якщо чип «спить» / SWD вимкнено)"))
         c.body.addWidget(self.s_ur)
-        self.s_verify = CheckBox("Перевірити після запису")
+        self.s_verify = CheckBox(_T("Перевірити після запису"))
         self.s_verify.setChecked(True)
         c.body.addWidget(self.s_verify)
         self.s_cmd = QLabel("")
@@ -222,19 +223,19 @@ class Stm32Page(QWidget):
         for wdg in (self.s_ur, self.s_verify):
             wdg.toggled.connect(self._update_cmd_preview)
         lay.addWidget(c)
-        a = Card("Дії")
+        a = Card(_T("Дії"))
         grid = QGridLayout()
         self.s_buttons = []
-        for i, (t, fn, primary) in enumerate((("🔍 Знайти програматор / чип", self.swd_probe, True),
-                                              ("⚡ Прошити", self.swd_flash, True),
-                                              ("🧽 Стерти все", self.swd_erase, False),
+        for i, (t, fn, primary) in enumerate(((_T("🔍 Знайти програматор / чип"), self.swd_probe, True),
+                                              (_T("⚡ Прошити"), self.swd_flash, True),
+                                              (_T("🧽 Стерти все"), self.swd_erase, False),
                                               ("🔄 Reset", self.swd_reset, False))):
             b = PrimaryPushButton(t) if primary else PushButton(t)
             b.clicked.connect(fn)
             grid.addWidget(b, i // 2, i % 2)
             self.s_buttons.append(b)
         a.body.addLayout(grid)
-        b = PushButton("↻ Перевірити утиліти ще раз")
+        b = PushButton(_T("↻ Перевірити утиліти ще раз"))
         b.clicked.connect(self.refresh_tools)
         a.body.addWidget(b)
         lay.addWidget(a)
@@ -245,8 +246,8 @@ class Stm32Page(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 6, 0)
-        c = Card("USB DFU (вбудований USB-загрузчик)", "Для чипів з USB (F0x2, F4, F7, G4, H7, L4…): BOOT0=1, "
-                                                     "підключіть USB → пристрій 0483:DF11. Потрібен dfu-util.")
+        c = Card(_T("USB DFU (вбудований USB-загрузчик)"), _T("Для чипів з USB (F0x2, F4, F7, G4, H7, L4…): BOOT0=1, "
+                                                     "підключіть USB → пристрій 0483:DF11. Потрібен dfu-util."))
         self.d_tool_lbl = QLabel("")
         self.d_tool_lbl.setWordWrap(True)
         c.body.addWidget(self.d_tool_lbl)
@@ -255,17 +256,17 @@ class Stm32Page(QWidget):
         self.d_alt.setFixedWidth(80)
         self.d_alt.setToolTip("Alt setting: 0 — Internal Flash")
         c.body.addLayout(field("Alt (0 = Internal Flash)", self.d_alt))
-        self.d_leave = CheckBox("Вийти з DFU і запустити програму (:leave)")
+        self.d_leave = CheckBox(_T("Вийти з DFU і запустити програму (:leave)"))
         self.d_leave.setChecked(True)
         c.body.addWidget(self.d_leave)
-        self.d_mass = CheckBox("Масове стирання перед записом (:mass-erase, потрібен dfu-util ≥ 0.10)")
+        self.d_mass = CheckBox(_T("Масове стирання перед записом (:mass-erase, потрібен dfu-util ≥ 0.10)"))
         c.body.addWidget(self.d_mass)
         lay.addWidget(c)
-        a = Card("Дії")
+        a = Card(_T("Дії"))
         grid = QGridLayout()
         self.d_buttons = []
-        for i, (t, fn, primary) in enumerate((("🔍 Знайти DFU-пристрої", self.dfu_list, True),
-                                              ("⚡ Прошити", self.dfu_flash, True))):
+        for i, (t, fn, primary) in enumerate(((_T("🔍 Знайти DFU-пристрої"), self.dfu_list, True),
+                                              (_T("⚡ Прошити"), self.dfu_flash, True))):
             b = PrimaryPushButton(t) if primary else PushButton(t)
             b.clicked.connect(fn)
             grid.addWidget(b, 0, i)
@@ -294,23 +295,23 @@ class Stm32Page(QWidget):
         missing = [k for k, v in self.tools.items() if not v and k != "dfuutil"]
         txt = "<br>".join(found) if found else ""
         if not any(self.tools.get(k) for k in ("cubeprog", "stflash", "openocd")):
-            txt += ("<b>Жодної SWD-утиліти не знайдено.</b> Встановіть одну: STM32CubeProgrammer (st.com), "
+            txt += (_T("<b>Жодної SWD-утиліти не знайдено.</b> Встановіть одну: STM32CubeProgrammer (st.com), "
                     "stlink-tools (<code>sudo apt install stlink-tools</code>) або OpenOCD "
-                    "(<code>sudo apt install openocd</code>).")
+                    "(<code>sudo apt install openocd</code>)."))
         self.s_tools_lbl.setText(txt)
         for b in self.s_buttons:
             b.setEnabled(self.s_tool.count() > 0)
         d = self.tools.get("dfuutil")
         self.d_tool_lbl.setText(f"✔ dfu-util: {d}" if d else
-                                "✖ dfu-util не знайдено (Linux: sudo apt install dfu-util; Windows: dfu-util + драйвер WinUSB через Zadig)")
+                                _T("✖ dfu-util не знайдено (Linux: sudo apt install dfu-util; Windows: dfu-util + драйвер WinUSB через Zadig)"))
         for b in self.d_buttons:
             b.setEnabled(bool(d))
         self._update_cmd_preview()
 
     # =============================== файл ===============================
     def pick_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Прошивка STM32", os.path.dirname(self.file_edit.text()),
-                                              "Прошивка (*.bin *.hex *.ihex);;Усі (*)")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Прошивка STM32"), os.path.dirname(self.file_edit.text()),
+                                              _T("Прошивка (*.bin *.hex *.ihex);;Усі (*)"))
         if path:
             self.file_edit.setText(path)
 
@@ -331,14 +332,14 @@ class Stm32Page(QWidget):
             self.file_info.setText("")
             return
         if not os.path.isfile(p):
-            self.file_info.setText("⚠ Файл не знайдено")
+            self.file_info.setText(_T("⚠ Файл не знайдено"))
             return
         try:
             segs = self.segments()
             total = sum(len(d) for _, d in segs)
             ranges = ", ".join(f"0x{a:08X}–0x{a + len(d) - 1:08X}" for a, d in segs[:4])
             more = f" (+{len(segs) - 4})" if len(segs) > 4 else ""
-            self.file_info.setText(f"{human_size(total)} · {len(segs)} сегмент(и): {ranges}{more}")
+            self.file_info.setText(_TF('{0} · {1} сегмент(и): {2}{3}', human_size(total), len(segs), ranges, more))
         except Exception as e:
             self.file_info.setText(f"⚠ {e}")
         self._update_cmd_preview()
@@ -351,7 +352,7 @@ class Stm32Page(QWidget):
     def _need_file(self):
         p = self.file_edit.text().strip()
         if not p or not os.path.isfile(p):
-            QMessageBox.warning(self, "STM32", "Оберіть файл прошивки (.bin або .hex).")
+            QMessageBox.warning(self, "STM32", _T("Оберіть файл прошивки (.bin або .hex)."))
             return None
         try:
             segs = self.segments()
@@ -362,8 +363,7 @@ class Stm32Page(QWidget):
             end = max(a + len(d) for a, d in segs)
             limit = FLASH_BASE + self.last_info["flash_kb"] * 1024
             if any(FLASH_BASE <= a < limit for a, _ in segs) and end > limit:
-                if QMessageBox.question(self, "Розмір", f"Прошивка закінчується на 0x{end:08X}, а flash чипа — "
-                                        f"{self.last_info['flash_kb']} КБ (до 0x{limit:08X}). Продовжити?") \
+                if QMessageBox.question(self, _T("Розмір"), _TF('Прошивка закінчується на 0x{0:08X}, а flash чипа — {1} КБ (до 0x{2:08X}). Продовжити?', end, self.last_info['flash_kb'], limit)) \
                         != QMessageBox.StandardButton.Yes:
                     return None
         return segs
@@ -408,14 +408,14 @@ class Stm32Page(QWidget):
         self.progress.setRange(0, 100)
         dt = time.time() - getattr(self, "_t0", time.time())
         if ok:
-            self.log.log(f"✔ Готово за {dt:.1f} с", "ok")
+            self.log.log(_TF('✔ Готово за {0:.1f} с', dt), "ok")
             if on_ok:
                 try:
                     on_ok(res)
                 except Exception as e:
                     self.log.log(str(e), "err")
         else:
-            self.progress.setFormat("помилка")
+            self.progress.setFormat(_T("помилка"))
             self.log.log(f"✖ {res}", "err")
         if self._lease:
             lease, self._lease = self._lease, None
@@ -425,23 +425,23 @@ class Stm32Page(QWidget):
         self.last_info = info
         rows = [f"<b>{info['name']}</b>", f"PID: 0x{info['pid']:03X}"]
         if info.get("flash_kb"):
-            rows.append(f"Flash: {info['flash_kb']} КБ")
+            rows.append(_TF('Flash: {0} КБ', info['flash_kb']))
         if info.get("uid"):
             rows.append(f"UID: {info['uid']}")
         if info.get("bootloader"):
-            rows.append(f"Загрузчик: v{info['bootloader']}")
+            rows.append(_TF('Загрузчик: v{0}', info['bootloader']))
         if info.get("rdp"):
-            rows.append("<span style='color:#f87171'>🔒 Увімкнено захист читання (RDP). Читання недоступне; "
-                        "«Зняти захист читання» зітре всю flash.</span>")
+            rows.append(_T("<span style='color:#f87171'>🔒 Увімкнено захист читання (RDP). Читання недоступне; "
+                        "«Зняти захист читання» зітре всю flash.</span>"))
         if info.get("commands"):
-            rows.append("<span style='color:gray'>Команди: " + ", ".join(info["commands"]) + "</span>")
+            rows.append(_T("<span style='color:gray'>Команди: ") + ", ".join(info["commands"]) + "</span>")
         if info.get("raw"):
             rows.append(f"<pre>{info['raw']}</pre>")
         self.info_lbl.setText("<br>".join(rows))
         self.chip_state.set(f"✔ {info['name']}", "ok")
         if info.get("family") and info["family"] in OPENOCD_TARGETS:
             self.s_target.setCurrentText(info["family"])
-        self.notify.emit("STM32 визначено", info["name"], "info")
+        self.notify.emit(_T("STM32 визначено"), info["name"], "info")
 
     # =============================== UART ===============================
     def _uart_session(self, job, body):
@@ -449,7 +449,7 @@ class Stm32Page(QWidget):
         baud = parse_int(self.u_baud.text(), 115200)
         mode = self.u_boot.currentData()
         inv = self.u_inv.isChecked()
-        job.log(f"Відкриваю {port} @ {baud} 8E1")
+        job.log(_TF('Відкриваю {0} @ {1} 8E1', port, baud))
         try:
             ser = make_serial(port, baud, 8, "E", 1, timeout=0.1, dtr=False, rts=False)
         except Exception as e:
@@ -457,10 +457,10 @@ class Stm32Page(QWidget):
         try:
             bl = Stm32Bootloader(ser)
             if mode != "none":
-                job.log(f"Вхід у загрузчик: {BOOT_MODES[mode]}")
+                job.log(_TF('Вхід у загрузчик: {0}', BOOT_MODES[mode]))
             bl.enter_bootloader(mode, inv)
             bl.sync()
-            job.log("Синхронізовано з загрузчиком", "ok")
+            job.log(_T("Синхронізовано з загрузчиком"), "ok")
             bl.get()
             return body(bl, mode, inv)
         finally:
@@ -469,7 +469,7 @@ class Stm32Page(QWidget):
     def _uart_port(self):
         port = self.u_port.port()
         if not port:
-            QMessageBox.warning(self, "STM32", "Оберіть порт.")
+            QMessageBox.warning(self, "STM32", _T("Оберіть порт."))
         settings.put(stm32_baud=parse_int(self.u_baud.text(), 115200))
         return port
 
@@ -481,12 +481,12 @@ class Stm32Page(QWidget):
         def work(job):
             def body(bl, mode, inv):
                 info = bl.identify()
-                job.log(f"Чип: {info['name']} (PID 0x{info['pid']:03X})", "ok")
+                job.log(_TF('Чип: {0} (PID 0x{1:03X})', info['name'], info['pid']), "ok")
                 if mode != "none":
                     bl.leave_bootloader(mode, inv)
                 return info
             return self._uart_session(job, body)
-        self._start("Визначення STM32 (UART)", work, port, on_ok=self._show_info)
+        self._start(_T("Визначення STM32 (UART)"), work, port, on_ok=self._show_info)
 
     def uart_flash(self):
         port = self._uart_port()
@@ -501,66 +501,65 @@ class Stm32Page(QWidget):
         def work(job):
             def body(bl, mode, inv):
                 info = bl.identify()
-                job.log(f"Чип: {info['name']}" + (f", flash {info['flash_kb']} КБ" if info.get("flash_kb") else ""), "ok")
+                job.log(_TF('Чип: {0}', info['name']) + (_TF(', flash {0} КБ', info['flash_kb']) if info.get("flash_kb") else ""), "ok")
                 if info.get("rdp"):
-                    raise BootloaderError("Увімкнено захист читання (RDP). Спершу «Зняти захист читання».")
+                    raise BootloaderError(_T("Увімкнено захист читання (RDP). Спершу «Зняти захист читання»."))
                 if erase == "mass":
-                    job.progress(-1, "Стирання…")
-                    job.log("Масове стирання flash…")
+                    job.progress(-1, _T("Стирання…"))
+                    job.log(_T("Масове стирання flash…"))
                     bl.mass_erase()
-                    job.log("Стерто", "ok")
+                    job.log(_T("Стерто"), "ok")
                 total = sum(len(d) for _, d in segs)
-                job.log(f"Запис {human_size(total)}…")
+                job.log(_TF('Запис {0}…', human_size(total)))
                 t0 = time.time()
                 bl.write_image(segs, progress=job.progress, cancel=lambda: job.cancelled)
                 dt = max(0.01, time.time() - t0)
-                job.log(f"Записано за {dt:.1f} с ({human_size(total / dt)}/с)", "ok")
+                job.log(_TF('Записано за {0:.1f} с ({1}/с)', dt, human_size(total / dt)), "ok")
                 if verify:
                     bl.verify_image(segs, progress=job.progress, cancel=lambda: job.cancelled)
-                    job.log("Верифікація пройдена", "ok")
+                    job.log(_T("Верифікація пройдена"), "ok")
                 if go:
                     if mode != "none":
                         bl.leave_bootloader(mode, inv)
-                        job.log("Reset з BOOT0=0 — програма запущена", "ok")
+                        job.log(_T("Reset з BOOT0=0 — програма запущена"), "ok")
                     else:
                         start = segs[0][0] if segs[0][0] >= FLASH_BASE else FLASH_BASE
                         bl.go(start)
-                        job.log(f"Go 0x{start:08X} — програма запущена "
-                                "(після наступного RESET з BOOT0=1 знову стартує загрузчик)", "ok")
+                        job.log(_TF('Go 0x{0:08X} — програма запущена (після наступного RESET з BOOT0=1 знову стартує загрузчик)', start), "ok")
                 return info
             return self._uart_session(job, body)
 
         def ok(info):
             self._show_info(info)
-            self.chip_state.set("✔ Прошито", "ok")
-            self.notify.emit("STM32 прошито", f"{info['name']} через {port}", "online")
+            self.chip_state.set(_T("✔ Прошито"), "ok")
+            self.notify.emit(_T("STM32 прошито"), _TF('{0} через {1}', info['name'], port), "online")
             if monitor:
                 QTimer.singleShot(400, lambda: self.open_monitor.emit(port, 115200))
-        self._start("Прошивка STM32 (UART)", work, port, on_ok=ok)
+        self._start(_T("Прошивка STM32 (UART)"), work, port, on_ok=ok)
 
     def uart_erase(self):
         port = self._uart_port()
-        if not port or QMessageBox.question(self, "Стерти", "Стерти всю flash STM32?") != QMessageBox.StandardButton.Yes:
+        if not port or QMessageBox.question(self, _T("Стерти"), _T("Стерти всю flash STM32?")) != QMessageBox.StandardButton.Yes:
             return
 
         def work(job):
             def body(bl, mode, inv):
-                job.progress(-1, "Стирання…")
+                job.progress(-1, _T("Стирання…"))
                 bl.mass_erase()
-                job.log("Flash стерто", "ok")
+                job.log(_T("Flash стерто"), "ok")
             return self._uart_session(job, body)
-        self._start("Стирання STM32", work, port)
+        self._start(_T("Стирання STM32"), work, port)
 
     def uart_read(self):
         port = self._uart_port()
         if not port:
             return
         default = f"{self.last_info['flash_kb']}K" if self.last_info and self.last_info.get("flash_kb") else "64K"
-        size, ok = QInputDialog.getText(self, "Бекап", "Скільки зчитати з 0x08000000 (напр. 64K, 0x20000):", text=default)
+        size, ok = QInputDialog.getText(self, _T("Бекап"), _T("Скільки зчитати з 0x08000000 (напр. 64K, 0x20000):"), text=default)
         n = parse_int(size) if ok else None
         if not n:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти", time.strftime("stm32_flash_%Y%m%d_%H%M.bin"), "*.bin")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти"), time.strftime("stm32_flash_%Y%m%d_%H%M.bin"), "*.bin")
         if not path:
             return
 
@@ -569,9 +568,9 @@ class Stm32Page(QWidget):
                 data = bl.read_range(FLASH_BASE, n, progress=job.progress, cancel=lambda: job.cancelled)
                 with open(path, "wb") as f:
                     f.write(data)
-                job.log(f"Збережено {human_size(len(data))} у {path}", "ok")
+                job.log(_TF('Збережено {0} у {1}', human_size(len(data)), path), "ok")
             return self._uart_session(job, body)
-        self._start("Зчитування flash STM32", work, port)
+        self._start(_T("Зчитування flash STM32"), work, port)
 
     def uart_go(self):
         port = self._uart_port()
@@ -583,27 +582,27 @@ class Stm32Page(QWidget):
             def body(bl, mode, inv):
                 if mode != "none":
                     bl.leave_bootloader(mode, inv)
-                    job.log("Reset з BOOT0=0", "ok")
+                    job.log(_T("Reset з BOOT0=0"), "ok")
                 else:
                     bl.go(addr)
                     job.log(f"Go 0x{addr:08X}", "ok")
             return self._uart_session(job, body)
-        self._start("Запуск програми", work, port)
+        self._start(_T("Запуск програми"), work, port)
 
     def uart_unprotect(self):
         port = self._uart_port()
         if not port or QMessageBox.warning(
-                self, "Зняти захист читання", "Readout Unprotect ЗІТРЕ ВСЮ FLASH і зніме RDP. Продовжити?",
+                self, _T("Зняти захист читання"), _T("Readout Unprotect ЗІТРЕ ВСЮ FLASH і зніме RDP. Продовжити?"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
 
         def work(job):
             def body(bl, mode, inv):
-                job.progress(-1, "Стирання…")
+                job.progress(-1, _T("Стирання…"))
                 bl.readout_unprotect()
-                job.log("RDP знято, flash стерто. Чип перезавантажився — повторно увійдіть у загрузчик.", "ok")
+                job.log(_T("RDP знято, flash стерто. Чип перезавантажився — повторно увійдіть у загрузчик."), "ok")
             return self._uart_session(job, body)
-        self._start("Зняття захисту читання", work, port)
+        self._start(_T("Зняття захисту читання"), work, port)
 
     def uart_wunprotect(self):
         port = self._uart_port()
@@ -613,9 +612,9 @@ class Stm32Page(QWidget):
         def work(job):
             def body(bl, mode, inv):
                 bl.write_unprotect()
-                job.log("Захист запису знято. Чип перезавантажився.", "ok")
+                job.log(_T("Захист запису знято. Чип перезавантажився."), "ok")
             return self._uart_session(job, body)
-        self._start("Зняття захисту запису", work, port)
+        self._start(_T("Зняття захисту запису"), work, port)
 
     # =============================== SWD ===============================
     def _swd_argv(self, action):
@@ -676,12 +675,12 @@ class Stm32Page(QWidget):
         if not hasattr(self, "s_cmd"):
             return
         argv = self._swd_argv("flash") if self.s_tool.count() else None
-        self.s_cmd.setText(("Команда прошивки:\n" + " ".join(argv)) if argv else "")
+        self.s_cmd.setText((_T("Команда прошивки:\n") + " ".join(argv)) if argv else "")
 
     def _swd_run(self, action, title, need_file=False):
         argv = self._swd_argv(action)
         if not argv:
-            QMessageBox.warning(self, "SWD", "Немає утиліти для ST-Link.")
+            QMessageBox.warning(self, "SWD", _T("Немає утиліти для ST-Link."))
             return
         if need_file and not self._need_file():
             return
@@ -693,13 +692,13 @@ class Stm32Page(QWidget):
             if code != 0:
                 if any(k in low for k in ("no stlink", "no st-link", "unable to open", "not detected", "no debug probe",
                                           "open failed", "couldn't find")):
-                    raise RuntimeError("Програматор ST-Link не знайдено. Перевірте USB-кабель і права "
-                                       "(Linux: udev-правила stlink / група plugdev).")
+                    raise RuntimeError(_T("Програматор ST-Link не знайдено. Перевірте USB-кабель і права "
+                                       "(Linux: udev-правила stlink / група plugdev)."))
                 if "target voltage" in low and "0.0" in low or "no target" in low or "cannot connect" in low \
                         or "failed to enter swd" in low:
-                    raise RuntimeError("Немає зв'язку з чипом: перевірте SWDIO/SWCLK/GND/3.3V або увімкніть "
-                                       "«Connect under reset».")
-                raise RuntimeError(f"Утиліта завершилась з кодом {code}")
+                    raise RuntimeError(_T("Немає зв'язку з чипом: перевірте SWDIO/SWCLK/GND/3.3V або увімкніть "
+                                       "«Connect under reset»."))
+                raise RuntimeError(_TF('Утиліта завершилась з кодом {0}', code))
             return out
 
         def ok(out):
@@ -707,22 +706,22 @@ class Stm32Page(QWidget):
             if info:
                 self._show_info(info)
             if action == "flash":
-                self.chip_state.set("✔ Прошито", "ok")
-                self.notify.emit("STM32 прошито", "через ST-Link", "online")
+                self.chip_state.set(_T("✔ Прошито"), "ok")
+                self.notify.emit(_T("STM32 прошито"), _T("через ST-Link"), "online")
         self._start(title, work, on_ok=ok)
 
     def swd_probe(self):
-        self._swd_run("probe", "Пошук ST-Link / чипа")
+        self._swd_run("probe", _T("Пошук ST-Link / чипа"))
 
     def swd_flash(self):
-        self._swd_run("flash", "Прошивка через ST-Link", need_file=True)
+        self._swd_run("flash", _T("Прошивка через ST-Link"), need_file=True)
 
     def swd_erase(self):
-        if QMessageBox.question(self, "Стерти", "Стерти всю flash через ST-Link?") == QMessageBox.StandardButton.Yes:
-            self._swd_run("erase", "Стирання через ST-Link")
+        if QMessageBox.question(self, _T("Стерти"), _T("Стерти всю flash через ST-Link?")) == QMessageBox.StandardButton.Yes:
+            self._swd_run("erase", _T("Стирання через ST-Link"))
 
     def swd_reset(self):
-        self._swd_run("reset", "Reset через ST-Link")
+        self._swd_run("reset", _T("Reset через ST-Link"))
 
     # =============================== DFU ===============================
     def dfu_list(self):
@@ -732,11 +731,11 @@ class Stm32Page(QWidget):
             code, out = run_tool(job, [exe, "-l"])
             devs = re.findall(r'Found DFU: \[([0-9a-fA-F]{4}:[0-9a-fA-F]{4})\].*?alt=(\d+), name="([^"]*)"', out)
             if not devs:
-                job.log("DFU-пристроїв не знайдено. BOOT0=1 + RESET і підключіть USB чипа (не ST-Link).", "warn")
+                job.log(_T("DFU-пристроїв не знайдено. BOOT0=1 + RESET і підключіть USB чипа (не ST-Link)."), "warn")
             for vp, alt, name in devs:
                 job.log(f"• {vp}  alt={alt}  {name}", "ok")
             return devs
-        self._start("Пошук DFU", work)
+        self._start(_T("Пошук DFU"), work)
 
     def dfu_flash(self):
         segs = self._need_file()
@@ -746,7 +745,7 @@ class Stm32Page(QWidget):
         start = segs[0][0]
         end = max(a + len(d) for a, d in segs)
         if end - start > 16 * 1024 * 1024:
-            QMessageBox.warning(self, "DFU", "Сегменти .hex розкидані надто далеко — DFU пише суцільний образ.")
+            QMessageBox.warning(self, "DFU", _T("Сегменти .hex розкидані надто далеко — DFU пише суцільний образ."))
             return
         blob = bytearray(b"\xFF" * (end - start))
         for a, d in segs:
@@ -768,11 +767,11 @@ class Stm32Page(QWidget):
                     pass
             # 74 після «:leave» — нормально: чип пішов у програму, не відповівши на get_status
             if code != 0 and not (code == 74 and leave):
-                raise RuntimeError(f"dfu-util завершився з кодом {code}")
+                raise RuntimeError(_TF('dfu-util завершився з кодом {0}', code))
             return out
-        self._start("Прошивка через USB DFU", work,
-                    on_ok=lambda _: (self.chip_state.set("✔ Прошито (DFU)", "ok"),
-                                     self.notify.emit("STM32 прошито", "через USB DFU", "online")))
+        self._start(_T("Прошивка через USB DFU"), work,
+                    on_ok=lambda _: (self.chip_state.set(_T("✔ Прошито (DFU)"), "ok"),
+                                     self.notify.emit(_T("STM32 прошито"), _T("через USB DFU"), "online")))
 
     def busy(self):
         return self.job is not None

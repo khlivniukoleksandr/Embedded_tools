@@ -53,6 +53,7 @@ DEFAULTS = {
     "last_page": "home",
     "nav_collapsed": False,
     "notify_usb": True,              # сповіщення про підключення / відключення USB-пристроїв
+    "language": "auto",              # auto | uk | en — застосовується після перезапуску (core/i18n.py)
     "check_updates": True,           # раз на добу питати GitHub Releases про нову версію
     "last_update_check": 0,
     "skipped_version": "",

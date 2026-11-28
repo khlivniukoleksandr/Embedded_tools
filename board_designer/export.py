@@ -1,5 +1,6 @@
 """Генерація з проєкту плати: заготовки прошивки (Arduino / ESP-IDF / MicroPython), BOM, KiCad-netlist;
 імпорт розпіновки з STM32CubeMX (.ioc)."""
+from core.i18n import _T, _TF
 import csv
 import io
 import re
@@ -10,39 +11,39 @@ from . import library, power
 # бібліотека Arduino, include, оголошення, ініціалізація, читання в loop() (формат key=value — для «Графіка»)
 ARDUINO = {
     "bme280": ("Adafruit BME280", ["Adafruit_BME280.h"], "Adafruit_BME280 {o};",
-               'if (!{o}.begin({addr}, &Wire)) Serial.println("{ref}: BME280 не знайдено ({addr})");',
+               _T('if (!{o}.begin({addr}, &Wire)) Serial.println("{ref}: BME280 не знайдено ({addr})");'),
                'Serial.printf("{p}temp=%.2f {p}hum=%.1f {p}press=%.1f\\n", {o}.readTemperature(), {o}.readHumidity(), {o}.readPressure() / 100.0);'),
     "bmp388": ("Adafruit BMP3XX", ["Adafruit_BMP3XX.h"], "Adafruit_BMP3XX {o};",
-               'if (!{o}.begin_I2C({addr})) Serial.println("{ref}: BMP388 не знайдено");',
+               _T('if (!{o}.begin_I2C({addr})) Serial.println("{ref}: BMP388 не знайдено");'),
                'if ({o}.performReading()) Serial.printf("{p}press=%.2f {p}temp=%.2f\\n", {o}.pressure / 100.0, {o}.temperature);'),
     "mpu6050": ("Adafruit MPU6050", ["Adafruit_MPU6050.h"], "Adafruit_MPU6050 {o};",
-                'if (!{o}.begin({addr})) Serial.println("{ref}: MPU6050 не знайдено");',
+                _T('if (!{o}.begin({addr})) Serial.println("{ref}: MPU6050 не знайдено");'),
                 'sensors_event_t a, g, t; {o}.getEvent(&a, &g, &t);\n  Serial.printf("{p}ax=%.2f {p}ay=%.2f {p}az=%.2f {p}gx=%.2f\\n", a.acceleration.x, a.acceleration.y, a.acceleration.z, g.gyro.x);'),
     "ssd1306": ("Adafruit SSD1306", ["Adafruit_GFX.h", "Adafruit_SSD1306.h"], "Adafruit_SSD1306 {o}(128, 64, &Wire, -1);",
-                'if (!{o}.begin(SSD1306_SWITCHCAPVCC, {addr})) Serial.println("{ref}: OLED не знайдено");\n  {o}.clearDisplay(); {o}.setTextColor(SSD1306_WHITE); {o}.setCursor(0, 0); {o}.println("Hello"); {o}.display();', ""),
+                _T('if (!{o}.begin(SSD1306_SWITCHCAPVCC, {addr})) Serial.println("{ref}: OLED не знайдено");\n  {o}.clearDisplay(); {o}.setTextColor(SSD1306_WHITE); {o}.setCursor(0, 0); {o}.println("Hello"); {o}.display();'), ""),
     "lcd1602": ("LiquidCrystal I2C", ["LiquidCrystal_I2C.h"], "LiquidCrystal_I2C {o}({addr}, 16, 2);",
                 '{o}.init(); {o}.backlight(); {o}.print("Hello");', ""),
-    "aht20": ("Adafruit AHTX0", ["Adafruit_AHTX0.h"], "Adafruit_AHTX0 {o};", 'if (!{o}.begin()) Serial.println("{ref}: AHT20 не знайдено");',
+    "aht20": ("Adafruit AHTX0", ["Adafruit_AHTX0.h"], "Adafruit_AHTX0 {o};", _T('if (!{o}.begin()) Serial.println("{ref}: AHT20 не знайдено");'),
               'sensors_event_t h, t; {o}.getEvent(&h, &t);\n  Serial.printf("{p}temp=%.2f {p}hum=%.1f\\n", t.temperature, h.relative_humidity);'),
-    "sht31": ("Adafruit SHT31", ["Adafruit_SHT31.h"], "Adafruit_SHT31 {o};", 'if (!{o}.begin({addr})) Serial.println("{ref}: SHT31 не знайдено");',
+    "sht31": ("Adafruit SHT31", ["Adafruit_SHT31.h"], "Adafruit_SHT31 {o};", _T('if (!{o}.begin({addr})) Serial.println("{ref}: SHT31 не знайдено");'),
               'Serial.printf("{p}temp=%.2f {p}hum=%.1f\\n", {o}.readTemperature(), {o}.readHumidity());'),
     "bh1750": ("BH1750 (claws)", ["BH1750.h"], "BH1750 {o}({addr});", '{o}.begin();', 'Serial.printf("{p}lux=%.1f\\n", {o}.readLightLevel());'),
-    "ina219": ("Adafruit INA219", ["Adafruit_INA219.h"], "Adafruit_INA219 {o}({addr});", 'if (!{o}.begin()) Serial.println("{ref}: INA219 не знайдено");',
+    "ina219": ("Adafruit INA219", ["Adafruit_INA219.h"], "Adafruit_INA219 {o}({addr});", _T('if (!{o}.begin()) Serial.println("{ref}: INA219 не знайдено");'),
                'Serial.printf("{p}V=%.3f {p}mA=%.1f\\n", {o}.getBusVoltage_V(), {o}.getCurrent_mA());'),
     "ina226": ("INA226 (Rob Tillaart)", ["INA226.h"], "INA226 {o}({addr});", '{o}.begin(); {o}.setMaxCurrentShunt(1, 0.1);',
                'Serial.printf("{p}V=%.3f {p}mA=%.1f\\n", {o}.getBusVoltage(), {o}.getCurrent_mA());'),
-    "ads1115": ("Adafruit ADS1X15", ["Adafruit_ADS1X15.h"], "Adafruit_ADS1115 {o};", 'if (!{o}.begin({addr})) Serial.println("{ref}: ADS1115 не знайдено");',
+    "ads1115": ("Adafruit ADS1X15", ["Adafruit_ADS1X15.h"], "Adafruit_ADS1115 {o};", _T('if (!{o}.begin({addr})) Serial.println("{ref}: ADS1115 не знайдено");'),
                 'Serial.printf("{p}a0=%d\\n", {o}.readADC_SingleEnded(0));'),
-    "vl53l0x": ("Adafruit VL53L0X", ["Adafruit_VL53L0X.h"], "Adafruit_VL53L0X {o};", 'if (!{o}.begin()) Serial.println("{ref}: VL53L0X не знайдено");',
+    "vl53l0x": ("Adafruit VL53L0X", ["Adafruit_VL53L0X.h"], "Adafruit_VL53L0X {o};", _T('if (!{o}.begin()) Serial.println("{ref}: VL53L0X не знайдено");'),
                 'Serial.printf("{p}mm=%d\\n", {o}.readRange());'),
-    "ds3231": ("RTClib", ["RTClib.h"], "RTC_DS3231 {o};", 'if (!{o}.begin()) Serial.println("{ref}: DS3231 не знайдено");', ""),
+    "ds3231": ("RTClib", ["RTClib.h"], "RTC_DS3231 {o};", _T('if (!{o}.begin()) Serial.println("{ref}: DS3231 не знайдено");'), ""),
     "hmc5883": ("QMC5883LCompass", ["QMC5883LCompass.h"], "QMC5883LCompass {o};", '{o}.init();',
                 '{o}.read(); Serial.printf("{p}azimuth=%d\\n", {o}.getAzimuth());'),
     "pca9685": ("Adafruit PWM Servo Driver", ["Adafruit_PWMServoDriver.h"], "Adafruit_PWMServoDriver {o}({addr});",
                 '{o}.begin(); {o}.setPWMFreq(50);', ""),
-    "mcp23017": ("Adafruit MCP23017", ["Adafruit_MCP23X17.h"], "Adafruit_MCP23X17 {o};", 'if (!{o}.begin_I2C({addr})) Serial.println("{ref}: MCP23017 не знайдено");', ""),
+    "mcp23017": ("Adafruit MCP23017", ["Adafruit_MCP23X17.h"], "Adafruit_MCP23X17 {o};", _T('if (!{o}.begin_I2C({addr})) Serial.println("{ref}: MCP23017 не знайдено");'), ""),
     "pcf8574": ("PCF8574 (Rob Tillaart)", ["PCF8574.h"], "PCF8574 {o}({addr});", '{o}.begin();', ""),
-    "max30102": ("SparkFun MAX3010x", ["MAX30105.h"], "MAX30105 {o};", 'if (!{o}.begin(Wire)) Serial.println("{ref}: MAX30102 не знайдено");\n  {o}.setup();',
+    "max30102": ("SparkFun MAX3010x", ["MAX30105.h"], "MAX30105 {o};", _T('if (!{o}.begin(Wire)) Serial.println("{ref}: MAX30102 не знайдено");\n  {o}.setup();'),
                  'Serial.printf("{p}ir=%lu\\n", {o}.getIR());'),
     "dht22": ("DHT sensor library", ["DHT.h"], "DHT {o}({OUT}, DHT22);", "{o}.begin();",
               'Serial.printf("{p}temp=%.1f {p}hum=%.1f\\n", {o}.readTemperature(), {o}.readHumidity());'),
@@ -54,34 +55,34 @@ ARDUINO = {
                '  Serial.printf("{p}cm=%.1f\\n", pulseIn({Echo}, HIGH, 30000) / 58.0);'),
     "neo6m": ("TinyGPSPlus", ["TinyGPSPlus.h"], "TinyGPSPlus {o};", "",
               'while ({uart}.available()) {o}.encode({uart}.read());\n  if ({o}.location.isUpdated()) Serial.printf("{p}lat=%.6f {p}lon=%.6f {p}sats=%d\\n", {o}.location.lat(), {o}.location.lng(), {o}.satellites.value());'),
-    "sx1278": ("LoRa (Sandeep Mistry)", ["LoRa.h"], "", 'LoRa.setPins({NSS}, {RST}, {DIO0});\n  if (!LoRa.begin(433E6)) Serial.println("{ref}: LoRa не знайдено");', ""),
-    "nrf24": ("RF24", ["RF24.h"], "RF24 {o}({CE}, {CSN});", 'if (!{o}.begin()) Serial.println("{ref}: nRF24 не відповідає");', ""),
-    "nrf24_pa": ("RF24", ["RF24.h"], "RF24 {o}({CE}, {CSN});", 'if (!{o}.begin()) Serial.println("{ref}: nRF24 не відповідає");\n  {o}.setPALevel(RF24_PA_LOW);', ""),
+    "sx1278": ("LoRa (Sandeep Mistry)", ["LoRa.h"], "", _T('LoRa.setPins({NSS}, {RST}, {DIO0});\n  if (!LoRa.begin(433E6)) Serial.println("{ref}: LoRa не знайдено");'), ""),
+    "nrf24": ("RF24", ["RF24.h"], "RF24 {o}({CE}, {CSN});", _T('if (!{o}.begin()) Serial.println("{ref}: nRF24 не відповідає");'), ""),
+    "nrf24_pa": ("RF24", ["RF24.h"], "RF24 {o}({CE}, {CSN});", _T('if (!{o}.begin()) Serial.println("{ref}: nRF24 не відповідає");\n  {o}.setPALevel(RF24_PA_LOW);'), ""),
     "rc522": ("MFRC522", ["MFRC522.h"], "MFRC522 {o}({SDA(SS)}, {RST});", "{o}.PCD_Init();",
               'if ({o}.PICC_IsNewCardPresent() && {o}.PICC_ReadCardSerial()) {{ Serial.print("{ref} UID:"); for (byte i = 0; i < {o}.uid.size; i++) Serial.printf(" %02X", {o}.uid.uidByte[i]); Serial.println(); }}'),
     "ws2812": ("Adafruit NeoPixel", ["Adafruit_NeoPixel.h"], "Adafruit_NeoPixel {o}({count}, {DIN}, NEO_GRB + NEO_KHZ800);",
                "{o}.begin(); {o}.setBrightness(40); {o}.show();", ""),
-    "servo": ("ESP32Servo / Servo", ["{servo_h}"], "Servo {o};", "{o}.attach({SIG (оранж.)});", ""),
+    "servo": ("ESP32Servo / Servo", ["{servo_h}"], "Servo {o};", _T("{o}.attach({SIG (оранж.)});"), ""),
     "tm1637": ("TM1637 (Avishay Orpaz)", ["TM1637Display.h"], "TM1637Display {o}({CLK}, {DIO});", "{o}.setBrightness(5); {o}.showNumberDec(1234);", ""),
     "hx711": ("HX711 (Bogdan Necula)", ["HX711.h"], "HX711 {o};", "{o}.begin({DT}, {SCK});",
               'if ({o}.is_ready()) Serial.printf("{p}raw=%ld\\n", {o}.read());'),
     "max7219": ("MD_Parola / LedControl", ["LedControl.h"], "LedControl {o}({DIN}, {CLK}, {CS}, 1);", "{o}.shutdown(0, false); {o}.setIntensity(0, 4);", ""),
     "led": (None, [], "", "pinMode({A (+)}, OUTPUT);", ""),
-    "relay1": (None, [], "", "pinMode({IN}, OUTPUT); digitalWrite({IN}, HIGH);   // більшість модулів: LOW = увімкнено", ""),
+    "relay1": (None, [], "", _T("pinMode({IN}, OUTPUT); digitalWrite({IN}, HIGH);   // більшість модулів: LOW = увімкнено"), ""),
     "mosfet": (None, [], "", "pinMode({SIG}, OUTPUT);", ""),
     "buzzer": (None, [], "", "pinMode({+}, OUTPUT);", ""),
     "vibro": (None, [], "", "pinMode({IN}, OUTPUT);", ""),
-    "button": (None, [], "", "pinMode({1}, INPUT_PULLUP);   // натиснуто = LOW", 'Serial.printf("{p}btn=%d\\n", !digitalRead({1}));'),
+    "button": (None, [], "", _T("pinMode({1}, INPUT_PULLUP);   // натиснуто = LOW"), 'Serial.printf("{p}btn=%d\\n", !digitalRead({1}));'),
     "ttp223": (None, [], "", "pinMode({SIG}, INPUT);", 'Serial.printf("{p}touch=%d\\n", digitalRead({SIG}));'),
     "pir": (None, [], "", "pinMode({OUT}, INPUT);", 'Serial.printf("{p}motion=%d\\n", digitalRead({OUT}));'),
-    "pot": (None, [], "", "", 'Serial.printf("{p}pot=%d\\n", analogRead({W (повзунок)}));'),
+    "pot": (None, [], "", "", _T('Serial.printf("{p}pot=%d\\n", analogRead({W (повзунок)}));')),
     "soil": (None, [], "", "", 'Serial.printf("{p}soil=%d\\n", analogRead({AOUT}));'),
     "joystick": (None, [], "", "pinMode({SW}, INPUT_PULLUP);", 'Serial.printf("{p}x=%d {p}y=%d\\n", analogRead({VRx}), analogRead({VRy}));'),
     "mq2": (None, [], "", "", 'Serial.printf("{p}gas=%d\\n", analogRead({AO}));'),
     "acs712": (None, [], "", "", 'Serial.printf("{p}raw=%d\\n", analogRead({OUT}));'),
     "divider": (None, [], "", "", 'Serial.printf("{p}vin=%.3f\\n", analogReadMilliVolts({OUT}) / 1000.0 / {ratio});'),
     "a4988": (None, [], "", "pinMode({STEP}, OUTPUT); pinMode({DIR}, OUTPUT);", ""),
-    "uln2003": ("Stepper (вбудована)", ["Stepper.h"], "Stepper {o}(2048, {IN1}, {IN3}, {IN2}, {IN4});", "{o}.setSpeed(10);", ""),
+    "uln2003": (_T("Stepper (вбудована)"), ["Stepper.h"], "Stepper {o}(2048, {IN1}, {IN3}, {IN2}, {IN4});", "{o}.setSpeed(10);", ""),
     "encoder": (None, [], "", "pinMode({CLK}, INPUT); pinMode({DT}, INPUT); pinMode({SW}, INPUT_PULLUP);", ""),
 }
 UART_BAUD = {"neo6m": 9600, "hc05": 9600, "dfplayer": 9600, "sim800l": 9600, "esp01": 115200, "max485": 9600,
@@ -128,7 +129,7 @@ def connections(project, model):
                 if (inst["id"], i) in n["pins"] and k in gpio_of_net:
                     pins[p["name"]] = gpio_of_net[k]
                     roles[p["name"]] = p.get("role", "")
-        if not pins and part.get("category") in ("Живлення",):
+        if not pins and part.get("category") in (_T("Живлення"),):
             continue
         d = {"inst": inst, "part": part, "params": power.inst_params(part, inst), "pins": pins, "roles": roles}
         devs.append(d)
@@ -158,7 +159,7 @@ def _pin_expr(fam, g):
 def arduino(project, model):
     mi, mp, devs, buses = connections(project, model)
     if not mi:
-        return "// Додайте плату мікроконтролера в проєкт."
+        return _T("// Додайте плату мікроконтролера в проєкт.")
     fam = mp.get("family")
     esp = fam in ("esp32", "esp32s3", "esp32c3")
     libs, incs, defs, globs, setup, loop = [], ["Arduino.h"], [], [], [], []
@@ -182,9 +183,9 @@ def arduino(project, model):
             elif fam in ("stm32", "rp2040"):
                 setup.append("Wire.setSDA(I2C0_SDA); Wire.setSCL(I2C0_SCL); Wire.begin();")
             else:
-                setup.append("Wire.begin();   // AVR: SDA=A4, SCL=A5 (фіксовано)")
+                setup.append(_T("Wire.begin();   // AVR: SDA=A4, SCL=A5 (фіксовано)"))
         else:
-            setup.append(f"// друга шина I2C{k}: Wire1.begin(I2C{k}_SDA, I2C{k}_SCL) (ESP32) — і передайте &Wire1 у begin() датчиків")
+            setup.append(_TF('// друга шина I2C{0}: Wire1.begin(I2C{1}_SDA, I2C{2}_SCL) (ESP32) — і передайте &Wire1 у begin() датчиків', k, k, k))
     for sck, sp in buses["spi"].items():
         if esp:
             setup.append(f"SPI.begin({sck}, {sp['miso'] if sp['miso'] is not None else -1}, {sp['mosi'] if sp['mosi'] is not None else -1});")
@@ -210,7 +211,7 @@ def arduino(project, model):
             globs.append(f"SoftwareSerial {name}({u['mcu_rx']}, {u['mcu_tx']});   // {u['dev']}: RX, TX")
             setup.append(f"{name}.begin({u['baud']});")
         else:
-            setup.append(f"{name}.begin({u['baud']});   // {u['dev']} — перевірте піни UART для цієї плати")
+            setup.append(_TF('{0}.begin({1});   // {2} — перевірте піни UART для цієї плати', name, u['baud'], u['dev']))
     # пристрої
     for d in devs:
         pid = d["part"].get("id")
@@ -225,7 +226,7 @@ def arduino(project, model):
         base = _ident(d["inst"].get("label") or ref)
         for pn in d["part"]["pins"]:
             g = d["pins"].get(pn["name"])
-            fmt[pn["name"]] = f"{base}_{_ident(pn['name'].split('(')[0])}" if g is not None else f"/*{pn['name']}: не підключено*/ -1"
+            fmt[pn["name"]] = f"{base}_{_ident(pn['name'].split('(')[0])}" if g is not None else _TF('/*{0}: не підключено*/ -1', pn['name'])
 
         def F(t):
             try:
@@ -249,14 +250,14 @@ def arduino(project, model):
             setup.append(F(st))
         if lp:
             loop.append(F(lp))
-    lines = [f"// Проєкт «{project['name']}» — заготовка скетчу (Embedded Dev Toolkit, {time.strftime('%Y-%m-%d')})",
-             f"// Плата: {mp['name']}"]
+    lines = [_TF('// Проєкт «{0}» — заготовка скетчу (Embedded Dev Toolkit, {1})', project['name'], time.strftime('%Y-%m-%d')),
+             _TF('// Плата: {0}', mp['name'])]
     if libs:
-        lines.append("// Бібліотеки (Arduino IDE → Library Manager / PlatformIO lib_deps): " + ", ".join(libs))
-    lines.append("// У loop() дані друкуються як key=value — їх одразу малює вкладка «Графік» Serial-монітора.")
+        lines.append(_T("// Бібліотеки (Arduino IDE → Library Manager / PlatformIO lib_deps): ") + ", ".join(libs))
+    lines.append(_T("// У loop() дані друкуються як key=value — їх одразу малює вкладка «Графік» Serial-монітора."))
     lines.append("")
     lines += [f"#include <{h}>" for h in incs]
-    lines += ["", "// ---------- піни ----------"] + defs + ["", "// ---------- об'єкти ----------"] + globs
+    lines += ["", _T("// ---------- піни ----------")] + defs + ["", _T("// ---------- об'єкти ----------")] + globs
     lines += ["", "void setup() {", "  Serial.begin(115200);", "  delay(200);"] + ["  " + x.replace("\n", "\n  ") for x in setup]
     lines += ['  Serial.println("setup done");', "}", "", "void loop() {"] + ["  " + x for x in loop] + ["  delay(1000);", "}", ""]
     return "\n".join(lines)
@@ -265,7 +266,7 @@ def arduino(project, model):
 def esp_idf(project, model):
     mi, mp, devs, buses = connections(project, model)
     if not mi:
-        return "// Додайте плату мікроконтролера в проєкт."
+        return _T("// Додайте плату мікроконтролера в проєкт.")
     outs, ins = [], []
     for d in devs:
         for pn, g in d["pins"].items():
@@ -276,8 +277,8 @@ def esp_idf(project, model):
             if role:
                 continue
             (outs if pk == "in" else ins).append((g, f"{d['inst']['id']}.{pn}"))
-    L = [f"// Проєкт «{project['name']}» — заготовка main.c для ESP-IDF 5.x (Embedded Dev Toolkit)",
-         f"// Плата: {mp['name']}", "#include <stdio.h>", '#include "freertos/FreeRTOS.h"', '#include "freertos/task.h"',
+    L = [_TF('// Проєкт «{0}» — заготовка main.c для ESP-IDF 5.x (Embedded Dev Toolkit)', project['name']),
+         _TF('// Плата: {0}', mp['name']), "#include <stdio.h>", '#include "freertos/FreeRTOS.h"', '#include "freertos/task.h"',
          '#include "driver/gpio.h"', '#include "esp_log.h"']
     if buses["i2c"]:
         L.append('#include "driver/i2c_master.h"')
@@ -293,11 +294,11 @@ def esp_idf(project, model):
     L += ["", "void app_main(void)", "{"]
     if outs:
         mask = " | ".join(f"(1ULL << {g})" for g, _ in outs)
-        L += ["    // виходи: " + ", ".join(n for _, n in outs),
+        L += [_T("    // виходи: ") + ", ".join(n for _, n in outs),
               f"    gpio_config_t out = {{.pin_bit_mask = {mask}, .mode = GPIO_MODE_OUTPUT}};", "    gpio_config(&out);"]
     if ins:
         mask = " | ".join(f"(1ULL << {g})" for g, _ in ins)
-        L += ["    // входи: " + ", ".join(n for _, n in ins),
+        L += [_T("    // входи: ") + ", ".join(n for _, n in ins),
               f"    gpio_config_t in = {{.pin_bit_mask = {mask}, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE}};",
               "    gpio_config(&in);"]
     for k, (sda, scl) in enumerate(sorted(buses["i2c"], key=str)):
@@ -307,8 +308,7 @@ def esp_idf(project, model):
         for d in devs:
             if d["part"].get("i2c") and any(d["roles"].get(n) == "i2c_sda" and g == sda for n, g in d["pins"].items()):
                 a = d["params"].get("addr", "0x00")
-                L.append(f"    ESP_LOGI(TAG, \"{d['inst']['id']} ({d['part']['name']}) @ {a}: %s\", "
-                         f"i2c_master_probe(bus{k}, {a}, 100) == ESP_OK ? \"OK\" : \"немає відповіді\");")
+                L.append(_TF('    ESP_LOGI(TAG, "{0} ({1}) @ {2}: %s", i2c_master_probe(bus{3}, {4}, 100) == ESP_OK ? "OK" : "немає відповіді");', d['inst']['id'], d['part']['name'], a, k, a))
     for k, u in enumerate(buses["uart"]):
         port = k + 1
         L += [f"    // {u['dev']}", f"    uart_config_t u{port} = {{.baud_rate = {u['baud']}, .data_bits = UART_DATA_8_BITS, "
@@ -321,7 +321,7 @@ def esp_idf(project, model):
         L += [f"    spi_bus_config_t spi = {{.sclk_io_num = {sck}, .mosi_io_num = {sp['mosi'] if sp['mosi'] is not None else -1}, "
               f".miso_io_num = {sp['miso'] if sp['miso'] is not None else -1}, .quadwp_io_num = -1, .quadhd_io_num = -1}};",
               "    ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &spi, SPI_DMA_CH_AUTO));",
-              "    // далі: spi_bus_add_device() для кожного пристрою з його CS"]
+              _T("    // далі: spi_bus_add_device() для кожного пристрою з його CS")]
         break
     L += ["", "    while (1) {", '        ESP_LOGI(TAG, "alive");', "        vTaskDelay(pdMS_TO_TICKS(1000));", "    }", "}", ""]
     return "\n".join(L)
@@ -330,8 +330,8 @@ def esp_idf(project, model):
 def micropython(project, model):
     mi, mp, devs, buses = connections(project, model)
     if not mi:
-        return "# Додайте плату мікроконтролера в проєкт."
-    L = [f"# Проєкт «{project['name']}» — заготовка main.py для MicroPython (Embedded Dev Toolkit)", f"# Плата: {mp['name']}",
+        return _T("# Додайте плату мікроконтролера в проєкт.")
+    L = [_TF('# Проєкт «{0}» — заготовка main.py для MicroPython (Embedded Dev Toolkit)', project['name']), _TF('# Плата: {0}', mp['name']),
          "from machine import Pin, I2C, UART, SPI, ADC, PWM", "import time", ""]
     for k, (sda, scl) in enumerate(sorted(buses["i2c"], key=str)):
         L += [f"i2c{k} = I2C({k}, sda=Pin({sda!r}), scl=Pin({scl!r}), freq=400000)",
@@ -356,7 +356,7 @@ def micropython(project, model):
                 L.append(f"{nm} = Pin({g!r}, Pin.OUT)")
             else:
                 L.append(f"{nm} = Pin({g!r}, Pin.IN, Pin.PULL_UP)")
-    L += ["", "while True:", "    # друкуйте key=value — їх малює вкладка «Графік» Serial-монітора", "    time.sleep(1)", ""]
+    L += ["", "while True:", _T("    # друкуйте key=value — їх малює вкладка «Графік» Serial-монітора"), "    time.sleep(1)", ""]
     return "\n".join(L)
 
 
@@ -372,31 +372,29 @@ def bom_rows(project, model):
         g["refs"].append(inst["id"])
         if inst.get("label"):
             g["notes"].append(f"{inst['id']}: {inst['label']}")
-    rows = sorted(groups.values(), key=lambda g: (g["category"] != "Плати МК", g["category"], g["name"]))
+    rows = sorted(groups.values(), key=lambda g: (g["category"] != _T("Плати МК"), g["category"], g["name"]))
     return rows
 
 
 def bom_csv(project, model):
     out = io.StringIO()
     w = csv.writer(out, delimiter=";")
-    w.writerow(["К-сть", "Позначення", "Компонент", "Параметри", "Категорія", "Примітки", "Документація"])
+    w.writerow([_T("К-сть"), _T("Позначення"), _T("Компонент"), _T("Параметри"), _T("Категорія"), _T("Примітки"), _T("Документація")])
     for g in bom_rows(project, model):
         w.writerow([len(g["refs"]), ", ".join(g["refs"]), g["name"], g["value"], g["category"], "; ".join(g["notes"]), g["doc"]])
     return "﻿" + out.getvalue()
 
 
 def bom_markdown(project, model):
-    L = [f"# BOM — {project['name']}", "", "| К-сть | Позначення | Компонент | Параметри | Категорія |", "|---|---|---|---|---|"]
+    L = [f"# BOM — {project['name']}", "", _T("| К-сть | Позначення | Компонент | Параметри | Категорія |"), "|---|---|---|---|---|"]
     for g in bom_rows(project, model):
         L.append(f"| {len(g['refs'])} | {', '.join(g['refs'])} | {g['name']} | {g['value']} | {g['category']} |")
     pa = power.analyze(project, model)
     if pa["rails"]:
-        L += ["", "## Живлення", "", "| Шина | Напруга | Джерело | Навантаження (тип./пік.) | Запас |", "|---|---|---|---|---|"]
+        L += ["", _T("## Живлення"), "", _T("| Шина | Напруга | Джерело | Навантаження (тип./пік.) | Запас |"), "|---|---|---|---|---|"]
         for r in pa["rails"]:
             cap = r.get("cap")
-            L.append(f"| {r['name']} | {r['volt'] if r['volt'] is not None else '?'} В | "
-                     f"{', '.join(s['title'] for s in r['sources']) or '—'} | {r['load'][0]:.0f} / {r['load'][1]:.0f} мА | "
-                     f"{f'{cap:.0f} мА' if cap else '—'} |")
+            L.append(_TF('| {0} | {1} В | {2} | {3:.0f} / {4:.0f} мА | {5} |', r['name'], r['volt'] if r['volt'] is not None else '?', ', '.join(s['title'] for s in r['sources']) or '—', r['load'][0], r['load'][1], _TF('{0:.0f} мА', cap) if cap else '—'))
     return "\n".join(L) + "\n"
 
 

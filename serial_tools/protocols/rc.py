@@ -1,12 +1,13 @@
 """Протоколи радіокерування: CRSF (TBS Crossfire / ExpressLRS), SBUS (Futaba/FrSky), iBUS (FlySky)."""
+from core.i18n import _T, _TF
 import struct
 import time
 
 from .base import Decoder, Msg, crc8_dvb_s2, to_us, unpack11
 
 CRSF_ADDR = {0x00: "broadcast", 0x10: "USB", 0x80: "TBS Core PNP", 0xC0: "Current sensor", 0xC2: "GPS",
-             0xC4: "TBS Blackbox", 0xC8: "Політний контролер", 0xCA: "Reserved", 0xCC: "Race tag",
-             0xEA: "Пульт (handset)", 0xEC: "Приймач (RX)", 0xEE: "Передавач (TX-модуль)"}
+             0xC4: "TBS Blackbox", 0xC8: _T("Політний контролер"), 0xCA: "Reserved", 0xCC: "Race tag",
+             0xEA: _T("Пульт (handset)"), 0xEC: _T("Приймач (RX)"), 0xEE: _T("Передавач (TX-модуль)")}
 CRSF_TYPES = {0x02: "GPS", 0x07: "VARIO", 0x08: "BATTERY", 0x09: "BARO_ALT", 0x0B: "HEARTBEAT", 0x10: "OPENTX_SYNC",
               0x14: "LINK_STATISTICS", 0x16: "RC_CHANNELS", 0x17: "RC_SUBSET", 0x1C: "LINK_RX_ID", 0x1D: "LINK_TX_ID",
               0x1E: "ATTITUDE", 0x21: "FLIGHT_MODE", 0x28: "PING_DEVICES", 0x29: "DEVICE_INFO",
@@ -14,7 +15,7 @@ CRSF_TYPES = {0x02: "GPS", 0x07: "VARIO", 0x08: "BATTERY", 0x09: "BARO_ALT", 0x0
               0x7A: "MSP_REQ", 0x7B: "MSP_RESP", 0x7F: "ARDUPILOT_RESP", 0x80: "CUSTOM_TELEM"}
 CRSF_SYNC = (0xC8, 0xEA, 0xEC, 0xEE)
 TX_POWER = [0, 10, 25, 100, 500, 1000, 2000, 250, 50]
-RF_MODE_CRSF = {0: "4 Гц", 1: "50 Гц", 2: "150 Гц"}
+RF_MODE_CRSF = {0: _T("4 Гц"), 1: _T("50 Гц"), 2: _T("150 Гц")}
 
 
 def crsf_frame(ftype, payload, addr=0xC8):
@@ -51,9 +52,9 @@ class _RcBase(Decoder):
 class CrsfDecoder(_RcBase):
     key = "crsf"
     title = "CRSF (Crossfire / ExpressLRS)"
-    hint = ("Між приймачем ELRS/Crossfire і польотником: 420000 8N1 (у деяких ELRS — до 5.25 Мбод, див. «Serial "
+    hint = (_T("Між приймачем ELRS/Crossfire і польотником: 420000 8N1 (у деяких ELRS — до 5.25 Мбод, див. «Serial "
             "baud» у налаштуваннях приймача). Підключіть TX приймача → RX адаптера. Між пультом і TX-модулем — 400000 "
-            "(напівдуплекс, інвертований).")
+            "(напівдуплекс, інвертований)."))
     port = {"baud": 420000, "parity": "N", "stop": 1}
 
     def _parse(self, ts):
@@ -104,29 +105,28 @@ class CrsfDecoder(_RcBase):
                     "d_snr": dsnr, "ts": ts}
             st["link"] = link
             f.update(link)
-            s = (f"RSSI {link['rssi1']}/{link['rssi2']} dBm  LQ {lq}%  SNR {snr} дБ  ант. {ant + 1}  режим {mode}  "
-                 f"{link['tx_power']} мВт  ↓RSSI {link['d_rssi']}  ↓LQ {dlq}%")
+            s = (_TF('RSSI {0}/{1} dBm  LQ {2}%  SNR {3} дБ  ант. {4}  режим {5}  {6} мВт  ↓RSSI {7}  ↓LQ {8}%', link['rssi1'], link['rssi2'], lq, snr, ant + 1, mode, link['tx_power'], link['d_rssi'], dlq))
         elif ftype == 0x08 and len(pl) >= 8:
             v, a = struct.unpack(">HH", pl[:4])
             cap = int.from_bytes(pl[4:7], "big")
             bat = {"voltage": v / 10, "current": a / 10, "mah": cap, "remaining": pl[7], "ts": ts}
             st["battery"] = bat
             f.update(bat)
-            s = f"{bat['voltage']:.1f} В  {bat['current']:.1f} А  {cap} мА·год  {pl[7]}%"
+            s = _TF('{0:.1f} В  {1:.1f} А  {2} мА·год  {3}%', bat['voltage'], bat['current'], cap, pl[7])
         elif ftype == 0x02 and len(pl) >= 15:
             lat, lon, gs, hd, alt, sats = struct.unpack(">iiHHHB", pl[:15])
             gps = {"lat": lat / 1e7, "lon": lon / 1e7, "speed_kmh": gs / 10, "heading": hd / 100, "alt": alt - 1000,
                    "sats": sats, "ts": ts}
             st["gps"] = gps
             f.update(gps)
-            s = f"{gps['lat']:.6f}, {gps['lon']:.6f}  {gps['alt']} м  {gps['speed_kmh']} км/год  {sats} супутн."
+            s = _TF('{0:.6f}, {1:.6f}  {2} м  {3} км/год  {4} супутн.', gps['lat'], gps['lon'], gps['alt'], gps['speed_kmh'], sats)
         elif ftype == 0x1E and len(pl) >= 6:
             p, r, y = struct.unpack(">hhh", pl[:6])
             import math
             att = {"pitch": math.degrees(p / 10000), "roll": math.degrees(r / 10000), "yaw": math.degrees(y / 10000), "ts": ts}
             st["attitude"] = att
             f.update({k: round(v, 1) if k != "ts" else v for k, v in att.items()})
-            s = f"крен {att['roll']:.1f}°  тангаж {att['pitch']:.1f}°  рискання {att['yaw']:.1f}°"
+            s = _TF('крен {0:.1f}°  тангаж {1:.1f}°  рискання {2:.1f}°', att['roll'], att['pitch'], att['yaw'])
         elif ftype == 0x21:
             mode = pl.split(b"\0")[0].decode("ascii", "replace")
             st["mode"] = mode
@@ -136,13 +136,13 @@ class CrsfDecoder(_RcBase):
             vs = struct.unpack(">h", pl[:2])[0] / 100
             st["vario"] = vs
             f["vspeed"] = vs
-            s = f"{vs:+.2f} м/с"
+            s = _TF('{0:+.2f} м/с', vs)
         elif ftype == 0x09 and len(pl) >= 2:
             v = struct.unpack(">H", pl[:2])[0]
             alt = (v & 0x7FFF) if v & 0x8000 else (v - 10000) / 10
             st["baro"] = alt
             f["alt"] = alt
-            s = f"висота {alt:.1f} м"
+            s = _TF('висота {0:.1f} м', alt)
         elif ftype == 0x29 and pl:
             name_b, _, rest = pl.partition(b"\0")
             dev = {"name": name_b.decode("ascii", "replace")}
@@ -154,7 +154,7 @@ class CrsfDecoder(_RcBase):
                 dev["params"] = rest[12]
             st["devices"][f.get("origin", "?")] = dev
             f.update(dev)
-            s = f"{f.get('origin')}: {dev['name']}" + (f"  ПЗ {dev.get('sw')}" if dev.get("sw") else "")
+            s = f"{f.get('origin')}: {dev['name']}" + (_TF('  ПЗ {0}', dev.get('sw')) if dev.get("sw") else "")
         elif ftype == 0x0B and len(pl) >= 2:
             s = f"origin {CRSF_ADDR.get(pl[1], hex(pl[1]))}"
         else:
@@ -165,16 +165,16 @@ class CrsfDecoder(_RcBase):
     @staticmethod
     def commands():
         ping = crsf_frame(0x28, bytes([0x00, 0xEA]), addr=0xC8)
-        return [("Пінг пристроїв (DEVICE_PING)", ping,
-                 "Пристрої CRSF на шині відповідають DEVICE_INFO (ім'я, версія ПЗ). Потрібен двобічний зв'язок.")]
+        return [(_T("Пінг пристроїв (DEVICE_PING)"), ping,
+                 _T("Пристрої CRSF на шині відповідають DEVICE_INFO (ім'я, версія ПЗ). Потрібен двобічний зв'язок."))]
 
 
 class SbusDecoder(_RcBase):
     key = "sbus"
     title = "SBUS (Futaba / FrSky)"
-    hint = ("100000 бод, 8E2, ІНВЕРТОВАНИЙ сигнал. Звичайні USB-UART (CH340, CP2102) інверсію не вміють: потрібен "
+    hint = (_T("100000 бод, 8E2, ІНВЕРТОВАНИЙ сигнал. Звичайні USB-UART (CH340, CP2102) інверсію не вміють: потрібен "
             "інвертор на транзисторі / 74HC14 або FTDI з увімкненою інверсією RXD (FT_Prog). Деякі приймачі мають "
-            "«uninverted SBUS» пад.")
+            "«uninverted SBUS» пад."))
     port = {"baud": 100000, "parity": "E", "stop": 2}
 
     def _parse(self, ts):
@@ -206,7 +206,7 @@ class SbusDecoder(_RcBase):
                 st["lost_frames"] += 1
             f = {f"ch{i + 1}": v for i, v in enumerate(us)}
             f.update(st["flags"])
-            s = " ".join(str(v) for v in us[:8]) + " …" + ("  FAILSAFE" if fs else "") + ("  кадр втрачено" if lost else "")
+            s = " ".join(str(v) for v in us[:8]) + " …" + ("  FAILSAFE" if fs else "") + (_T("  кадр втрачено") if lost else "")
             out.append(self.account(Msg(ts, "SBUS", s, f, frame)))
         return out
 
@@ -214,7 +214,7 @@ class SbusDecoder(_RcBase):
 class IbusDecoder(_RcBase):
     key = "ibus"
     title = "iBUS (FlySky)"
-    hint = "FlySky iBUS (FS-iA6B, FS-iA10B…): 115200 8N1, неінвертований. Порт «SERVO/iBUS» приймача → RX адаптера."
+    hint = _T("FlySky iBUS (FS-iA6B, FS-iA10B…): 115200 8N1, неінвертований. Порт «SERVO/iBUS» приймача → RX адаптера.")
     port = {"baud": 115200, "parity": "N", "stop": 1}
     n_channels = 14
 

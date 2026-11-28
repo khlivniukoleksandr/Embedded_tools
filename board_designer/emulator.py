@@ -6,6 +6,7 @@
 UART-и емулятора виводяться на локальні TCP-порти (термінал панелі або Serial-монітор), а через монітор
 емулятора періодично читаються регістри виходів GPIO — стан пінів показується на схемі.
 Емулятори можна завантажити кнопкою (релізи GitHub) або вказати шлях до вже встановлених."""
+from core.i18n import _T, _TF
 import glob
 import os
 import platform
@@ -26,11 +27,11 @@ from core.app_settings import settings
 
 # ------------------------------ які емулятори для яких плат ------------------------------
 TOOLS = {
-    "qemu-xtensa": {"title": "QEMU (Espressif) для ESP32 / ESP32-S3", "exe": "qemu-system-xtensa",
+    "qemu-xtensa": {"title": _T("QEMU (Espressif) для ESP32 / ESP32-S3"), "exe": "qemu-system-xtensa",
                     "repo": "espressif/qemu", "asset": "qemu-xtensa-softmmu"},
-    "qemu-riscv32": {"title": "QEMU (Espressif) для ESP32-C3", "exe": "qemu-system-riscv32",
+    "qemu-riscv32": {"title": _T("QEMU (Espressif) для ESP32-C3"), "exe": "qemu-system-riscv32",
                      "repo": "espressif/qemu", "asset": "qemu-riscv32-softmmu"},
-    "renode": {"title": "Renode для STM32", "exe": "renode", "repo": "renode/renode", "asset": "renode"},
+    "renode": {"title": _T("Renode для STM32"), "exe": "renode", "repo": "renode/renode", "asset": "renode"},
 }
 # сімейство → (інструмент, машина/платформа, адреси GPIO OUT)
 TARGETS = {
@@ -61,10 +62,10 @@ def unsupported_reason(part):
     fam = (part or {}).get("family", "")
     if fam in TARGETS:
         return ""
-    return {"esp8266": "ESP8266 — емулятора з підтримкою Arduino/SDK немає.",
-            "avr": "AVR (Arduino Uno/Nano) — підтримка через simavr не реалізована.",
-            "rp2040": "RP2040 — Renode підтримує частково; поки не реалізовано."}.get(
-        fam, "Додайте в проєкт плату ESP32 / ESP32-S3 / ESP32-C3 або STM32 (Blue Pill, Black Pill).")
+    return {"esp8266": _T("ESP8266 — емулятора з підтримкою Arduino/SDK немає."),
+            "avr": _T("AVR (Arduino Uno/Nano) — підтримка через simavr не реалізована."),
+            "rp2040": _T("RP2040 — Renode підтримує частково; поки не реалізовано.")}.get(
+        fam, _T("Додайте в проєкт плату ESP32 / ESP32-S3 / ESP32-C3 або STM32 (Blue Pill, Black Pill)."))
 
 
 # ------------------------------ пошук емуляторів ------------------------------
@@ -132,15 +133,14 @@ class Installer(QThread):
         import urllib.request
         t = TOOLS[self.tool]
         try:
-            self.progress.emit(0, 0, "Пошук останнього релізу…")
+            self.progress.emit(0, 0, _T("Пошук останнього релізу…"))
             req = urllib.request.Request(f"https://api.github.com/repos/{t['repo']}/releases/latest",
                                          headers={"User-Agent": "dev-toolkit", "Accept": "application/vnd.github+json"})
             with urllib.request.urlopen(req, timeout=30) as r:
                 rel = json.load(r)
             asset = next((a for a in rel.get("assets", []) if _asset_match(a["name"], self.tool)), None)
             if not asset:
-                self.done.emit("", f"Для цієї системи ({platform.system()} {platform.machine()}) готового архіву немає — "
-                                   f"встановіть вручну і вкажіть шлях.")
+                self.done.emit("", _TF('Для цієї системи ({0} {1}) готового архіву немає — встановіть вручну і вкажіть шлях.', platform.system(), platform.machine()))
                 return
             dest_dir = os.path.join(emu_dir(), self.tool)
             os.makedirs(dest_dir, exist_ok=True)
@@ -152,15 +152,15 @@ class Installer(QThread):
                 got = 0
                 while True:
                     if self._stop:
-                        raise RuntimeError("скасовано")
+                        raise RuntimeError(_T("скасовано"))
                     chunk = r.read(256 * 1024)
                     if not chunk:
                         break
                     f.write(chunk)
                     got += len(chunk)
-                    self.progress.emit(got, total, f"Завантаження {asset['name']} ({rel.get('tag_name', '')})…")
+                    self.progress.emit(got, total, _TF('Завантаження {0} ({1})…', asset['name'], rel.get('tag_name', '')))
             os.replace(arch + ".part", arch)
-            self.progress.emit(0, 0, "Розпакування…")
+            self.progress.emit(0, 0, _T("Розпакування…"))
             if arch.endswith(".zip"):
                 with zipfile.ZipFile(arch) as z:
                     z.extractall(dest_dir)
@@ -174,7 +174,7 @@ class Installer(QThread):
             exe = find_tool(self.tool)
             if exe and os.name != "nt":
                 os.chmod(exe, os.stat(exe).st_mode | 0o111)
-            self.done.emit(exe, "" if exe else "Архів розпаковано, але виконуваний файл не знайдено")
+            self.done.emit(exe, "" if exe else _T("Архів розпаковано, але виконуваний файл не знайдено"))
         except Exception as e:
             self.done.emit("", f"{type(e).__name__}: {e}")
 
@@ -196,19 +196,19 @@ def esp_image(path, chip, log):
         with open(path, "rb") as f:
             head = f.read(0x8020)
         if len(head) > 0x8010 and head[0x8000:0x8002] == b"\xaa\x50":
-            log(f"Схоже на повний образ flash (є таблиця розділів @0x8000): {os.path.basename(path)}")
+            log(_TF('Схоже на повний образ flash (є таблиця розділів @0x8000): {0}', os.path.basename(path)))
             rows = [(0, path)]
         else:
             rows, _fs, _c = import_build_dir(os.path.dirname(path), chip)
             if not any(os.path.abspath(p) == os.path.abspath(path) for _, p in rows):
                 rows = [r for r in rows if r[0] < 0x10000] + [(0x10000, path)]
     if not rows:
-        raise RuntimeError("Не знайдено файлів прошивки (bootloader.bin, partitions.bin, firmware.bin). Вкажіть папку "
-                           "збірки: .pio/build/<env>, build/ (ESP-IDF) або папку експорту Arduino.")
+        raise RuntimeError(_T("Не знайдено файлів прошивки (bootloader.bin, partitions.bin, firmware.bin). Вкажіть папку "
+                           "збірки: .pio/build/<env>, build/ (ESP-IDF) або папку експорту Arduino."))
     boot_off = 0x0 if chip in ("esp32c3", "esp32s3") else 0x1000
     names = {off: os.path.basename(p) for off, p in rows}
     if not any(off == boot_off or off == 0 for off, _ in rows):
-        raise RuntimeError(f"Немає bootloader.bin (@0x{boot_off:X}). Знайдено: " +
+        raise RuntimeError(_TF('Немає bootloader.bin (@0x{0:X}). Знайдено: ', boot_off) +
                            ", ".join(f"0x{o:X} {n}" for o, n in sorted(names.items())))
     size_mb = 4
     for off, p in rows:
@@ -223,13 +223,13 @@ def esp_image(path, chip, log):
         with open(p, "rb") as f:
             d = f.read()
         if off + len(d) > len(img):
-            raise RuntimeError(f"{os.path.basename(p)} @0x{off:X} не вміщується у {size_mb} МБ flash")
+            raise RuntimeError(_TF('{0} @0x{1:X} не вміщується у {2} МБ flash', os.path.basename(p), off, size_mb))
         img[off:off + len(d)] = d
-        log(f"  0x{off:06X}  {os.path.basename(p)}  ({len(d)} Б)")
+        log(_TF('  0x{0:06X}  {1}  ({2} Б)', off, os.path.basename(p), len(d)))
     out = os.path.join(tempfile.gettempdir(), f"devtoolkit_{chip}_flash.bin")
     with open(out, "wb") as f:
         f.write(img)
-    log(f"Образ flash {size_mb} МБ: {out}")
+    log(_TF('Образ flash {0} МБ: {1}', size_mb, out))
     return out
 
 
@@ -240,7 +240,7 @@ def stm_load_cmd(path):
         elfs = sorted(glob.glob(os.path.join(path, "*.elf")) + glob.glob(os.path.join(path, "**", "*.elf"), recursive=True),
                       key=os.path.getmtime)
         if not elfs:
-            raise RuntimeError("У папці немає .elf")
+            raise RuntimeError(_T("У папці немає .elf"))
         return stm_load_cmd(elfs[-1])
     if low.endswith((".elf", ".axf", ".out")):
         return [f"sysbus LoadELF @{p}"]
@@ -363,7 +363,7 @@ class _Monitor(QThread):
             except socket.timeout:
                 continue
             if not d:
-                raise OSError("монітор закрився")
+                raise OSError(_T("монітор закрився"))
             buf += _strip_telnet(d)
             if prompt in buf[-40:]:
                 break
@@ -380,7 +380,7 @@ class _Monitor(QThread):
             except OSError:
                 time.sleep(0.2)
         if not self.sock:
-            self.note.emit("Монітор емулятора недоступний — стан GPIO не відображається")
+            self.note.emit(_T("Монітор емулятора недоступний — стан GPIO не відображається"))
             return
         self.sock.settimeout(0.3)
         time.sleep(0.5)
@@ -449,9 +449,9 @@ class EmuSession(QObject):
         tool, machine = tgt
         exe = find_tool(tool)
         if not exe:
-            raise RuntimeError(f"Не знайдено {TOOLS[tool]['title']}. Натисніть «⬇ Встановити емулятор» або вкажіть шлях.")
+            raise RuntimeError(_TF('Не знайдено {0}. Натисніть «⬇ Встановити емулятор» або вкажіть шлях.', TOOLS[tool]['title']))
         if not self.firmware or not os.path.exists(self.firmware):
-            raise RuntimeError("Вкажіть файл або папку прошивки.")
+            raise RuntimeError(_T("Вкажіть файл або папку прошивки."))
         self.uart_ports = [free_port() for _ in range(3)]
         mport = free_port()
         fam = self.part.get("family")
@@ -480,7 +480,7 @@ class EmuSession(QObject):
             script = os.path.join(self.workdir, "board.resc")
             with open(script, "w", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
-            self._l("Скрипт Renode:\n  " + "\n  ".join(lines))
+            self._l(_T("Скрипт Renode:\n  ") + "\n  ".join(lines))
             args = ["--disable-gui", "-P", str(mport), script]
             cfg = {"base": base, "step": step, "odr": odr, "series": ser}
         self.proc = QProcess(self)
@@ -488,12 +488,12 @@ class EmuSession(QObject):
         self.proc.setWorkingDirectory(os.path.dirname(exe) if self.kind == "renode" else self.workdir)
         self.proc.readyReadStandardOutput.connect(self._out)
         self.proc.finished.connect(self._finished)
-        self.proc.errorOccurred.connect(lambda e: self._l(f"Помилка процесу: {e}", "err"))
+        self.proc.errorOccurred.connect(lambda e: self._l(_TF('Помилка процесу: {0}', e), "err"))
         self._l(f"▶ {os.path.basename(exe)} " + " ".join(args), "info")
         self.state.emit("starting")
         self.proc.start(exe, args)
         if not self.proc.waitForStarted(5000):
-            raise RuntimeError(f"Емулятор не запустився: {self.proc.errorString()}")
+            raise RuntimeError(_TF('Емулятор не запустився: {0}', self.proc.errorString()))
         self.state.emit("running")
         for k, p in enumerate(self.uart_ports):
             r = _UartReader(k, p)
@@ -512,12 +512,12 @@ class EmuSession(QObject):
                 continue
             kind = "err" if re.search(r"error|cannot|failed|не вдалося", ln, re.I) else "dim"
             if "error while loading shared libraries" in ln:
-                ln += ("\n   → встановіть бібліотеки: sudo apt install libgcrypt20 libglib2.0-0 libpixman-1-0 "
-                       "libsdl2-2.0-0 libslirp0")
+                ln += (_T("\n   → встановіть бібліотеки: sudo apt install libgcrypt20 libglib2.0-0 libpixman-1-0 "
+                       "libsdl2-2.0-0 libslirp0"))
             self._l(ln, kind)
 
     def _finished(self, code, _status):
-        self._l(f"Емулятор завершився (код {code})", "warn" if code else "dim")
+        self._l(_TF('Емулятор завершився (код {0})', code), "warn" if code else "dim")
         self._stop_threads()
         self.state.emit("stopped")
 

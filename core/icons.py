@@ -1,5 +1,6 @@
 """Єдина карта розділів: групи навігації, Fluent-іконки, кольори бейджів. Використовують бокова панель, головний
 екран і заголовки сторінок — щоб іконка розділу всюди була однаковою."""
+from core.i18n import _T
 from PyQt6.QtCore import QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from qfluentwidgets import FluentIcon as F
@@ -7,41 +8,41 @@ from qfluentwidgets import FluentIcon as F
 # (група, [(ключ, іконка, назва, опис, колір бейджа)])
 SECTIONS = [
     ("", [
-        ("home", F.HOME, "Головна", "", "#64748b"),
+        ("home", F.HOME, _T("Головна"), "", "#64748b"),
     ]),
-    ("Зв'язок", [
+    (_T("Зв'язок"), [
         ("ssh", F.COMMAND_PROMPT, "SSH & SFTP",
-         "Термінали, файли, сервіси systemd, GPIO, моніторинг груп пристроїв і метрики", "#0ea5e9"),
-        ("serial", F.CONNECT, "Serial-монітор",
-         "UART: термінал Text/HEX, живі графіки, пакети з перевіркою CRC, макроси", "#14b8a6"),
-        ("iot", F.IOT, "IoT і мережа",
-         "MQTT-клієнт і локальний брокер, графіки значень, BLE-сканер і GATT, mDNS-пошук", "#8b5cf6"),
+         _T("Термінали, файли, сервіси systemd, GPIO, моніторинг груп пристроїв і метрики"), "#0ea5e9"),
+        ("serial", F.CONNECT, _T("Serial-монітор"),
+         _T("UART: термінал Text/HEX, живі графіки, пакети з перевіркою CRC, макроси"), "#14b8a6"),
+        ("iot", F.IOT, _T("IoT і мережа"),
+         _T("MQTT-клієнт і локальний брокер, графіки значень, BLE-сканер і GATT, mDNS-пошук"), "#8b5cf6"),
     ]),
-    ("Прошивка", [
+    (_T("Прошивка"), [
         ("esp32", F.WIFI, "ESP32 / ESP8266",
-         "Чип і flash, прошивка з build/, розділи, NVS, eFuse, core dump", "#f59e0b"),
+         _T("Чип і flash, прошивка з build/, розділи, NVS, eFuse, core dump"), "#f59e0b"),
         ("stm32", F.EMBED, "STM32",
-         "UART-загрузчик без утиліт, ST-Link (SWD), USB DFU, верифікація, зняття захисту", "#3b82f6"),
-        ("mcu", F.TILES, "Інші МК",
-         "RP2040/RP2350 (UF2, picotool), AVR/Arduino, Zephyr/nRF (MCUmgr), ESP OTA по Wi-Fi", "#ec4899"),
+         _T("UART-загрузчик без утиліт, ST-Link (SWD), USB DFU, верифікація, зняття захисту"), "#3b82f6"),
+        ("mcu", F.TILES, _T("Інші МК"),
+         _T("RP2040/RP2350 (UF2, picotool), AVR/Arduino, Zephyr/nRF (MCUmgr), ESP OTA по Wi-Fi"), "#ec4899"),
     ]),
-    ("Залізо", [
-        ("debug", F.CODE, "Налагодження",
-         "ST-Link / CMSIS-DAP / J-Link: RTT-консоль, регістри з SVD, живі змінні з ELF, SWO", "#ef4444"),
-        ("buses", F.LINK, "Шини й адаптери",
-         "I2C/SPI через FT232H, Bus Pirate, CH341A; SPI-flash (flashrom); логічний аналізатор", "#22c55e"),
-        ("usb", F.FINGERPRINT, "USB і доступ",
-         "Підключені USB-пристрої, драйвери, права на порти, хто тримає порт, udev-правила", "#06b6d4"),
+    (_T("Залізо"), [
+        ("debug", F.CODE, _T("Налагодження"),
+         _T("ST-Link / CMSIS-DAP / J-Link: RTT-консоль, регістри з SVD, живі змінні з ELF, SWO"), "#ef4444"),
+        ("buses", F.LINK, _T("Шини й адаптери"),
+         _T("I2C/SPI через FT232H, Bus Pirate, CH341A; SPI-flash (flashrom); логічний аналізатор"), "#22c55e"),
+        ("usb", F.FINGERPRINT, _T("USB і доступ"),
+         _T("Підключені USB-пристрої, драйвери, права на порти, хто тримає порт, udev-правила"), "#06b6d4"),
     ]),
-    ("Розробка", [
-        ("build", F.DEVELOPER_TOOLS, "Збірка",
-         "PlatformIO / ESP-IDF / CMake / Make: зібрати → прошити → монітор, помилки, розмір", "#f97316"),
-        ("boards", F.LAYOUT, "Конструктор плат",
-         "Проєкти підключень: плата, датчики, дроти між пінами, перевірка помилок, pins.h", "#a855f7"),
-        ("sim", F.ROBOT, "Симулятор пристроїв",
-         "Віртуальні GPS, ELRS/CRSF, MAVLink, MSP, Modbus, CAN, свій протокол — без заліза", "#84cc16"),
-        ("tools", F.APPLICATION, "Інструменти",
-         "CRC, 22 калькулятори схем, C-структури, кодування кадрів, таблиці, розмір прошивки", "#eab308"),
+    (_T("Розробка"), [
+        ("build", F.DEVELOPER_TOOLS, _T("Збірка"),
+         _T("PlatformIO / ESP-IDF / CMake / Make: зібрати → прошити → монітор, помилки, розмір"), "#f97316"),
+        ("boards", F.LAYOUT, _T("Конструктор плат"),
+         _T("Проєкти підключень: плата, датчики, дроти між пінами, перевірка помилок, pins.h"), "#a855f7"),
+        ("sim", F.ROBOT, _T("Симулятор пристроїв"),
+         _T("Віртуальні GPS, ELRS/CRSF, MAVLink, MSP, Modbus, CAN, свій протокол — без заліза"), "#84cc16"),
+        ("tools", F.APPLICATION, _T("Інструменти"),
+         _T("CRC, 22 калькулятори схем, C-структури, кодування кадрів, таблиці, розмір прошивки"), "#eab308"),
     ]),
 ]
 

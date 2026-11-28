@@ -1,4 +1,5 @@
 """Головне меню: плитки розділів зі статусом + живий список підключених пристроїв із швидкими діями."""
+from core.i18n import _T, _TF
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
@@ -109,13 +110,13 @@ class HomePage(QWidget):
         col = QVBoxLayout()
         col.setSpacing(2)
         col.addWidget(TitleLabel("Embedded Dev Toolkit"))
-        sub = CaptionLabel("Усе для роботи з мікроконтролерами в одному вікні: зв'язок, прошивка, налагодження, "
-                           "шини й інструменти. Ctrl+1…9 — швидкий перехід між розділами.")
+        sub = CaptionLabel(_T("Усе для роботи з мікроконтролерами в одному вікні: зв'язок, прошивка, налагодження, "
+                           "шини й інструменти. Ctrl+1…9 — швидкий перехід між розділами."))
         sub.setStyleSheet("color: gray;")
         sub.setWordWrap(True)
         col.addWidget(sub)
         head.addLayout(col, 1)
-        self.chk_remember = CheckBox("Відкривати останній розділ при запуску")
+        self.chk_remember = CheckBox(_T("Відкривати останній розділ при запуску"))
         self.chk_remember.setChecked(bool(settings.get("remember_last_page")))
         self.chk_remember.toggled.connect(lambda v: settings.put(remember_last_page=v))
         head.addWidget(self.chk_remember, 0, Qt.AlignmentFlag.AlignBottom)
@@ -145,8 +146,8 @@ class HomePage(QWidget):
                 grid.setColumnStretch(c, 1)
             lay.addLayout(grid)
 
-        self.dev_card = Card("Підключені пристрої", "Оновлюється автоматично. Тип плати визначається за USB VID:PID "
-                                                     "мосту — для точної моделі чипа натисніть ESP32 / STM32.")
+        self.dev_card = Card(_T("Підключені пристрої"), _T("Оновлюється автоматично. Тип плати визначається за USB VID:PID "
+                                                     "мосту — для точної моделі чипа натисніть ESP32 / STM32."))
         self.dev_box = QVBoxLayout()
         self.dev_box.setSpacing(6)
         self.dev_card.body.addLayout(self.dev_box)
@@ -176,7 +177,7 @@ class HomePage(QWidget):
         ports = self.watcher.ports
         usb = self.watcher.usb
         if not ports and not usb:
-            lbl = QLabel("Пристроїв не знайдено. Підключіть плату по USB.")
+            lbl = QLabel(_T("Пристроїв не знайдено. Підключіть плату по USB."))
             lbl.setStyleSheet("color: gray; padding: 6px;")
             self.dev_box.addWidget(lbl)
         reg = PortRegistry.instance()
@@ -211,23 +212,23 @@ class HomePage(QWidget):
         if p.hint:
             bits.append(p.hint)
         if owner:
-            bits.append(f"відкрито: {owner}")
+            bits.append(_TF('відкрито: {0}', owner))
         d = CaptionLabel(" · ".join(b for b in bits if b))
         d.setStyleSheet("color: gray;")
         col.addWidget(d)
         h.addLayout(col, 1)
         if serial:
-            b = PushButton("📟 Монітор")
+            b = PushButton(_T("📟 Монітор"))
             b.clicked.connect(lambda _=False, dev=p.device: self.open_serial.emit(dev))
             h.addWidget(b)
             if p.family in ("esp", "generic"):
                 b = PushButton("⚡ ESP32")
-                b.setToolTip("Відкрити прошивальник ESP32 з цим портом і визначити чип")
+                b.setToolTip(_T("Відкрити прошивальник ESP32 з цим портом і визначити чип"))
                 b.clicked.connect(lambda _=False, dev=p.device: self.open_esp.emit(dev))
                 h.addWidget(b)
             if p.family in ("stm32", "generic"):
                 b = PushButton("🔷 STM32")
-                b.setToolTip("Відкрити прошивальник STM32 (UART-загрузчик) з цим портом")
+                b.setToolTip(_T("Відкрити прошивальник STM32 (UART-загрузчик) з цим портом"))
                 b.clicked.connect(lambda _=False, dev=p.device: self.open_stm32.emit(dev))
                 h.addWidget(b)
         elif p.family == "stm32":
@@ -244,16 +245,16 @@ class HomePage(QWidget):
                 it.widget().deleteLater()
         n_ser = len(self.watcher.ports)
         n_usb = len(self.watcher.usb)
-        self.summary.addWidget(Chip(f"Плат і адаптерів: {n_ser + n_usb}", "ok" if n_ser + n_usb else "dim"))
+        self.summary.addWidget(Chip(_TF('Плат і адаптерів: {0}', n_ser + n_usb), "ok" if n_ser + n_usb else "dim"))
         ser = st.get("serial")
-        self.summary.addWidget(Chip(f"Serial: {ser}" if ser else "Serial: не підключено", "ok" if ser else "dim"))
+        self.summary.addWidget(Chip(f"Serial: {ser}" if ser else _T("Serial: не підключено"), "ok" if ser else "dim"))
         ssh = st.get("ssh")
         if ssh and ssh.get("total"):
-            self.summary.addWidget(Chip(f"SSH онлайн: {ssh['online']} з {ssh['total']}",
+            self.summary.addWidget(Chip(_TF('SSH онлайн: {0} з {1}', ssh['online'], ssh['total']),
                                         "ok" if ssh["online"] else "warn"))
         for key, name in (("esp32", "ESP32"), ("stm32", "STM32")):
             if st.get(key + "_busy"):
-                self.summary.addWidget(Chip(f"{name}: триває операція", "warn"))
+                self.summary.addWidget(Chip(_TF('{0}: триває операція', name), "warn"))
         self.summary.addStretch(1)
 
     def refresh_status(self):
@@ -263,39 +264,39 @@ class HomePage(QWidget):
         self._summary(st)
         ssh = st.get("ssh")
         if ssh:
-            txt = f"Профілів: {ssh['total']} · онлайн {ssh['online']} · офлайн {ssh['offline']}"
+            txt = _TF('Профілів: {0} · онлайн {1} · офлайн {2}', ssh['total'], ssh['online'], ssh['offline'])
             if ssh.get("sessions"):
-                txt += f" · відкритих сесій: {ssh['sessions']}"
-            txt += " · моніторинг " + ("увімкнено" if ssh.get("monitor") else "вимкнено")
+                txt += _TF(' · відкритих сесій: {0}', ssh['sessions'])
+            txt += _T(" · моніторинг ") + (_T("увімкнено") if ssh.get("monitor") else _T("вимкнено"))
             self.tiles["ssh"].set_status(txt, "ok" if ssh.get("monitor") else "dim")
         ser = st.get("serial")
         if ser is not None:
-            self.tiles["serial"].set_status(ser or "Не підключено", "ok" if ser else "dim")
+            self.tiles["serial"].set_status(ser or _T("Не підключено"), "ok" if ser else "dim")
         esp_n = sum(1 for p in self.watcher.ports if p.family == "esp")
         stm_n = sum(1 for p in self.watcher.ports + self.watcher.usb if p.family == "stm32")
-        self.tiles["esp32"].set_status(f"Схожих пристроїв: {esp_n}" if esp_n else "Пристроїв не видно",
+        self.tiles["esp32"].set_status(_TF('Схожих пристроїв: {0}', esp_n) if esp_n else _T("Пристроїв не видно"),
                                        "ok" if esp_n else "dim", "●" if esp_n else "")
-        self.tiles["stm32"].set_status(f"Схожих пристроїв: {stm_n}" if stm_n else "ST-Link / DFU / VCP не видно",
+        self.tiles["stm32"].set_status(_TF('Схожих пристроїв: {0}', stm_n) if stm_n else _T("ST-Link / DFU / VCP не видно"),
                                        "ok" if stm_n else "dim", "●" if stm_n else "")
-        self.tiles["tools"].set_status("Працює без підключення", "dim")
+        self.tiles["tools"].set_status(_T("Працює без підключення"), "dim")
         for key, text in (("debug", "pyOCD / OpenOCD"), ("buses", "FT232H · Bus Pirate · CH341A"),
                           ("mcu", "UF2 · avrdude · MCUmgr · OTA"), ("build", "PIO · IDF · CMake · Make"),
-                          ("iot", "MQTT · BLE · mDNS"), ("usb", "Права, драйвери, udev")):
+                          ("iot", "MQTT · BLE · mDNS"), ("usb", _T("Права, драйвери, udev"))):
             if key in self.tiles:
                 self.tiles[key].set_status(text, "dim")
         if "sim" in self.tiles:
             n = len(settings.get("serial_sim_scenarios") or [])
-            self.tiles["sim"].set_status(f"Сценаріїв: {n}" if n else "Створіть сценарій", "ok" if n else "dim")
+            self.tiles["sim"].set_status(_TF('Сценаріїв: {0}', n) if n else _T("Створіть сценарій"), "ok" if n else "dim")
         try:
             import glob
             from board_designer.page import projects_dir
             n = len(glob.glob(projects_dir() + "/*.board.json"))
-            self.tiles["boards"].set_status(f"Проєктів: {n}" if n else "Створіть перший проєкт", "ok" if n else "dim")
+            self.tiles["boards"].set_status(_TF('Проєктів: {0}', n) if n else _T("Створіть перший проєкт"), "ok" if n else "dim")
         except Exception:
             pass
         for key in ("esp32", "stm32"):
             if st.get(key + "_busy"):
-                self.tiles[key].set_status("⏳ Виконується операція…", "warn")
+                self.tiles[key].set_status(_T("⏳ Виконується операція…"), "warn")
 
     def showEvent(self, e):
         super().showEvent(e)

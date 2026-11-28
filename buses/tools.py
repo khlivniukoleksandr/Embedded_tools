@@ -1,11 +1,12 @@
 """Обгортки над flashrom (програматор SPI-flash) і sigrok-cli (логічний аналізатор), розбір VCD."""
+from core.i18n import _T
 import re
 import shutil
 
 FLASHROM_PROGRAMMERS = [
-    ("ch341a_spi", "CH341A (чорний/зелений програматор)"),
+    ("ch341a_spi", _T("CH341A (чорний/зелений програматор)")),
     ("ft2232_spi:type=232H", "FT232H"),
-    ("ft2232_spi:type=2232H,port=A", "FT2232H, порт A"),
+    ("ft2232_spi:type=2232H,port=A", _T("FT2232H, порт A")),
     ("buspirate_spi:dev={port},spispeed=1M", "Bus Pirate"),
     ("serprog:dev={port}:4000000", "serprog (Arduino / Pico / STM32)"),
     ("linux_spi:dev=/dev/spidev0.0,spispeed=8000", "Linux spidev (Raspberry Pi)"),
@@ -44,14 +45,14 @@ def flashrom_explain(output):
     low = output.lower()
     if "multiple flash chip definitions match" in low:
         names = re.findall(r'"([^"]+)"', output.split("match the detected chip", 1)[-1])[:8]
-        return "Знайдено кілька сумісних визначень — оберіть чип вручну: " + ", ".join(names)
+        return _T("Знайдено кілька сумісних визначень — оберіть чип вручну: ") + ", ".join(names)
     if "no eeprom/flash device found" in low:
-        return "Чип не знайдено: перевірте орієнтацію прищіпки (1-й пін — червоний дріт), живлення 3.3 В " \
-               "(не 5 В для 3.3-вольтових чипів!), і що МК на платі не тримає шину"
+        return _T("Чип не знайдено: перевірте орієнтацію прищіпки (1-й пін — червоний дріт), живлення 3.3 В " \
+               "(не 5 В для 3.3-вольтових чипів!), і що МК на платі не тримає шину")
     if "couldn't open device" in low or "permission" in low:
-        return "Немає прав на програматор — udev-правило на сторінці «USB і доступ»"
+        return _T("Немає прав на програматор — udev-правило на сторінці «USB і доступ»")
     if "verify failed" in low:
-        return "Верифікація не пройшла — дані відрізняються. Повторіть запис з повним стиранням"
+        return _T("Верифікація не пройшла — дані відрізняються. Повторіть запис з повним стиранням")
     return ""
 
 
@@ -84,7 +85,7 @@ DECODERS = {
     "can": ("CAN", "can:can_rx={ch}:bitrate={baud}", "can"),
     "onewire": ("1-Wire", "onewire_link:owr={ch},onewire_network", "onewire_network"),
     "ws2812": ("WS2812 (NeoPixel)", "rgb_led_ws281x:din={ch}", "rgb_led_ws281x"),
-    "ir_nec": ("ІЧ NEC", "ir_nec:ir={ch}", "ir_nec"),
+    "ir_nec": (_T("ІЧ NEC"), "ir_nec:ir={ch}", "ir_nec"),
 }
 
 

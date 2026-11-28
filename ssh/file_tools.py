@@ -1,4 +1,5 @@
 """Додаткові файлові інструменти: діалог прав доступу (chmod) і пошук файлів/тексту на сервері."""
+from core.i18n import _T, _TF
 import shlex
 
 from PyQt6.QtCore import Qt
@@ -13,16 +14,16 @@ from .service_manager import CmdThread
 class ChmodDialog(QDialog):
     def __init__(self, parent, name, perm_octal="0644", is_dir=False):
         super().__init__(parent)
-        self.setWindowTitle(f"Права доступу — {name}")
+        self.setWindowTitle(_TF('Права доступу — {0}', name))
         self.setMinimumWidth(420)
         lay = QVBoxLayout(self)
         lay.addWidget(SubtitleLabel(name))
         grid = QGridLayout()
         grid.setHorizontalSpacing(18)
-        for c, h in enumerate(["", "Читання (r)", "Запис (w)", "Виконання (x)"]):
+        for c, h in enumerate(["", _T("Читання (r)"), _T("Запис (w)"), _T("Виконання (x)")]):
             grid.addWidget(BodyLabel(f"<b>{h}</b>"), 0, c)
         self.boxes = []
-        for r, who in enumerate(["Власник", "Група", "Інші"]):
+        for r, who in enumerate([_T("Власник"), _T("Група"), _T("Інші")]):
             grid.addWidget(BodyLabel(who), r + 1, 0)
             row = []
             for c in range(3):
@@ -33,25 +34,25 @@ class ChmodDialog(QDialog):
             self.boxes.append(row)
         lay.addLayout(grid)
         line = QHBoxLayout()
-        line.addWidget(BodyLabel("Числом (octal):"))
+        line.addWidget(BodyLabel(_T("Числом (octal):")))
         self.octal = LineEdit()
         self.octal.setFixedWidth(90)
         self.octal.textEdited.connect(self._from_octal)
         line.addWidget(self.octal)
-        for label, val in (("755 — скрипт/папка", "755"), ("644 — файл", "644"), ("600 — лише власник", "600"), ("777", "777")):
+        for label, val in ((_T("755 — скрипт/папка"), "755"), (_T("644 — файл"), "644"), (_T("600 — лише власник"), "600"), ("777", "777")):
             b = PushButton(label)
             b.clicked.connect(lambda _=False, v=val: self._set_octal(v))
             line.addWidget(b)
         line.addStretch()
         lay.addLayout(line)
-        self.recursive = QCheckBox("Застосувати рекурсивно до всього вмісту")
+        self.recursive = QCheckBox(_T("Застосувати рекурсивно до всього вмісту"))
         self.recursive.setVisible(is_dir)
         lay.addWidget(self.recursive)
         row = QHBoxLayout()
         row.addStretch()
-        b_c = PushButton("Скасувати")
+        b_c = PushButton(_T("Скасувати"))
         b_c.clicked.connect(self.reject)
-        b_o = PrimaryPushButton("Застосувати")
+        b_o = PrimaryPushButton(_T("Застосувати"))
         b_o.clicked.connect(self.accept)
         row.addWidget(b_c)
         row.addWidget(b_o)
@@ -91,18 +92,18 @@ class FileSearchDialog(QDialog):
         self.page = page
         self.base = page.current_remote_dir
         self._thread = None
-        self.setWindowTitle("Пошук на сервері")
+        self.setWindowTitle(_T("Пошук на сервері"))
         self.resize(720, 520)
         lay = QVBoxLayout(self)
-        lay.addWidget(BodyLabel(f"Де шукати: <b>{self.base}</b> (разом з підпапками)"))
+        lay.addWidget(BodyLabel(_TF('Де шукати: <b>{0}</b> (разом з підпапками)', self.base)))
         row = QHBoxLayout()
         self.q = LineEdit()
-        self.q.setPlaceholderText("Назва файлу (частина) або текст…")
+        self.q.setPlaceholderText(_T("Назва файлу (частина) або текст…"))
         self.q.returnPressed.connect(self.search)
         row.addWidget(self.q, 1)
-        self.chk_text = QCheckBox("шукати текст у файлах")
+        self.chk_text = QCheckBox(_T("шукати текст у файлах"))
         row.addWidget(self.chk_text)
-        self.btn = PrimaryPushButton("🔎 Шукати")
+        self.btn = PrimaryPushButton(_T("🔎 Шукати"))
         self.btn.clicked.connect(self.search)
         row.addWidget(self.btn)
         lay.addLayout(row)
@@ -113,11 +114,11 @@ class FileSearchDialog(QDialog):
         self.list.itemDoubleClicked.connect(self._reveal)
         lay.addWidget(self.list, 1)
         row2 = QHBoxLayout()
-        b_show = PushButton("📂 Показати в списку")
+        b_show = PushButton(_T("📂 Показати в списку"))
         b_show.clicked.connect(lambda: self._reveal(self.list.currentItem()))
-        b_open = PushButton("📝 Відкрити в редакторі")
+        b_open = PushButton(_T("📝 Відкрити в редакторі"))
         b_open.clicked.connect(self._open)
-        b_close = PushButton("Закрити")
+        b_close = PushButton(_T("Закрити"))
         b_close.clicked.connect(self.accept)
         row2.addWidget(b_show)
         row2.addWidget(b_open)
@@ -136,7 +137,7 @@ class FileSearchDialog(QDialog):
         else:
             cmd = f"find {base} -iname {shlex.quote('*' + text + '*')} -not -path '*/.git/*' 2>/dev/null | head -300"
         self.list.clear()
-        self.status.setText("⏳ Пошук…")
+        self.status.setText(_T("⏳ Пошук…"))
         self.btn.setEnabled(False)
         t = CmdThread(self.page.ssh_client, cmd, tag="search", timeout=120)
         t.done.connect(self._done)
@@ -148,7 +149,7 @@ class FileSearchDialog(QDialog):
         paths = [l for l in out.splitlines() if l.strip()]
         for p in paths:
             self.list.addItem(QListWidgetItem(p))
-        self.status.setText(f"Знайдено: {len(paths)}" + (" (показано перші 300)" if len(paths) >= 300 else ""))
+        self.status.setText(_TF('Знайдено: {0}', len(paths)) + (_T(" (показано перші 300)") if len(paths) >= 300 else ""))
 
     def _reveal(self, item):
         if item:

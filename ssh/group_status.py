@@ -3,6 +3,7 @@
 Надійність: усі опитування — у фонових потоках з жорсткими таймаутами, пристрої опитуються ПАРАЛЕЛЬНО
 (рядок з'являється одразу, щойно його пристрій відповів — повільний/вимкнений пристрій нікого не гальмує),
 помилка одного пристрою не зачіпає інші, GUI оновлюється лише через сигнали, а слоти захищені try/except."""
+from core.i18n import _T, _TF
 import json
 import socket
 import time
@@ -36,10 +37,10 @@ STATS_CMD = (
     "echo V=$($VC measure_volts core 2>/dev/null | tr -dc '0-9.'); }; true"
 )
 
-COLUMNS = ["Профіль", "Host", "Статус", "Пінг", "CPU °C", "Load", "Диск /", "RAM", "Uptime",
-           "Збійні сервіси", "Живлення", "Оновлено"]
-PRESENCE_OPTS = [("10 с", 10), ("30 с", 30), ("1 хв", 60), ("5 хв", 300)]
-METRICS_OPTS = [("1 хв", 60), ("2 хв", 120), ("5 хв", 300), ("15 хв", 900)]
+COLUMNS = [_T("Профіль"), "Host", _T("Статус"), _T("Пінг"), "CPU °C", "Load", _T("Диск /"), "RAM", "Uptime",
+           _T("Збійні сервіси"), _T("Живлення"), _T("Оновлено")]
+PRESENCE_OPTS = [(_T("10 с"), 10), (_T("30 с"), 30), (_T("1 хв"), 60), (_T("5 хв"), 300)]
+METRICS_OPTS = [(_T("1 хв"), 60), (_T("2 хв"), 120), (_T("5 хв"), 300), (_T("15 хв"), 900)]
 
 TEMP_WARN = 75
 DISK_WARN = 90
@@ -53,7 +54,7 @@ def fmt_uptime(sec):
     d, rem = divmod(sec, 86400)
     h, rem = divmod(rem, 3600)
     m = rem // 60
-    return f"{d}д {h}г" if d else (f"{h}г {m}хв" if h else f"{m}хв")
+    return _TF('{0}д {1}г', d, h) if d else (_TF('{0}г {1}хв', h, m) if h else _TF('{0}хв', m))
 
 
 def _pct(text):
@@ -86,19 +87,19 @@ def probe_device(name, s, timeout=6.0, tcp_only=False):
         host = (s.get("host") or "").strip()
         port = int(s.get("port", 22) or 22)
         if not host:
-            r["status"] = "помилка профілю"
+            r["status"] = _T("помилка профілю")
             return r
         jump = s.get("_jump")
         if s.get("jump") and not jump:
-            r["status"] = "помилка профілю"
-            r["error"] = f"Проміжний профіль «{s.get('jump')}» не знайдено"
+            r["status"] = _T("помилка профілю")
+            r["error"] = _TF('Проміжний профіль «{0}» не знайдено', s.get('jump'))
             return r
         if jump:
             ping = tcp_ping(jump["host"], jump["port"], timeout)      # доступність пристрою за jump-хостом перевіряє повне опитування
         else:
             ping = tcp_ping(host, port, timeout)
         if ping is None:
-            r["error"] = "TCP-з'єднання з портом SSH не вдалось"
+            r["error"] = _T("TCP-з'єднання з портом SSH не вдалось")
             return r
         r["ping"] = ping
         if tcp_only:
@@ -113,10 +114,10 @@ def probe_device(name, s, timeout=6.0, tcp_only=False):
             if jump:
                 r["ping"] = round((time.monotonic() - t0) * 1000)
         except paramiko.AuthenticationException:
-            r["status"] = "помилка авторизації"
+            r["status"] = _T("помилка авторизації")
             return r
         except Exception as e:
-            r["status"] = "ssh недоступний"
+            r["status"] = _T("ssh недоступний")
             r["error"] = str(e)
             return r
 
@@ -159,7 +160,7 @@ def probe_device(name, s, timeout=6.0, tcp_only=False):
     except Exception as e:
         r["error"] = str(e)
         if r["status"] == "online":
-            r["status"] = "ssh недоступний"
+            r["status"] = _T("ssh недоступний")
     finally:
         try:
             if ssh:
@@ -268,13 +269,13 @@ class GroupStatusPanel(QWidget):
         lay.setSpacing(8)
 
         top = QHBoxLayout()
-        top.addWidget(SubtitleLabel("📊 Стан групи пристроїв"))
+        top.addWidget(SubtitleLabel(_T("📊 Стан групи пристроїв")))
         top.addSpacing(16)
-        top.addWidget(BodyLabel("Група:"))
+        top.addWidget(BodyLabel(_T("Група:")))
         self.group_combo = ComboBox()
         self.group_combo.setMinimumWidth(180)
         top.addWidget(self.group_combo)
-        self.btn_refresh = PrimaryPushButton("🔄 Оновити зараз")
+        self.btn_refresh = PrimaryPushButton(_T("🔄 Оновити зараз"))
         self.btn_refresh.clicked.connect(lambda: self.refresh())
         top.addWidget(self.btn_refresh)
         top.addStretch()
@@ -284,21 +285,21 @@ class GroupStatusPanel(QWidget):
 
         mon = QHBoxLayout()
         mon.setSpacing(10)
-        self.chk_monitor = QCheckBox("🔔 Моніторинг у фоні")
-        self.chk_monitor.setToolTip("Стежити за пристроями, навіть коли ця вкладка закрита, і надсилати сповіщення системи")
+        self.chk_monitor = QCheckBox(_T("🔔 Моніторинг у фоні"))
+        self.chk_monitor.setToolTip(_T("Стежити за пристроями, навіть коли ця вкладка закрита, і надсилати сповіщення системи"))
         mon.addWidget(self.chk_monitor)
-        mon.addWidget(BodyLabel("доступність кожні"))
+        mon.addWidget(BodyLabel(_T("доступність кожні")))
         self.presence_combo = ComboBox()
         self.presence_combo.addItems([o[0] for o in PRESENCE_OPTS])
         mon.addWidget(self.presence_combo)
-        mon.addWidget(BodyLabel("метрики кожні"))
+        mon.addWidget(BodyLabel(_T("метрики кожні")))
         self.metrics_combo = ComboBox()
         self.metrics_combo.addItems([o[0] for o in METRICS_OPTS])
         mon.addWidget(self.metrics_combo)
         mon.addSpacing(10)
-        self.chk_online = QCheckBox("з'явився")
-        self.chk_offline = QCheckBox("зник")
-        self.chk_alerts = QCheckBox("тривоги (перегрів, диск, сервіс, живлення)")
+        self.chk_online = QCheckBox(_T("з'явився"))
+        self.chk_offline = QCheckBox(_T("зник"))
+        self.chk_alerts = QCheckBox(_T("тривоги (перегрів, диск, сервіс, живлення)"))
         for c in (self.chk_online, self.chk_offline, self.chk_alerts):
             mon.addWidget(c)
         mon.addStretch()
@@ -317,13 +318,13 @@ class GroupStatusPanel(QWidget):
         self.table.cellDoubleClicked.connect(self._on_double)
         lay.addWidget(self.table, 3)
 
-        lay.addWidget(BodyLabel("🕒 Події"))
+        lay.addWidget(BodyLabel(_T("🕒 Події")))
         self.event_list = QListWidget()
         self.event_list.setMaximumHeight(130)
         lay.addWidget(self.event_list, 1)
 
-        hint = BodyLabel("Подвійний клік по рядку — відкрити пристрій у новій вкладці. Графіки й живлення — на вкладці «Метрики». "
-                         "Опитування йде паралельно у фоні з таймаутами.")
+        hint = BodyLabel(_T("Подвійний клік по рядку — відкрити пристрій у новій вкладці. Графіки й живлення — на вкладці «Метрики». "
+                         "Опитування йде паралельно у фоні з таймаутами."))
         hint.setStyleSheet("color:#7d8590;")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -396,7 +397,7 @@ class GroupStatusPanel(QWidget):
         prev = self.group_combo.currentText() if self.group_combo.count() else ""
         self.group_combo.blockSignals(True)
         self.group_combo.clear()
-        self.group_combo.addItem("Усі групи")
+        self.group_combo.addItem(_T("Усі групи"))
         self.group_combo.addItems(groups)
         if any((s.get("group") or "").strip() == "" for s in sessions.values() if isinstance(s, dict)):
             self.group_combo.addItem(self.no_group_label)
@@ -412,7 +413,7 @@ class GroupStatusPanel(QWidget):
             if not isinstance(s, dict):
                 continue
             g = (s.get("group") or "").strip()
-            if group == "Усі групи" or (group == self.no_group_label and not g) or g == group:
+            if group == _T("Усі групи") or (group == self.no_group_label and not g) or g == group:
                 s = dict(s)
                 if s.get("jump"):
                     s["_jump"] = profiles_io.resolve_jump(s, sessions)
@@ -427,7 +428,7 @@ class GroupStatusPanel(QWidget):
             self.table.setRowCount(len(names))
             for r, (name, s) in enumerate(profiles):
                 self._set_row(r, {"name": name, "host": s.get("host", ""),
-                                  "status": "опитування…" if placeholders else "—"})
+                                  "status": _T("опитування…") if placeholders else "—"})
 
     # ------------------------------------------------------------ polling
     def refresh(self, auto=False):
@@ -441,7 +442,7 @@ class GroupStatusPanel(QWidget):
             self._ok = 0
             self._total = len(profiles)
             self._sync_rows(profiles, placeholders=not auto)
-            self.summary.setText(f"Опитування {len(profiles)} пристроїв…" if profiles else "У групі немає профілів")
+            self.summary.setText(_TF('Опитування {0} пристроїв…', len(profiles)) if profiles else _T("У групі немає профілів"))
             if not profiles:
                 return
             self.btn_refresh.setEnabled(False)
@@ -451,7 +452,7 @@ class GroupStatusPanel(QWidget):
             self._poll.done.connect(self._on_done)
             self._poll.start()
         except Exception as e:
-            self.summary.setText(f"Помилка оновлення: {e}")
+            self.summary.setText(_TF('Помилка оновлення: {0}', e))
             self.btn_refresh.setEnabled(True)
 
     def presence_tick(self):
@@ -479,7 +480,7 @@ class GroupStatusPanel(QWidget):
             if row is None:
                 return
             status = r.get("status", "")
-            if status == "помилка авторизації":
+            if status == _T("помилка авторизації"):
                 self._auth_fail.add(name)
             online = status == "online"
             self.status_changed.emit(name, "online" if online else ("offline" if status == "offline" else "auth"))
@@ -500,7 +501,7 @@ class GroupStatusPanel(QWidget):
                     self.sample_added.emit(name)
                 except Exception:
                     pass
-            self.summary.setText(f"Онлайн: {self._ok} з {self._total}")
+            self.summary.setText(_TF('Онлайн: {0} з {1}', self._ok, self._total))
         except Exception:
             pass
 
@@ -519,7 +520,7 @@ class GroupStatusPanel(QWidget):
         try:
             if gen == self._gen:
                 self.btn_refresh.setEnabled(True)
-                self.summary.setText(f"Онлайн: {self._ok} з {self._total}  •  оновлено {time.strftime('%H:%M:%S')}")
+                self.summary.setText(_TF('Онлайн: {0} з {1}  •  оновлено {2}', self._ok, self._total, time.strftime('%H:%M:%S')))
         except Exception:
             pass
 
@@ -582,8 +583,8 @@ class GroupStatusPanel(QWidget):
                 prev = st["state"]
                 st["state"] = "online"
                 if prev == "offline":
-                    self._emit_event(name, "online", f"🟢 {name} з'явився в мережі ({host})",
-                                     popup=self.chk_online.isChecked(), title="Пристрій з'явився")
+                    self._emit_event(name, "online", _TF("🟢 {0} з'явився в мережі ({1})", name, host),
+                                     popup=self.chk_online.isChecked(), title=_T("Пристрій з'явився"))
         else:
             st["fails"] += 1
             if st["state"] is None:
@@ -591,22 +592,22 @@ class GroupStatusPanel(QWidget):
             elif st["state"] == "online" and st["fails"] >= 2:
                 st["state"] = "offline"
                 st["alerts"].clear()
-                self._emit_event(name, "offline", f"🔴 {name} зник з мережі ({host})",
-                                 popup=self.chk_offline.isChecked(), title="Пристрій зник")
+                self._emit_event(name, "offline", _TF('🔴 {0} зник з мережі ({1})', name, host),
+                                 popup=self.chk_offline.isChecked(), title=_T("Пристрій зник"))
 
     def _check_alerts(self, name, r):
         st = self._dev.setdefault(name, {"state": "online", "fails": 0, "alerts": set()})
         thr = r.get("throttled")
         conds = {
             "temp": (r.get("temp") is not None and r["temp"] >= TEMP_WARN,
-                     f"🌡️ {name}: температура {r.get('temp')} °C (≥ {TEMP_WARN})", "Перегрів"),
+                     _TF('🌡️ {0}: температура {1} °C (≥ {2})', name, r.get('temp'), TEMP_WARN), _T("Перегрів")),
             "disk": (r.get("disk") is not None and r["disk"] >= DISK_WARN,
-                     f"💾 {name}: диск заповнений на {r.get('disk')}%", "Диск майже заповнений"),
-            "failed": (bool(r.get("failed")), f"❌ {name}: збійних сервісів — {r.get('failed')}", "Впав сервіс"),
+                     _TF('💾 {0}: диск заповнений на {1}%', name, r.get('disk')), _T("Диск майже заповнений")),
+            "failed": (bool(r.get("failed")), _TF('❌ {0}: збійних сервісів — {1}', name, r.get('failed')), _T("Впав сервіс")),
             "undervolt": (thr is not None and bool(thr & 1),
-                          f"⚡ {name}: недостатня напруга живлення! Перевірте блок живлення", "Недостатня напруга"),
+                          _TF('⚡ {0}: недостатня напруга живлення! Перевірте блок живлення', name), _T("Недостатня напруга")),
             "throttle": (thr is not None and bool(thr & 0b1110) and not (thr & 1),
-                         f"🔥 {name}: процесор знижує частоту (тротлінг)", "Тротлінг"),
+                         _TF('🔥 {0}: процесор знижує частоту (тротлінг)', name), _T("Тротлінг")),
         }
         for key, (active, text, title) in conds.items():
             if active and key not in st["alerts"]:
@@ -630,7 +631,7 @@ class GroupStatusPanel(QWidget):
     def _touch_row(self, row, r, auth_failed=False):
         ping = r.get("ping")
         if auth_failed:
-            self._cell(row, 2, "○ помилка авторизації", "#f87171")
+            self._cell(row, 2, _T("○ помилка авторизації"), "#f87171")
         else:
             self._cell(row, 2, "● online", "#4ade80")
         pcol = None if ping is None else ("#4ade80" if ping < 100 else "#facc15" if ping < 400 else "#f87171")
@@ -639,7 +640,7 @@ class GroupStatusPanel(QWidget):
 
     def _set_row(self, row, r):
         status = r.get("status", "")
-        scolor = {"online": "#4ade80", "опитування…": "#7d8590", "—": "#7d8590"}.get(status, "#f87171")
+        scolor = {"online": "#4ade80", _T("опитування…"): "#7d8590", "—": "#7d8590"}.get(status, "#f87171")
         self._cell(row, 0, r.get("name", ""))
         self._cell(row, 1, r.get("host", ""))
         self._cell(row, 2, ("● " if status == "online" else "○ ") + status, scolor)

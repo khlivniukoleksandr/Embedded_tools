@@ -1,4 +1,5 @@
 """Робота з послідовним портом у фоновому потоці: читання шматками, безпечний запис, керування DTR/RTS."""
+from core.i18n import _T, _TF
 import errno
 import threading
 import time
@@ -13,20 +14,20 @@ except Exception:  # pragma: no cover
 BAUD_RATES = [300, 1200, 2400, 4800, 9600, 14400, 19200, 28800, 38400, 57600, 74880, 115200, 128000, 230400,
               250000, 256000, 460800, 500000, 576000, 921600, 1000000, 1500000, 2000000, 3000000, 4000000]
 PARITIES = {"N": "None", "E": "Even", "O": "Odd", "M": "Mark", "S": "Space"}
-LINE_ENDINGS = {"Нічого": b"", "LF (\\n)": b"\n", "CR (\\r)": b"\r", "CRLF (\\r\\n)": b"\r\n"}
-LINE_ENDING_KEYS = {"none": "Нічого", "LF": "LF (\\n)", "CR": "CR (\\r)", "CRLF": "CRLF (\\r\\n)"}
+LINE_ENDINGS = {_T("Нічого"): b"", "LF (\\n)": b"\n", "CR (\\r)": b"\r", "CRLF (\\r\\n)": b"\r\n"}
+LINE_ENDING_KEYS = {"none": _T("Нічого"), "LF": "LF (\\n)", "CR": "CR (\\r)", "CRLF": "CRLF (\\r\\n)"}
 
 
 def open_error_hint(exc):
     text = str(exc)
     low = text.lower()
     if isinstance(exc, PermissionError) or "permission denied" in low or getattr(exc, "errno", None) == errno.EACCES:
-        return (text + "\n\nНемає прав на порт. Linux: sudo usermod -aG dialout $USER (потім перелогінитись) "
-                "або перевірте, чи порт не зайнятий іншою програмою.")
+        return (text + _T("\n\nНемає прав на порт. Linux: sudo usermod -aG dialout $USER (потім перелогінитись) "
+                "або перевірте, чи порт не зайнятий іншою програмою."))
     if "busy" in low or "resource" in low or "access is denied" in low:
-        return text + "\n\nПорт зайнятий іншою програмою (Arduino IDE, PlatformIO monitor, screen, minicom…)."
+        return text + _T("\n\nПорт зайнятий іншою програмою (Arduino IDE, PlatformIO monitor, screen, minicom…).")
     if "no such file" in low or "could not open port" in low or "filenotfound" in low:
-        return text + "\n\nПорт не знайдено — пристрій відключено або змінилась назва порту."
+        return text + _T("\n\nПорт не знайдено — пристрій відключено або змінилась назва порту.")
     return text
 
 
@@ -108,7 +109,7 @@ class SerialWorker(QThread):
             except Exception as e:
                 if not self._stop:
                     reason = "lost"
-                    self.error.emit(f"Зв'язок з портом втрачено: {e}")
+                    self.error.emit(_TF("Зв'язок з портом втрачено: {0}", e))
                 break
         try:
             with self._lock:
@@ -128,7 +129,7 @@ class SerialWorker(QThread):
 
     def write(self, payload: bytes):
         if not self.ser or not self.ser.is_open:
-            raise IOError("Порт не відкрито")
+            raise IOError(_T("Порт не відкрито"))
         with self._lock:
             n = self.ser.write(payload)
             self.ser.flush()

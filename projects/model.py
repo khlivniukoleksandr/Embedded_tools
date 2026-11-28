@@ -1,5 +1,6 @@
 """Профілі проєктів прошивки: система збірки, команди, артефакти (ELF/BIN), порт і швидкість монітора.
 Без Qt — логіку можна тестувати окремо."""
+from core.i18n import _T, _TF
 import glob
 import json
 import os
@@ -17,15 +18,15 @@ SYSTEMS = {
     "idf": "ESP-IDF (idf.py)",
     "cmake": "CMake",
     "make": "Make",
-    "custom": "Своя команда",
+    "custom": _T("Своя команда"),
 }
 FLASH_MODES = {
-    "tool": "Командою системи збірки (pio upload / idf.py flash)",
-    "page": "Через сторінку ESP32 / STM32 цієї програми",
-    "custom": "Своєю командою",
-    "none": "Не прошивати",
+    "tool": _T("Командою системи збірки (pio upload / idf.py flash)"),
+    "page": _T("Через сторінку ESP32 / STM32 цієї програми"),
+    "custom": _T("Своєю командою"),
+    "none": _T("Не прошивати"),
 }
-FAMILIES = {"esp32": "ESP32 / ESP8266", "stm32": "STM32", "other": "Інше"}
+FAMILIES = {"esp32": "ESP32 / ESP8266", "stm32": "STM32", "other": _T("Інше")}
 
 
 @dataclass
@@ -87,20 +88,20 @@ def detect_system(folder):
     if os.path.isfile(os.path.join(folder, "platformio.ini")):
         ini = _read(os.path.join(folder, "platformio.ini")).lower()
         fam = "esp32" if "espressif" in ini else "stm32" if "ststm32" in ini else "other"
-        return "pio", fam, "Знайдено platformio.ini"
+        return "pio", fam, _T("Знайдено platformio.ini")
     cm = os.path.join(folder, "CMakeLists.txt")
     if os.path.isfile(cm):
         txt = _read(cm)
         if "project.cmake" in txt and ("IDF_PATH" in txt or "idf" in txt.lower()):
-            return "idf", "esp32", "CMakeLists.txt підключає ESP-IDF"
+            return "idf", "esp32", _T("CMakeLists.txt підключає ESP-IDF")
         fam = "stm32" if re.search(r"stm32|cortex-m|arm-none-eabi", txt, re.I) else "other"
-        return "cmake", fam, "Знайдено CMakeLists.txt"
+        return "cmake", fam, _T("Знайдено CMakeLists.txt")
     for mk in ("Makefile", "makefile", "GNUmakefile"):
         if os.path.isfile(os.path.join(folder, mk)):
             txt = _read(os.path.join(folder, mk))
             fam = "stm32" if re.search(r"stm32|arm-none-eabi", txt, re.I) else "other"
-            return "make", fam, f"Знайдено {mk}"
-    return "custom", "other", "Систему збірки не розпізнано — вкажіть команду вручну"
+            return "make", fam, _TF('Знайдено {0}', mk)
+    return "custom", "other", _T("Систему збірки не розпізнано — вкажіть команду вручну")
 
 
 def pio_envs(folder):
@@ -132,16 +133,16 @@ def tool_status(system):
     """→ (ok, текст) — чи є потрібний інструмент."""
     if system == "pio":
         p = find_tool("pio", "platformio")
-        return (True, p) if p else (False, "PlatformIO не знайдено: pip install platformio")
+        return (True, p) if p else (False, _T("PlatformIO не знайдено: pip install platformio"))
     if system == "idf":
         p = idf_path()
-        return (True, p) if p else (False, "ESP-IDF не знайдено (IDF_PATH або ~/esp/esp-idf)")
+        return (True, p) if p else (False, _T("ESP-IDF не знайдено (IDF_PATH або ~/esp/esp-idf)"))
     if system == "cmake":
         p = find_tool("cmake")
-        return (True, p) if p else (False, "cmake не встановлено: sudo apt install cmake")
+        return (True, p) if p else (False, _T("cmake не встановлено: sudo apt install cmake"))
     if system == "make":
         p = find_tool("make")
-        return (True, p) if p else (False, "make не встановлено: sudo apt install build-essential")
+        return (True, p) if p else (False, _T("make не встановлено: sudo apt install build-essential"))
     return True, ""
 
 

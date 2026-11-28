@@ -1,5 +1,6 @@
 """Оформлення й навчання конструктора: права панель з розділами, покрокова екскурсія інтерфейсом,
 довідка з прийомами і навчальний проєкт-приклад."""
+from core.i18n import _T, _TF
 import uuid
 
 from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, pyqtSignal
@@ -103,14 +104,14 @@ class Tour(QWidget):
         self.text.setStyleSheet("font-size: 13px; line-height: 140%;")
         cl.addWidget(self.text)
         r = QHBoxLayout()
-        self.btn_skip = PushButton("Пропустити")
+        self.btn_skip = PushButton(_T("Пропустити"))
         self.btn_skip.clicked.connect(self.close_tour)
         r.addWidget(self.btn_skip)
         r.addStretch(1)
-        self.btn_back = PushButton("← Назад")
+        self.btn_back = PushButton(_T("← Назад"))
         self.btn_back.clicked.connect(lambda: self.go(self.i - 1))
         r.addWidget(self.btn_back)
-        self.btn_next = PrimaryPushButton("Далі →")
+        self.btn_next = PrimaryPushButton(_T("Далі →"))
         self.btn_next.clicked.connect(self._next)
         r.addWidget(self.btn_next)
         cl.addLayout(r)
@@ -140,11 +141,11 @@ class Tour(QWidget):
         st = self.steps[self.i]
         if st.get("before"):
             st["before"]()
-        self.counter.setText(f"Крок {self.i + 1} / {len(self.steps)}")
+        self.counter.setText(_TF('Крок {0} / {1}', self.i + 1, len(self.steps)))
         self.title.setText(st["title"])
         self.text.setText(st["text"])
         self.btn_back.setEnabled(self.i > 0)
-        self.btn_next.setText("Готово ✓" if self.i == len(self.steps) - 1 else "Далі →")
+        self.btn_next.setText(_T("Готово ✓") if self.i == len(self.steps) - 1 else _T("Далі →"))
         self._place()
 
     def _place(self):
@@ -216,7 +217,7 @@ class Tour(QWidget):
 
 
 # ================================ довідка ================================
-HELP_HTML = """
+HELP_HTML = _T("""
 <h2>Конструктор плат — шпаргалка</h2>
 <h3>🧱 Як зібрати схему</h3>
 <ol>
@@ -255,13 +256,13 @@ HELP_HTML = """
 <li>Зелений підпис під компонентом — його струм споживання; червоний — проблема з живленням.</li>
 <li>Правий клік по проєкту в списку — перейменувати, дублювати, видалити.</li>
 </ul>
-"""
+""")
 
 
 class HelpDialog(QDialog):
     def __init__(self, parent=None, on_tour=None, on_example=None):
         super().__init__(parent)
-        self.setWindowTitle("Конструктор плат — довідка")
+        self.setWindowTitle(_T("Конструктор плат — довідка"))
         self.resize(720, 680)
         lay = QVBoxLayout(self)
         tb = QTextBrowser()
@@ -270,15 +271,15 @@ class HelpDialog(QDialog):
         lay.addWidget(tb, 1)
         r = QHBoxLayout()
         if on_tour:
-            b = PushButton("🧭 Екскурсія інтерфейсом")
+            b = PushButton(_T("🧭 Екскурсія інтерфейсом"))
             b.clicked.connect(lambda: (self.accept(), on_tour()))
             r.addWidget(b)
         if on_example:
-            b = PushButton("🎓 Відкрити приклад")
+            b = PushButton(_T("🎓 Відкрити приклад"))
             b.clicked.connect(lambda: (self.accept(), on_example()))
             r.addWidget(b)
         r.addStretch(1)
-        b = PrimaryPushButton("Закрити")
+        b = PrimaryPushButton(_T("Закрити"))
         b.clicked.connect(self.accept)
         r.addWidget(b)
         lay.addLayout(r)
@@ -301,21 +302,21 @@ class EmptyState(QWidget):
         ic.setStyleSheet("font-size: 48px;")
         ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
         bl.addWidget(ic)
-        t = QLabel("Почніть зі схеми підключення")
+        t = QLabel(_T("Почніть зі схеми підключення"))
         t.setStyleSheet("font-size: 20px; font-weight: 700;")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         bl.addWidget(t)
-        s = QLabel("Плата мікроконтролера, датчики, модулі й дроти між пінами. Конструктор перевірить конфлікти пінів "
-                   "і живлення, згенерує pins.h і заготовку коду, а прошивку можна запустити в емуляторі.")
+        s = QLabel(_T("Плата мікроконтролера, датчики, модулі й дроти між пінами. Конструктор перевірить конфлікти пінів "
+                   "і живлення, згенерує pins.h і заготовку коду, а прошивку можна запустити в емуляторі."))
         s.setWordWrap(True)
         s.setAlignment(Qt.AlignmentFlag.AlignCenter)
         s.setStyleSheet("color: gray; font-size: 13px;")
         bl.addWidget(s)
         bl.addSpacing(8)
-        for text, fn, primary in (("＋ Новий проєкт", on_new, True),
-                                  ("🎓 Відкрити навчальний приклад (метеостанція на ESP32)", on_example, False),
-                                  ("🧭 Екскурсія інтерфейсом — 1 хвилина", on_tour, False),
-                                  ("📂 Відкрити файл проєкту…", on_open, False)):
+        for text, fn, primary in ((_T("＋ Новий проєкт"), on_new, True),
+                                  (_T("🎓 Відкрити навчальний приклад (метеостанція на ESP32)"), on_example, False),
+                                  (_T("🧭 Екскурсія інтерфейсом — 1 хвилина"), on_tour, False),
+                                  (_T("📂 Відкрити файл проєкту…"), on_open, False)):
             b = (PrimaryPushButton if primary else PushButton)(text)
             b.setMinimumHeight(36)
             b.clicked.connect(fn)
@@ -330,12 +331,12 @@ class EmptyState(QWidget):
 
 # ================================ навчальний приклад ================================
 EXAMPLE = {
-    "name": "Приклад — метеостанція ESP32",
-    "parts": [("U1", "esp32_devkit_v1", 0, 0, "Головна плата", {}),
-              ("BME1", "bme280", 480, -40, "Датчик T/H/P", {}),
-              ("LED1", "led", 480, 220, "Статус", {"color": "green", "r": 220}),
-              ("SW1", "button", 480, 400, "Кнопка режиму", {}),
-              ("K1", "relay1", 480, 560, "Вентилятор", {})],
+    "name": _T("Приклад — метеостанція ESP32"),
+    "parts": [("U1", "esp32_devkit_v1", 0, 0, _T("Головна плата"), {}),
+              ("BME1", "bme280", 480, -40, _T("Датчик T/H/P"), {}),
+              ("LED1", "led", 480, 220, _T("Статус"), {"color": "green", "r": 220}),
+              ("SW1", "button", 480, 400, _T("Кнопка режиму"), {}),
+              ("K1", "relay1", 480, 560, _T("Вентилятор"), {})],
     "wires": [("BME1", "VIN", "U1", "3V3", "#ef4444"), ("BME1", "GND", "U1", "GND", "#64748b"),
               ("BME1", "SCL", "U1", "D22", "#eab308"), ("BME1", "SDA", "U1", "D21", "#3b82f6"),
               ("LED1", "A (+)", "U1", "D18", "#22c55e"), ("LED1", "K (−)", "U1", "GND", "#64748b"),
@@ -344,9 +345,9 @@ EXAMPLE = {
               ("K1", "IN", "U1", "D19", "#f97316")],
     "labels": {("U1", "D18"): "LED_STATUS", ("U1", "D4"): "BTN_MODE", ("U1", "D19"): "RELAY_FAN",
                ("U1", "D21"): "I2C_SDA", ("U1", "D22"): "I2C_SCL"},
-    "notes": [(-20, -170, "Навчальний приклад. Клікніть по піну, потім по іншому — з'явиться дріт. "
+    "notes": [(-20, -170, _T("Навчальний приклад. Клікніть по піну, потім по іншому — з'явиться дріт. "
                           "Двічі клікніть по компоненту — властивості. Видаляйте, змінюйте — це ваша копія.\n"
-                          "«Аналіз → Перевірка» підкаже: реле + ESP32 на піку споживають більше, ніж дає USB-порт.")],
+                          "«Аналіз → Перевірка» підкаже: реле + ESP32 на піку споживають більше, ніж дає USB-порт."))],
 }
 
 

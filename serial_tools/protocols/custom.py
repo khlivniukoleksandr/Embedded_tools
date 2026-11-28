@@ -9,6 +9,7 @@
 Текстовий формат: регулярний вираз з іменованими групами, наприклад
   ^T=(?P<temp>[-\\d.]+);H=(?P<hum>[\\d.]+)$
 """
+from core.i18n import _T
 import json
 import re
 import struct
@@ -23,8 +24,12 @@ TYPE_SIZE = {"u8": 1, "i8": 1, "u16": 2, "i16": 2, "u24": 3, "u32": 4, "i32": 4,
              "bool": 1, "bits": 1}
 
 
+
+# «без CRC» — значення з файлу протоколу могло бути збережене будь-якою мовою інтерфейсу
+NO_CRC = {"", "немає", "none", _T("немає")}
+
 def checksum_names():
-    return ["немає"] + [n for n, *_ in crcmod.CHECKSUMS] + [s.name for s in crcmod.CATALOG]
+    return [_T("немає")] + [n for n, *_ in crcmod.CHECKSUMS] + [s.name for s in crcmod.CATALOG]
 
 
 def checksum(name, data):
@@ -38,14 +43,14 @@ def checksum(name, data):
     return None, 0
 
 
-def new_spec(name="Мій протокол"):
+def new_spec(name=_T("Мій протокол")):
     return {"id": uuid.uuid4().hex[:10], "name": name, "kind": "binary", "sync": "AA 55", "endian": "<",
             "len_mode": "field", "fixed_len": 16, "len_off": 2, "len_size": 1, "len_add": 5, "max_len": 512,
             "type_off": 3, "type_size": 1, "type_names": "1=TELEMETRY\n2=STATUS",
             "crc": "CRC-16/MODBUS", "crc_from": 0, "crc_endian": "<", "regex": "",
             "baud": 115200, "notes": "",
             "fields": [{"name": "temp", "type": "i16", "off": 4, "scale": 0.1, "add": 0, "unit": "°C", "for": "1", "n": 0},
-                       {"name": "volt", "type": "u16", "off": 6, "scale": 0.001, "add": 0, "unit": "В", "for": "1", "n": 0}]}
+                       {"name": "volt", "type": "u16", "off": 6, "scale": 0.001, "add": 0, "unit": _T("В"), "for": "1", "n": 0}]}
 
 
 def parse_type_names(text):
@@ -69,12 +74,12 @@ def read_field(fr, f, endian):
         n = int(f.get("n") or 1)
         b = fr[off:off + n]
         if len(b) < n:
-            raise ValueError("за межами кадру")
+            raise ValueError(_T("за межами кадру"))
         return b.split(b"\0")[0].decode("utf-8", "replace") if t == "char" else b.hex(" ").upper()
     size = TYPE_SIZE[t]
     b = fr[off:off + size]
     if len(b) < size:
-        raise ValueError("за межами кадру")
+        raise ValueError(_T("за межами кадру"))
     e = f.get("endian") or endian
     if t == "u24":
         v = int.from_bytes(b, "little" if e == "<" else "big")
@@ -99,7 +104,7 @@ class CustomDecoder(Decoder):
         self.spec = spec
         self.key = "custom:" + spec["id"]
         self.title = "🛠 " + spec["name"]
-        self.hint = spec.get("notes") or "Власний протокол. Змінити формат: «🛠 Власні протоколи…»."
+        self.hint = spec.get("notes") or _T("Власний протокол. Змінити формат: «🛠 Власні протоколи…».")
         self.port = {"baud": int(spec.get("baud") or 115200), "parity": "N", "stop": 1}
         self.text_based = spec.get("kind") == "text"
         self._names = parse_type_names(spec.get("type_names"))
@@ -204,8 +209,8 @@ class CustomDecoder(Decoder):
         return v + int(sp.get("len_add") or 0)
 
     def _crc_ok(self, fr):
-        name = self.spec.get("crc") or "немає"
-        if name == "немає":
+        name = self.spec.get("crc") or ""
+        if name in NO_CRC:
             return None
         _, width = checksum(name, b"")
         if not width or len(fr) < width:

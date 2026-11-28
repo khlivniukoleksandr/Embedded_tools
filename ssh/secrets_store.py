@@ -2,6 +2,7 @@
 Windows — Credential Manager, macOS — Keychain, Linux — Secret Service (GNOME Keyring / KWallet).
 Якщо сховища немає (мінімальний Linux без D-Bus, не встановлено `keyring`) — програма чесно працює
 у старому режимі (пароль у JSON) і показує про це попередження в Налаштуваннях."""
+from core.i18n import _T, _TF
 SERVICE = "SSH-SFTP-Manager"
 
 _kr = None
@@ -19,16 +20,16 @@ def _probe():
         import keyring
         from keyring.backends import fail
     except Exception as e:
-        _ok, _reason = False, f"бібліотека keyring не встановлена ({e.__class__.__name__}): pip install keyring"
+        _ok, _reason = False, _TF('бібліотека keyring не встановлена ({0}): pip install keyring', e.__class__.__name__)
         return
     try:
         kr = keyring.get_keyring()
         if isinstance(kr, fail.Keyring) or getattr(kr, "priority", 1) <= 0:
-            _ok, _reason = False, "системне сховище недоступне на цьому комп'ютері"
+            _ok, _reason = False, _T("системне сховище недоступне на цьому комп'ютері")
             return
         keyring.set_password(SERVICE, "__probe__", "1")
         if keyring.get_password(SERVICE, "__probe__") != "1":
-            raise RuntimeError("перевірка запису/читання не пройшла")
+            raise RuntimeError(_T("перевірка запису/читання не пройшла"))
         try:
             keyring.delete_password(SERVICE, "__probe__")
         except Exception:
@@ -37,7 +38,7 @@ def _probe():
         _ok = True
         _reason = f"{type(kr).__module__.rsplit('.', 1)[-1]}.{type(kr).__name__}"
     except Exception as e:
-        _ok, _reason = False, f"сховище не відповідає: {e}"
+        _ok, _reason = False, _TF('сховище не відповідає: {0}', e)
 
 
 def available():

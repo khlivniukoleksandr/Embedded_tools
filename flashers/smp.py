@@ -3,6 +3,7 @@
 Кадрування SMP over serial: рядок починається з 0x06 0x09 (перший фрагмент) або 0x04 0x14 (продовження),
 далі base64 від [довжина u16 BE][пакет][CRC16-CCITT BE], рядок до 127 символів, у кінці '\\n'.
 Пакет: 8-байтовий заголовок (op, flags, len, group, seq, id) + CBOR."""
+from core.i18n import _T, _TF
 import base64
 import hashlib
 import struct
@@ -13,8 +14,8 @@ GRP_OS, GRP_IMAGE = 0, 1
 ID_ECHO, ID_RESET = 0, 5
 ID_STATE, ID_UPLOAD = 0, 1
 MAX_LINE = 127
-ERRORS = {0: "OK", 1: "невідома помилка", 2: "немає пам'яті", 3: "неправильне значення", 4: "тайм-аут",
-          5: "не знайдено", 6: "зайнято", 7: "не підтримується", 8: "пошкоджено", 9: "зайнято (busy)"}
+ERRORS = {0: "OK", 1: _T("невідома помилка"), 2: _T("немає пам'яті"), 3: _T("неправильне значення"), 4: _T("тайм-аут"),
+          5: _T("не знайдено"), 6: _T("зайнято"), 7: _T("не підтримується"), 8: _T("пошкоджено"), 9: _T("зайнято (busy)")}
 
 
 def crc16(data, crc=0):
@@ -122,10 +123,10 @@ class SmpClient:
                 if isinstance(err, dict) and err.get("rc"):
                     rc = err["rc"]
                 if rc:
-                    raise SmpError(f"Пристрій відповів помилкою {rc}: {ERRORS.get(rc, '?')}")
+                    raise SmpError(_TF('Пристрій відповів помилкою {0}: {1}', rc, ERRORS.get(rc, '?')))
                 return rsp
-        raise SmpError("Немає відповіді SMP — у прошивці увімкнено MCUmgr (CONFIG_MCUMGR_TRANSPORT_UART) "
-                       "і обрано правильну швидкість?")
+        raise SmpError(_T("Немає відповіді SMP — у прошивці увімкнено MCUmgr (CONFIG_MCUMGR_TRANSPORT_UART) "
+                       "і обрано правильну швидкість?"))
 
     def echo(self, text="hello"):
         return self.request(OP_WRITE, GRP_OS, ID_ECHO, {"d": text}).get("r")
@@ -149,14 +150,14 @@ class SmpClient:
         chunk = max(32, int(self.mtu * 3 / 4) - 64)
         while off < len(data):
             if cancelled():
-                raise SmpError("Скасовано")
+                raise SmpError(_T("Скасовано"))
             req = {"off": off, "data": data[off:off + chunk]}
             if off == 0:
                 req.update({"len": len(data), "sha": sha[:32], "image": image})
             rsp = self.request(OP_WRITE, GRP_IMAGE, ID_UPLOAD, req, timeout=10 if off == 0 else 5)
             new_off = rsp.get("off", off + len(req["data"]))
             if new_off <= off and off != 0:
-                raise SmpError("Пристрій не просунув зсув — завантаження зупинилось")
+                raise SmpError(_T("Пристрій не просунув зсув — завантаження зупинилось"))
             off = new_off
             if progress:
                 progress(off, len(data))

@@ -1,4 +1,5 @@
 """Віджети візуалізації протоколів: плитки, небосхил супутників, SNR, трек, канали RC, стіки, авіагоризонт."""
+from core.i18n import _T, _TF
 import math
 import time
 
@@ -92,7 +93,7 @@ class SkyPlot(QWidget):
         f = p.font()
         f.setPointSizeF(8)
         p.setFont(f)
-        for lab, az in (("Пн", 0), ("Сх", 90), ("Пд", 180), ("Зх", 270)):
+        for lab, az in ((_T("Пн"), 0), (_T("Сх"), 90), (_T("Пд"), 180), (_T("Зх"), 270)):
             a = math.radians(az)
             pt = QPointF(c.x() + (r + 12) * math.sin(a), c.y() - (r + 12) * math.cos(a))
             p.drawText(QRectF(pt.x() - 14, pt.y() - 8, 28, 16), Qt.AlignmentFlag.AlignCenter, lab)
@@ -147,7 +148,7 @@ class SnrBars(QWidget):
             p.drawLine(QPointF(left, y), QPointF(w - 4, y))
             p.setPen(_muted())
             p.drawText(QRectF(0, y - 7, left - 4, 14), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(v))
-        p.drawText(QRectF(left, 0, w, top), Qt.AlignmentFlag.AlignLeft, "Сигнал/шум, дБ-Гц  (суцільні — використовуються у фіксі)")
+        p.drawText(QRectF(left, 0, w, top), Qt.AlignmentFlag.AlignLeft, _T("Сигнал/шум, дБ-Гц  (суцільні — використовуються у фіксі)"))
         n = max(1, len(self.sats))
         bw = min(26, (w - left - 8) / n)
         for i, s in enumerate(self.sats):
@@ -176,7 +177,7 @@ class SnrBars(QWidget):
             x += 16 + p.fontMetrics().horizontalAdvance(c) + 10
         if not self.sats:
             p.setPen(_muted())
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Даних про супутники ще немає (GSV / NAV-SAT)")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, _T("Даних про супутники ще немає (GSV / NAV-SAT)"))
         p.end()
 
 
@@ -199,7 +200,7 @@ class TrackView(QWidget):
         p.fillRect(self.rect(), _panel())
         if not self.track:
             p.setPen(_muted())
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Трек з'явиться після фіксу")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, _T("Трек з'явиться після фіксу"))
             p.end()
             return
         lat0, lon0 = self.track[-1][1], self.track[-1][2]
@@ -238,7 +239,7 @@ class TrackView(QWidget):
         f = p.font()
         f.setPointSizeF(8)
         p.setFont(f)
-        lab = f"{step:g} м" if step >= 1 else f"{step * 100:g} см"
+        lab = _TF('{0:g} м', step) if step >= 1 else _TF('{0:g} см', step * 100)
         p.setPen(QPen(_fg(), 2))
         p.drawLine(QPointF(10, h - 12), QPointF(10 + step * scale, h - 12))
         p.setPen(_muted())
@@ -250,7 +251,7 @@ class TrackView(QWidget):
             mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
             cep = sorted(math.hypot(a - mx, b - my) for a, b in pts)[len(pts) // 2]
             p.drawText(QRectF(8, 4, w - 16, 16), Qt.AlignmentFlag.AlignLeft,
-                       f"точок: {len(pts)}   розкид (CEP50): {cep:.1f} м   N ↑")
+                       _TF('точок: {0}   розкид (CEP50): {1:.1f} м   N ↑', len(pts), cep))
         p.end()
 
 
@@ -411,16 +412,16 @@ class Horizon(QWidget):
         f.setPointSizeF(8.5)
         f.setBold(True)
         p.setFont(f)
-        txt = f"крен {self.roll:+.0f}°  тангаж {self.pitch:+.0f}°" if self.valid else "немає даних орієнтації"
+        txt = _TF('крен {0:+.0f}°  тангаж {1:+.0f}°', self.roll, self.pitch) if self.valid else _T("немає даних орієнтації")
         p.drawText(QRectF(c.x() - r, c.y() + r * 0.5, 2 * r, 16), Qt.AlignmentFlag.AlignCenter, txt)
         if self.yaw is not None:
             p.drawText(QRectF(c.x() - r, c.y() - r * 0.72, 2 * r, 16), Qt.AlignmentFlag.AlignCenter,
-                       f"курс {self.yaw % 360:.0f}°")
+                       _TF('курс {0:.0f}°', self.yaw % 360))
         p.end()
 
 
 def age_text(ts):
     if not ts:
-        return "немає"
+        return _T("немає")
     a = time.time() - ts
-    return "щойно" if a < 1.5 else f"{a:.0f} с тому" if a < 120 else f"{a / 60:.0f} хв тому"
+    return _T("щойно") if a < 1.5 else _TF('{0:.0f} с тому', a) if a < 120 else _TF('{0:.0f} хв тому', a / 60)

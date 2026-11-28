@@ -2,6 +2,7 @@
 
 Межі кадрів визначаються за довжиною з коду функції + перевіркою CRC16, тож працює навіть коли запит і
 відповідь прийшли одним шматком (паузи 3.5 символу USB-адаптери часто «з'їдають»)."""
+from core.i18n import _T, _TF
 import struct
 import time
 from collections import deque
@@ -60,8 +61,8 @@ def modbus_request(slave, fc, addr, count_or_value):
 class ModbusRtuDecoder(Decoder):
     key = "modbus"
     title = "Modbus RTU (RS-485)"
-    hint = ("Аналізатор шини: адаптер USB-RS485 підключається паралельно (A→A, B→B), працює лише на прийом. "
-            "Типово 9600 або 19200, 8N1 / 8E1 — як у пристроїв на шині.")
+    hint = (_T("Аналізатор шини: адаптер USB-RS485 підключається паралельно (A→A, B→B), працює лише на прийом. "
+            "Типово 9600 або 19200, 8N1 / 8E1 — як у пристроїв на шині."))
     port = {"baud": 9600, "parity": "N", "stop": 1}
     view = "modbus"
 
@@ -127,7 +128,7 @@ class ModbusRtuDecoder(Decoder):
             st["exceptions"] += 1
             st["pending"].pop((slave, fc & 0x7F), None)
             st["transactions"].append((ts, slave, f["func"], "", "", f"❌ {f['exception']}"))
-            return Msg(ts, "ВИНЯТОК", f"slave {slave}  {f['func']}  → {f['exception']}", f, frame, src=str(slave))
+            return Msg(ts, _T("ВИНЯТОК"), f"slave {slave}  {f['func']}  → {f['exception']}", f, frame, src=str(slave))
         kind, s = "?", ""
         pend = st["pending"].get((slave, fc))
         if fc in (1, 2, 3, 4):
@@ -137,12 +138,12 @@ class ModbusRtuDecoder(Decoder):
                 addr, cnt = struct.unpack(">HH", pdu)
                 st["pending"][(slave, fc)] = (addr, cnt, ts)
                 sl["req"] += 1
-                kind = "запит"
+                kind = _T("запит")
                 f.update(addr=addr, count=cnt)
-                s = f"slave {slave} ← {f['func']}  адреса {addr} (0x{addr:04X})  кількість {cnt}"
+                s = _TF('slave {0} ← {1}  адреса {2} (0x{3:04X})  кількість {4}', slave, f['func'], addr, addr, cnt)
             else:
                 sl["resp"] += 1
-                kind = "відповідь"
+                kind = _T("відповідь")
                 data = pdu[1:]
                 addr0 = pend[0] if pend else None
                 lat = (ts - pend[2]) * 1000 if pend else None
@@ -153,7 +154,7 @@ class ModbusRtuDecoder(Decoder):
                     if addr0 is not None:
                         for i, v in enumerate(regs):
                             self._set_reg(slave, REG_SPACE[fc], addr0 + i, v, ts)
-                    s = (f"slave {slave} → {len(regs)} регістрів" + (f" з {addr0}" if addr0 is not None else "") +
+                    s = (_TF('slave {0} → {1} регістрів', slave, len(regs)) + (_TF(' з {0}', addr0) if addr0 is not None else "") +
                          ": " + " ".join(str(v) for v in regs[:12]) + (" …" if len(regs) > 12 else ""))
                 else:
                     bits = []
@@ -164,34 +165,34 @@ class ModbusRtuDecoder(Decoder):
                         for i, v in enumerate(bits):
                             self._set_reg(slave, REG_SPACE[fc], addr0 + i, v, ts)
                     f["values"] = bits
-                    s = f"slave {slave} → біти: " + "".join(str(b) for b in bits[:64])
+                    s = _TF('slave {0} → біти: ', slave) + "".join(str(b) for b in bits[:64])
                 if lat is not None:
                     f["latency_ms"] = round(lat, 1)
-                    s += f"   ({lat:.0f} мс)"
+                    s += _TF('   ({0:.0f} мс)', lat)
                 st["transactions"].append((ts, slave, f["func"], addr0 if addr0 is not None else "",
                                            len(f["values"]), s.split(": ", 1)[-1][:80]))
         elif fc in (5, 6):
             addr, val = struct.unpack(">HH", pdu[:4])
             # запит і відповідь однакові: перший — запит, повтор — підтвердження
             if pend and pend[0] == addr and pend[1] == val:
-                kind = "підтвердження"
+                kind = _T("підтвердження")
                 sl["resp"] += 1
                 st["pending"].pop((slave, fc), None)
                 lat = (ts - pend[2]) * 1000
-                s = f"slave {slave} → OK  адреса {addr} = {val}   ({lat:.0f} мс)"
+                s = _TF('slave {0} → OK  адреса {1} = {2}   ({3:.0f} мс)', slave, addr, val, lat)
             else:
-                kind = "запис"
+                kind = _T("запис")
                 sl["req"] += 1
                 st["pending"][(slave, fc)] = (addr, val, ts)
                 v = (1 if val == 0xFF00 else 0) if fc == 5 else val
                 self._set_reg(slave, REG_SPACE[fc], addr, v, ts)
-                s = f"slave {slave} ← {f['func']}  адреса {addr} (0x{addr:04X}) = {v}"
+                s = _TF('slave {0} ← {1}  адреса {2} (0x{3:04X}) = {4}', slave, f['func'], addr, addr, v)
                 st["transactions"].append((ts, slave, f["func"], addr, 1, f"= {v}"))
             f.update(addr=addr, value=val)
         elif fc in (15, 16):
             addr, cnt = struct.unpack(">HH", pdu[:4])
             if len(pdu) > 4:
-                kind = "запис"
+                kind = _T("запис")
                 sl["req"] += 1
                 data = pdu[5:]
                 if fc == 16:
@@ -205,14 +206,14 @@ class ModbusRtuDecoder(Decoder):
                     self._set_reg(slave, REG_SPACE[fc], addr + i, v, ts)
                 st["pending"][(slave, fc)] = (addr, cnt, ts)
                 f.update(addr=addr, count=cnt, values=vals)
-                s = f"slave {slave} ← {f['func']}  з {addr}: " + " ".join(str(v) for v in vals[:12])
+                s = _TF('slave {0} ← {1}  з {2}: ', slave, f['func'], addr) + " ".join(str(v) for v in vals[:12])
                 st["transactions"].append((ts, slave, f["func"], addr, cnt, " ".join(str(v) for v in vals[:12])))
             else:
-                kind = "підтвердження"
+                kind = _T("підтвердження")
                 sl["resp"] += 1
                 st["pending"].pop((slave, fc), None)
                 f.update(addr=addr, count=cnt)
-                s = f"slave {slave} → OK  записано {cnt} з адреси {addr}"
+                s = _TF('slave {0} → OK  записано {1} з адреси {2}', slave, cnt, addr)
         else:
             s = f"slave {slave}  {f['func']}  {pdu.hex(' ')}"
         f["kind"] = kind

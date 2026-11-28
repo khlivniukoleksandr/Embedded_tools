@@ -5,6 +5,7 @@
     23.5,41,1013            → те саме (роздільник , ; таб пробіл)
     temp:23.5 hum:41        → іменовані серії (також '=' та Teleplot '>temp:23.5')
 """
+from core.i18n import _T
 import math
 import re
 from collections import deque
@@ -226,7 +227,7 @@ class LivePlot(QWidget):
         if not self.series:
             p.setPen(dim)
             p.drawText(r, Qt.AlignmentFlag.AlignCenter,
-                       "Чекаю на числа…\nФормати: «1.5 2 3», «a:1,b:2», «>temp:23.4»")
+                       _T("Чекаю на числа…\nФормати: «1.5 2 3», «a:1,b:2», «>temp:23.4»"))
             p.end()
             return
 

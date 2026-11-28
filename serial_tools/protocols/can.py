@@ -1,21 +1,22 @@
 """SLCAN (протокол Lawicel): CAN-шина через USB-адаптери CANable, CANtact, USBtin, Arduino/STM32 slcan-прошивки."""
+from core.i18n import _T, _TF
 import time
 from collections import deque
 
 from .base import Decoder, Msg
 
-BITRATES = [("10 кбіт/с", "S0"), ("20 кбіт/с", "S1"), ("50 кбіт/с", "S2"), ("100 кбіт/с", "S3"), ("125 кбіт/с", "S4"),
-            ("250 кбіт/с", "S5"), ("500 кбіт/с", "S6"), ("800 кбіт/с", "S7"), ("1 Мбіт/с", "S8")]
-STATUS_BITS = {0: "RX FIFO повний", 1: "TX FIFO повний", 2: "Error warning", 3: "Data overrun", 5: "Error passive",
+BITRATES = [(_T("10 кбіт/с"), "S0"), (_T("20 кбіт/с"), "S1"), (_T("50 кбіт/с"), "S2"), (_T("100 кбіт/с"), "S3"), (_T("125 кбіт/с"), "S4"),
+            (_T("250 кбіт/с"), "S5"), (_T("500 кбіт/с"), "S6"), (_T("800 кбіт/с"), "S7"), (_T("1 Мбіт/с"), "S8")]
+STATUS_BITS = {0: _T("RX FIFO повний"), 1: _T("TX FIFO повний"), 2: "Error warning", 3: "Data overrun", 5: "Error passive",
                6: "Arbitration lost", 7: "Bus error"}
 
 
 class SlcanDecoder(Decoder):
     key = "slcan"
-    title = "CAN через SLCAN (CANable, USBtin, Lawicel)"
-    hint = ("ASCII-протокол CAN-адаптерів: t/T — кадри (11/29-біт ID), r/R — remote. Спершу відкрийте канал: "
+    title = _T("CAN через SLCAN (CANable, USBtin, Lawicel)")
+    hint = (_T("ASCII-протокол CAN-адаптерів: t/T — кадри (11/29-біт ID), r/R — remote. Спершу відкрийте канал: "
             "«⚙ Команди SLCAN» → швидкість шини → «Відкрити (лише слухати)». Для USB-адаптерів швидкість порту "
-            "не важлива; для UART-адаптерів зазвичай 115200.")
+            "не важлива; для UART-адаптерів зазвичай 115200."))
     port = {"baud": 115200, "parity": "N", "stop": 1}
     view = "can"
     text_based = True
@@ -45,7 +46,7 @@ class SlcanDecoder(Decoder):
             del buf[:i + 1]
             if term == 0x07:
                 self.state["errors"] += 1
-                out.append(self.account(Msg(ts, "ERROR", "адаптер відповів BELL (команда не виконана)", {}, b"\x07", ok=True)))
+                out.append(self.account(Msg(ts, "ERROR", _T("адаптер відповів BELL (команда не виконана)"), {}, b"\x07", ok=True)))
                 continue
             if not line:
                 self.state["acks"] += 1
@@ -135,11 +136,11 @@ class SlcanDecoder(Decoder):
     def commands():
         out = []
         for name, s in BITRATES:
-            out.append((f"Відкрити {name} (лише слухати)", f"C\r{s}\rL\r".encode(),
-                        "Пасивний режим: адаптер не підтверджує кадри (ACK) — безпечно на «живій» шині"))
+            out.append((_TF('Відкрити {0} (лише слухати)', name), f"C\r{s}\rL\r".encode(),
+                        _T("Пасивний режим: адаптер не підтверджує кадри (ACK) — безпечно на «живій» шині")))
         for name, s in BITRATES[4:]:
-            out.append((f"Відкрити {name} (нормальний режим)", f"C\r{s}\rO\r".encode(), "Можна надсилати кадри"))
-        out += [("Закрити канал", b"C\r", ""), ("Версія адаптера", b"V\r", ""), ("Серійний номер", b"N\r", ""),
-                ("Статус помилок", b"F\r", ""), ("Позначки часу ВКЛ", b"Z1\r", "лише коли канал закритий"),
-                ("Позначки часу ВИМК", b"Z0\r", "")]
+            out.append((_TF('Відкрити {0} (нормальний режим)', name), f"C\r{s}\rO\r".encode(), _T("Можна надсилати кадри")))
+        out += [(_T("Закрити канал"), b"C\r", ""), (_T("Версія адаптера"), b"V\r", ""), (_T("Серійний номер"), b"N\r", ""),
+                (_T("Статус помилок"), b"F\r", ""), (_T("Позначки часу ВКЛ"), b"Z1\r", _T("лише коли канал закритий")),
+                (_T("Позначки часу ВИМК"), b"Z0\r", "")]
         return out

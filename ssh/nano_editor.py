@@ -3,6 +3,7 @@
 Головне: якщо звичайний запис через SFTP заборонений (наприклад,
 /etc/systemd/system/myservice.service), редактор САМ записує файл через sudo.
 """
+from core.i18n import _T, _TF
 import os
 import uuid
 import shlex
@@ -184,11 +185,11 @@ class NanoEditorDialog(QDialog):
                     else:
                         raise RuntimeError(err or out or str(e))
                 except Exception as e2:
-                    QMessageBox.critical(self, "Помилка читання", f"Не вдалося відкрити файл:\n{e2}")
+                    QMessageBox.critical(self, _T("Помилка читання"), _TF('Не вдалося відкрити файл:\n{0}', e2))
                     QTimerClose(self)
                     return
             else:
-                QMessageBox.critical(self, "Помилка читання", f"Не вдалося відкрити файл:\n{e}")
+                QMessageBox.critical(self, _T("Помилка читання"), _TF('Не вдалося відкрити файл:\n{0}', e))
                 QTimerClose(self)
                 return
         self.edit.setPlainText(content)
@@ -196,7 +197,7 @@ class NanoEditorDialog(QDialog):
         self.loaded = True
         n = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
         if self.status.text() == "":
-            self._say(f"Read {n} lines" + (" (через sudo)" if self.sudo_mode else ""))
+            self._say(f"Read {n} lines" + (_T(" (через sudo)") if self.sudo_mode else ""))
 
     # --------------------------------------------------------------- save
     def _write_direct(self, data: bytes):
@@ -205,7 +206,7 @@ class NanoEditorDialog(QDialog):
 
     def _write_sudo(self, data: bytes):
         if not self.sudo_runner:
-            raise PermissionError("Немає прав на запис, а sudo недоступний")
+            raise PermissionError(_T("Немає прав на запис, а sudo недоступний"))
         tmp = f"/tmp/.sshfm_{uuid.uuid4().hex[:10]}"
         with self.sftp.open(tmp, "w") as f:
             f.write(data)
@@ -218,7 +219,7 @@ class NanoEditorDialog(QDialog):
                    + shlex.quote(tmp) + " " + shlex.quote(self.remote_path))
             code, out, err = self.sudo_runner(cmd)
             if code != 0:
-                raise PermissionError(err or out or f"sudo повернув код {code}")
+                raise PermissionError(err or out or _TF('sudo повернув код {0}', code))
         finally:
             try:
                 self.sftp.remove(tmp)
@@ -235,10 +236,10 @@ class NanoEditorDialog(QDialog):
                 try:
                     self._write_direct(data)
                 except Exception:
-                    self._say("Немає прав на запис — зберігаю через sudo…")
+                    self._say(_T("Немає прав на запис — зберігаю через sudo…"))
                     self._write_sudo(data)
         except Exception as e:
-            QMessageBox.critical(self, "Помилка запису", f"Не вдалося зберегти файл:\n{e}")
+            QMessageBox.critical(self, _T("Помилка запису"), _TF('Не вдалося зберегти файл:\n{0}', e))
             self._say("Error writing file")
             return False
         n = data.count(b"\n")
@@ -292,7 +293,7 @@ class NanoEditorDialog(QDialog):
     def try_close(self):
         if self.edit.document().isModified():
             r = QMessageBox.question(
-                self, "Save modified buffer?", "Зберегти зміни перед виходом?",
+                self, "Save modified buffer?", _T("Зберегти зміни перед виходом?"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel)
             if r == QMessageBox.StandardButton.Cancel:
                 return
@@ -303,7 +304,7 @@ class NanoEditorDialog(QDialog):
     def closeEvent(self, e):
         if self.edit.document().isModified():
             r = QMessageBox.question(
-                self, "Save modified buffer?", "Зберегти зміни перед виходом?",
+                self, "Save modified buffer?", _T("Зберегти зміни перед виходом?"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel)
             if r == QMessageBox.StandardButton.Cancel:
                 e.ignore()

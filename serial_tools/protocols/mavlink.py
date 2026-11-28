@@ -1,5 +1,6 @@
 """MAVLink v1/v2 без зовнішніх залежностей. Описи всіх повідомлень common + ardupilotmega (301 шт.)
 згенеровано з pymavlink у mavlink_defs.json: CRC_EXTRA, порядок полів на дроті, масиви, одиниці, переліки."""
+from core.i18n import _T, _TF
 import json
 import math
 import os
@@ -95,9 +96,9 @@ def mav_pack(mid, values, seq=0, sysid=255, compid=190, v2=True):
 class MavlinkDecoder(Decoder):
     key = "mavlink"
     title = "MAVLink v1 / v2 (ArduPilot, PX4)"
-    hint = ("Телеметрія польотника: USB польотника — будь-яка швидкість; TELEM-порт — зазвичай 57600 (радіомодеми "
+    hint = (_T("Телеметрія польотника: USB польотника — будь-яка швидкість; TELEM-порт — зазвичай 57600 (радіомодеми "
             "SiK 3DR) або 115200/921600. ArduPilot по USB починає слати дані після HEARTBEAT від GCS — кнопка "
-            "«GCS heartbeat» нижче.")
+            "«GCS heartbeat» нижче."))
     port = {"baud": 57600, "parity": "N", "stop": 1}
     view = "mavlink"
 
@@ -149,7 +150,7 @@ class MavlinkDecoder(Decoder):
                 if nxt in (0xFD, 0xFE):
                     frame = bytes(buf[:total])
                     del buf[:total]
-                    out.append(self.account(Msg(ts, f"MSG #{mid}", f"невідоме повідомлення, {ln} байт", {"id": mid},
+                    out.append(self.account(Msg(ts, f"MSG #{mid}", _TF('невідоме повідомлення, {0} байт', ln), {"id": mid},
                                                 frame, ok=True, src=f"{sysid}:{compid}")))
                     continue
                 if nxt is None:
@@ -193,25 +194,20 @@ class MavlinkDecoder(Decoder):
             v["mode"] = self.mode_name(v, f)
             v["status"] = enum_name("MAV_STATE", f.get("system_status")) or f.get("system_status")
             v["hb_ts"] = ts
-            return (f"{enum_name('MAV_TYPE', f.get('type'))} / {enum_name('MAV_AUTOPILOT', f.get('autopilot'))}  "
-                    f"режим {v['mode']}  {'ARMED' if v['armed'] else 'disarmed'}  {v['status']}")
+            return (_TF('{0} / {1}  режим {2}  {3}  {4}', enum_name('MAV_TYPE', f.get('type')), enum_name('MAV_AUTOPILOT', f.get('autopilot')), v['mode'], 'ARMED' if v['armed'] else 'disarmed', v['status']))
         if name == "ATTITUDE":
-            return (f"крен {math.degrees(f['roll']):.1f}°  тангаж {math.degrees(f['pitch']):.1f}°  "
-                    f"рискання {math.degrees(f['yaw']):.1f}°")
+            return (_TF('крен {0:.1f}°  тангаж {1:.1f}°  рискання {2:.1f}°', math.degrees(f['roll']), math.degrees(f['pitch']), math.degrees(f['yaw'])))
         if name == "STATUSTEXT":
             self.state["texts"].append((ts, f"{v['sys']}:{v['comp']}", f.get("severity", 6), f.get("text", "")))
             return f"[{enum_name('MAV_SEVERITY', f.get('severity')) or f.get('severity')}] {f.get('text', '')}"
         if name == "GPS_RAW_INT":
-            return (f"{enum_name('GPS_FIX_TYPE', f.get('fix_type'))}  {f.get('satellites_visible')} супутн.  "
-                    f"{f['lat'] / 1e7:.6f}, {f['lon'] / 1e7:.6f}  {f['alt'] / 1000:.1f} м")
+            return (_TF('{0}  {1} супутн.  {2:.6f}, {3:.6f}  {4:.1f} м', enum_name('GPS_FIX_TYPE', f.get('fix_type')), f.get('satellites_visible'), f['lat'] / 1e7, f['lon'] / 1e7, f['alt'] / 1000))
         if name == "GLOBAL_POSITION_INT":
-            return f"{f['lat'] / 1e7:.6f}, {f['lon'] / 1e7:.6f}  відн. висота {f['relative_alt'] / 1000:.1f} м  курс {f['hdg'] / 100:.0f}°"
+            return _TF('{0:.6f}, {1:.6f}  відн. висота {2:.1f} м  курс {3:.0f}°', f['lat'] / 1e7, f['lon'] / 1e7, f['relative_alt'] / 1000, f['hdg'] / 100)
         if name == "SYS_STATUS":
-            return (f"батарея {f['voltage_battery'] / 1000:.2f} В  {f['current_battery'] / 100:.1f} А  "
-                    f"{f['battery_remaining']}%  CPU {f['load'] / 10:.0f}%")
+            return (_TF('батарея {0:.2f} В  {1:.1f} А  {2}%  CPU {3:.0f}%', f['voltage_battery'] / 1000, f['current_battery'] / 100, f['battery_remaining'], f['load'] / 10))
         if name == "VFR_HUD":
-            return (f"повітр. {f['airspeed']:.1f} м/с  земна {f['groundspeed']:.1f} м/с  висота {f['alt']:.1f} м  "
-                    f"верт. {f['climb']:+.1f} м/с  курс {f['heading']}°  газ {f['throttle']}%")
+            return (_TF('повітр. {0:.1f} м/с  земна {1:.1f} м/с  висота {2:.1f} м  верт. {3:+.1f} м/с  курс {4}°  газ {5}%', f['airspeed'], f['groundspeed'], f['alt'], f['climb'], f['heading'], f['throttle']))
         if name == "PARAM_VALUE":
             pid = f.get("param_id")
             self.state["params"][pid] = f.get("param_value")

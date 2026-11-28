@@ -1,4 +1,5 @@
 """Протоколи польотних контролерів: MSP v1/v2 (Betaflight, INAV, Cleanflight) і FrSky SmartPort (S.Port)."""
+from core.i18n import _T, _TF
 import struct
 import time
 
@@ -31,9 +32,9 @@ def msp_v2(cmd, payload=b""):
 class MspDecoder(_RcBase):
     key = "msp"
     title = "MSP (Betaflight / INAV)"
-    hint = ("Протокол конфігуратора Betaflight/INAV: USB польотника (будь-яка швидкість) або UART з функцією «MSP» "
+    hint = (_T("Протокол конфігуратора Betaflight/INAV: USB польотника (будь-яка швидкість) або UART з функцією «MSP» "
             "(115200). Польотник відповідає лише на запити — увімкніть «Опитування». Якщо слухати лінію між "
-            "конфігуратором і FC — видно і запити (→), і відповіді.")
+            "конфігуратором і FC — видно і запити (→), і відповіді."))
     port = {"baud": 115200, "parity": "N", "stop": 1}
     poll_interval = 100
 
@@ -97,9 +98,9 @@ class MspDecoder(_RcBase):
     def _decode(self, ts, cmd, d, p, frame, v2):
         name = MSP_NAMES.get(cmd, f"MSP_{cmd}")
         if d == 0x3C:
-            return Msg(ts, "→ " + name, f"запит ({len(p)} Б)", {"cmd": cmd, "payload": p.hex()}, frame, src="GCS")
+            return Msg(ts, "→ " + name, _TF('запит ({0} Б)', len(p)), {"cmd": cmd, "payload": p.hex()}, frame, src="GCS")
         if d == 0x21:
-            return Msg(ts, name, "❌ польотник не підтримує команду", {"cmd": cmd}, frame, ok=True, src="FC")
+            return Msg(ts, name, _T("❌ польотник не підтримує команду"), {"cmd": cmd}, frame, ok=True, src="FC")
         st = self.state
         f = {}
         s = ""
@@ -125,12 +126,12 @@ class MspDecoder(_RcBase):
             elif cmd == 10:
                 f = {"name": p.decode("utf-8", "replace")}
                 st["fc"]["name"] = f["name"]
-                s = f["name"] or "(без імені)"
+                s = f["name"] or _T("(без імені)")
             elif cmd == 116:
                 boxes = [b for b in p.decode("ascii", "replace").split(";") if b]
                 st["boxes"] = boxes
                 f = {"boxes": boxes}
-                s = f"{len(boxes)} режимів"
+                s = _TF('{0} режимів', len(boxes))
             elif cmd in (101, 150) and len(p) >= 11:
                 cycle, i2c_err, sensors, flags = struct.unpack_from("<HHHI", p, 0)
                 f = {"cycle_us": cycle, "i2c_errors": i2c_err, "sensors": sensors, "mode_flags": flags,
@@ -139,7 +140,7 @@ class MspDecoder(_RcBase):
                 st["armed"] = bool(flags & 1)
                 active = [b for i, b in enumerate(st["boxes"]) if flags & (1 << i)]
                 st["mode"] = ", ".join(active) if active else ("ARMED" if flags & 1 else "disarmed")
-                s = f"цикл {cycle} мкс · I2C помилок {i2c_err} · {st['mode']}"
+                s = _TF('цикл {0} мкс · I2C помилок {1} · {2}', cycle, i2c_err, st['mode'])
             elif cmd == 102 and len(p) >= 18:
                 v = struct.unpack_from("<9h", p, 0) if len(p) >= 18 else ()
                 f = {"acc": list(v[0:3]), "gyro": list(v[3:6]), "mag": list(v[6:9])}
@@ -161,17 +162,17 @@ class MspDecoder(_RcBase):
                      "course": crs / 10}
                 st["gps"] = g
                 f = g
-                s = f"фікс {fix} · {sats} супутн. · {g['lat']:.6f}, {g['lon']:.6f}"
+                s = _TF('фікс {0} · {1} супутн. · {2:.6f}, {3:.6f}', fix, sats, g['lat'], g['lon'])
             elif cmd == 108 and len(p) >= 6:
                 r, pt, y = struct.unpack_from("<hhh", p, 0)
                 st["attitude"] = {"roll": r / 10, "pitch": pt / 10, "yaw": float(y)}
                 f = dict(st["attitude"])
-                s = f"крен {r / 10:.1f}° тангаж {pt / 10:.1f}° курс {y}°"
+                s = _TF('крен {0:.1f}° тангаж {1:.1f}° курс {2}°', r / 10, pt / 10, y)
             elif cmd == 109 and len(p) >= 6:
                 alt, vario = struct.unpack_from("<ih", p, 0)
                 st["baro"], st["vario"] = alt / 100, vario / 100
                 f = {"alt_m": alt / 100, "vario_ms": vario / 100}
-                s = f"висота {alt / 100:.2f} м · варіо {vario / 100:+.2f} м/с"
+                s = _TF('висота {0:.2f} м · варіо {1:+.2f} м/с', alt / 100, vario / 100)
             elif cmd == 110 and len(p) >= 7:
                 vb, mah, rssi, amp = struct.unpack_from("<BHHh", p, 0)
                 volt = struct.unpack_from("<H", p, 7)[0] / 100 if len(p) >= 9 else vb / 10
@@ -180,20 +181,20 @@ class MspDecoder(_RcBase):
                 b.update({"voltage": volt, "current": amp / 100, "mah": mah, "remaining": b.get("remaining", 0)})
                 st["battery"] = b
                 f = {"vbat": volt, "mah_drawn": mah, "rssi": rssi, "amps": amp / 100}
-                s = f"{volt:.2f} В · {amp / 100:.1f} А · {mah} мА·год · RSSI {st['rssi_pct']}%"
+                s = _TF('{0:.2f} В · {1:.1f} А · {2} мА·год · RSSI {3}%', volt, amp / 100, mah, st['rssi_pct'])
             elif cmd == 130 and len(p) >= 9:
                 cells, cap, v1, mah, amp, bstate = struct.unpack_from("<BHBHHB", p, 0)
                 volt = struct.unpack_from("<H", p, 9)[0] / 100 if len(p) >= 11 else v1 / 10
                 rem = max(0, min(100, round(100 - mah * 100 / cap))) if cap else 0
                 st["battery"] = {"voltage": volt, "current": amp / 100, "mah": mah, "remaining": rem, "cells": cells}
                 f = {"cells": cells, "capacity": cap, "voltage": volt, "mah_drawn": mah, "amps": amp / 100, "state": bstate}
-                s = f"{cells}S · {volt:.2f} В ({volt / cells:.2f} В/банку)" if cells else f"{volt:.2f} В"
+                s = _TF('{0}S · {1:.2f} В ({2:.2f} В/банку)', cells, volt, volt / cells) if cells else _TF('{0:.2f} В', volt)
             else:
                 f = {"len": len(p), "payload": p[:64].hex(" ")}
                 s = p[:24].hex(" ")
         except struct.error as e:
             f = {"error": str(e), "payload": p.hex(" ")}
-            s = "⚠ неочікувана довжина"
+            s = _T("⚠ неочікувана довжина")
         if st["fc"]:
             st["devices"] = {"fc": {"name": " ".join(str(st["fc"].get(k, "")) for k in ("variant", "version")).strip(),
                                     "sw": st["fc"].get("board", "")}}
@@ -209,30 +210,30 @@ class MspDecoder(_RcBase):
 
     @staticmethod
     def commands():
-        return [("Ідентифікація (FC/версія/плата)", b"".join(msp_v1(c) for c in IDENT), "API_VERSION, FC_VARIANT, ..."),
-                ("Калібрування акселерометра", msp_v1(205), "Польотник має стояти рівно й нерухомо"),
-                ("Перезавантажити польотник", msp_v1(68), "MSP_SET_REBOOT")]
+        return [(_T("Ідентифікація (FC/версія/плата)"), b"".join(msp_v1(c) for c in IDENT), "API_VERSION, FC_VARIANT, ..."),
+                (_T("Калібрування акселерометра"), msp_v1(205), _T("Польотник має стояти рівно й нерухомо")),
+                (_T("Перезавантажити польотник"), msp_v1(68), "MSP_SET_REBOOT")]
 
 
 # ================================ SmartPort ================================
 SPORT_SENSORS = {
-    0x0100: ("ALT", "м", 0.01), 0x0110: ("VSpd", "м/с", 0.01), 0x0200: ("Curr", "А", 0.1), 0x0210: ("VFAS", "В", 0.01),
-    0x0400: ("Tmp1", "°C", 1), 0x0410: ("Tmp2", "°C", 1), 0x0500: ("RPM", "об/хв", 1), 0x0600: ("Fuel", "%", 1),
+    0x0100: ("ALT", _T("м"), 0.01), 0x0110: ("VSpd", _T("м/с"), 0.01), 0x0200: ("Curr", _T("А"), 0.1), 0x0210: ("VFAS", _T("В"), 0.01),
+    0x0400: ("Tmp1", "°C", 1), 0x0410: ("Tmp2", "°C", 1), 0x0500: ("RPM", _T("об/хв"), 1), 0x0600: ("Fuel", "%", 1),
     0x0700: ("AccX", "g", 0.01), 0x0710: ("AccY", "g", 0.01), 0x0720: ("AccZ", "g", 0.01),
-    0x0820: ("GAlt", "м", 0.01), 0x0830: ("GSpd", "вузл", 0.001), 0x0840: ("Hdg", "°", 0.01),
-    0x0900: ("A3", "В", 0.01), 0x0910: ("A4", "В", 0.01), 0x0A00: ("ASpd", "вузл", 0.1),
-    0x0B00: ("RBS", "", 1), 0x0D00: ("ESC_V", "В", 0.01), 0x0E50: ("ESC_T", "°C", 1), 0x5100: ("FUEL_QTY", "", 1),
-    0xF101: ("RSSI", "dB", 1), 0xF102: ("A1", "В", 0.01), 0xF103: ("A2", "В", 0.01), 0xF104: ("RxBt", "В", 0.01),
+    0x0820: ("GAlt", _T("м"), 0.01), 0x0830: ("GSpd", _T("вузл"), 0.001), 0x0840: ("Hdg", "°", 0.01),
+    0x0900: ("A3", _T("В"), 0.01), 0x0910: ("A4", _T("В"), 0.01), 0x0A00: ("ASpd", _T("вузл"), 0.1),
+    0x0B00: ("RBS", "", 1), 0x0D00: ("ESC_V", _T("В"), 0.01), 0x0E50: ("ESC_T", "°C", 1), 0x5100: ("FUEL_QTY", "", 1),
+    0xF101: ("RSSI", "dB", 1), 0xF102: ("A1", _T("В"), 0.01), 0xF103: ("A2", _T("В"), 0.01), 0xF104: ("RxBt", _T("В"), 0.01),
     0xF105: ("SWR", "", 1), 0xF010: ("ARM", "", 1),
 }
 
 
 class SmartPortDecoder(Decoder):
     key = "sport"
-    title = "FrSky SmartPort (S.Port телеметрія)"
-    hint = ("Однопровідна лінія S.Port: 57600 8N1, інвертована (як SBUS) і напівдуплексна. Потрібен інвертор або "
+    title = _T("FrSky SmartPort (S.Port телеметрія)")
+    hint = (_T("Однопровідна лінія S.Port: 57600 8N1, інвертована (як SBUS) і напівдуплексна. Потрібен інвертор або "
             "FTDI з інверсією RX; TX адаптера не підключайте. Приймач опитує датчики (0x7E + ID), датчики відповідають "
-            "кадрами 0x10.")
+            "кадрами 0x10."))
     port = {"baud": 57600, "parity": "N", "stop": 1}
     view = "generic"
 
@@ -310,11 +311,11 @@ class SmartPortDecoder(Decoder):
             total = (val >> 4) & 0xF
             c1 = ((val >> 8) & 0xFFF) * 0.002
             c2 = ((val >> 20) & 0xFFF) * 0.002
-            self.put(f"Cell{first + 1}", c1, "В", ts, "{:.3f}")
+            self.put(f"Cell{first + 1}", c1, _T("В"), ts, "{:.3f}")
             if first + 2 <= total:
-                self.put(f"Cell{first + 2}", c2, "В", ts, "{:.3f}")
+                self.put(f"Cell{first + 2}", c2, _T("В"), ts, "{:.3f}")
             fields = {"total": total, f"cell{first + 1}": round(c1, 3), f"cell{first + 2}": round(c2, 3)}
-            return Msg(ts, "Cells", f"{total}S · банка {first + 1}: {c1:.3f} В, {first + 2}: {c2:.3f} В", fields, raw, src=f"ID{phys}")
+            return Msg(ts, "Cells", _TF('{0}S · банка {1}: {2:.3f} В, {3}: {4:.3f} В', total, first + 1, c1, first + 2, c2), fields, raw, src=f"ID{phys}")
         sv = struct.unpack("<i", struct.pack("<I", val))[0] if base in (0x0100, 0x0110, 0x0200, 0x0400, 0x0410, 0x0700,
                                                                          0x0710, 0x0720, 0x0820) else val
         if base == 0xF101:

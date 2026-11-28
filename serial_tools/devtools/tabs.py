@@ -1,4 +1,5 @@
 """Вкладки інструментів: C-структури, кодування кадрів, regex/printf, генератор таблиць."""
+from core.i18n import _T, _TF
 import re
 
 from PyQt6.QtCore import QPointF, Qt
@@ -54,14 +55,14 @@ class StructTab(QWidget):
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.addWidget(QLabel("Опис структури (C):"))
+        ll.addWidget(QLabel(_T("Опис структури (C):")))
         self.src = QPlainTextEdit()
         self.src.setFont(mono_font(10))
         self.src.setPlainText(self.EXAMPLE)
         self.src.textChanged.connect(self._parse)
         ll.addWidget(self.src, 1)
         r = QHBoxLayout()
-        self.packed = CheckBox("packed (без вирівнювання)")
+        self.packed = CheckBox(_T("packed (без вирівнювання)"))
         self.packed.setChecked(True)
         self.packed.toggled.connect(self._parse)
         r.addWidget(self.packed)
@@ -81,15 +82,15 @@ class StructTab(QWidget):
         rl.setContentsMargins(8, 0, 0, 0)
         self.hex = LineEdit()
         self.hex.setFont(mono_font(10))
-        self.hex.setPlaceholderText("HEX-байти пакета, напр. A5 01 00 00 00 C8 41 …")
+        self.hex.setPlaceholderText(_T("HEX-байти пакета, напр. A5 01 00 00 00 C8 41 …"))
         self.hex.textChanged.connect(self._decode)
-        rl.addLayout(field("Байти → поля", self.hex))
-        self.table = _table(["Поле", "Тип", "Зсув", "Байти", "Значення"])
+        rl.addLayout(field(_T("Байти → поля"), self.hex))
+        self.table = _table([_T("Поле"), _T("Тип"), _T("Зсув"), _T("Байти"), _T("Значення")])
         self.table.itemChanged.connect(self._edited)
         rl.addWidget(self.table, 1)
         r = QHBoxLayout()
-        b = PrimaryPushButton("⬆ Поля → байти")
-        b.setToolTip("Відредагуйте колонку «Значення» (масив — через кому) і зберіть пакет")
+        b = PrimaryPushButton(_T("⬆ Поля → байти"))
+        b.setToolTip(_T("Відредагуйте колонку «Значення» (масив — через кому) і зберіть пакет"))
         b.clicked.connect(self._encode)
         r.addWidget(b)
         b = PushButton("📋 Python struct")
@@ -111,8 +112,8 @@ class StructTab(QWidget):
         try:
             self.fields = coding.parse_struct(self.src.toPlainText())
             rows, total, fmt = coding.layout(self.fields, self.packed.isChecked(), self.endian.currentData())
-            self._pyfmt = f"struct.unpack('{fmt}', data)  # {total} байт"
-            self.info.setText(f"Розмір: <b>{total} байт</b> · полів {len(self.fields)} · Python: <code>{fmt}</code>")
+            self._pyfmt = _TF("struct.unpack('{0}', data)  # {1} байт", fmt, total)
+            self.info.setText(_TF('Розмір: <b>{0} байт</b> · полів {1} · Python: <code>{2}</code>', total, len(self.fields), fmt))
             self._filling = True
             self.table.setRowCount(len(rows))
             for i, (name, ctype, cnt, off, size) in enumerate(rows):
@@ -146,7 +147,7 @@ class StructTab(QWidget):
             self.table.item(i, 4).setText(txt)
         self._filling = False
         extra = len(data) - total
-        _status(self.status, f"✓ Розібрано {total} байт" + (f", зайвих {extra}" if extra > 0 else ""), "ok")
+        _status(self.status, _TF('✓ Розібрано {0} байт', total) + (_TF(', зайвих {0}', extra) if extra > 0 else ""), "ok")
 
     def _edited(self, it):
         if not self._filling and it.column() == 4:
@@ -179,32 +180,32 @@ class CodecTab(QWidget):
         self.codec = ComboBox()
         for key, name, *_ in coding.CODECS:
             self.codec.addItem(name, userData=key)
-        self.codec.addItem("XOR з ключем", userData="xor")
-        r.addLayout(field("Перетворення", self.codec), 2)
+        self.codec.addItem(_T("XOR з ключем"), userData="xor")
+        r.addLayout(field(_T("Перетворення"), self.codec), 2)
         self.mode = ComboBox()
         self.mode.addItem("HEX", userData="hex")
-        self.mode.addItem("Текст (з \\n \\xNN)", userData="text")
-        r.addLayout(field("Вхід як", self.mode))
+        self.mode.addItem(_T("Текст (з \\n \\xNN)"), userData="text")
+        r.addLayout(field(_T("Вхід як"), self.mode))
         self.key = LineEdit()
-        self.key.setPlaceholderText("ключ XOR (HEX), напр. 5A")
-        r.addLayout(field("Ключ", self.key))
+        self.key.setPlaceholderText(_T("ключ XOR (HEX), напр. 5A"))
+        r.addLayout(field(_T("Ключ"), self.key))
         lay.addLayout(r)
         self.inp = QPlainTextEdit()
         self.inp.setFont(mono_font(10))
-        self.inp.setPlaceholderText("Вхідні дані")
+        self.inp.setPlaceholderText(_T("Вхідні дані"))
         self.inp.setPlainText("11 22 00 33 C0 7E")
         lay.addWidget(self.inp, 1)
         r = QHBoxLayout()
-        b = PrimaryPushButton("⬇ Кодувати")
+        b = PrimaryPushButton(_T("⬇ Кодувати"))
         b.clicked.connect(lambda: self._run(True))
         r.addWidget(b)
-        b = PushButton("⬆ Декодувати")
+        b = PushButton(_T("⬆ Декодувати"))
         b.clicked.connect(lambda: self._run(False))
         r.addWidget(b)
-        b = PushButton("⇅ Результат → вхід")
+        b = PushButton(_T("⇅ Результат → вхід"))
         b.clicked.connect(self._swap)
         r.addWidget(b)
-        b = PushButton("📋 Копіювати")
+        b = PushButton(_T("📋 Копіювати"))
         b.clicked.connect(lambda: copy_text(self.out.toPlainText()))
         r.addWidget(b)
         r.addStretch(1)
@@ -231,7 +232,7 @@ class CodecTab(QWidget):
                     res = fe(_input_bytes(txt, self.mode.currentData()))
                 else:
                     if not fd:
-                        raise ValueError("Для цього перетворення є лише кодування")
+                        raise ValueError(_T("Для цього перетворення є лише кодування"))
                     res = fd(txt if text_in else _input_bytes(txt, self.mode.currentData()))
         except Exception as e:
             _status(self.status, f"⚠ {e}", "err")
@@ -239,13 +240,13 @@ class CodecTab(QWidget):
         if isinstance(res, str):
             self.out.setPlainText(res)
             self._last_hex = ""
-            _status(self.status, f"✓ {len(res)} символів", "ok")
+            _status(self.status, _TF('✓ {0} символів', len(res)), "ok")
             return
         self._last_hex = res.hex(" ").upper()
         text = res.decode("utf-8", "replace") if all(32 <= b < 127 or b in (9, 10, 13) for b in res) else ""
-        self.out.setPlainText(self._last_hex + (f"\n\nТекст: {text}" if text else "") +
+        self.out.setPlainText(self._last_hex + (_TF('\n\nТекст: {0}', text) if text else "") +
                               f"\n\nC: {{{', '.join(f'0x{b:02X}' for b in res)}}}")
-        _status(self.status, f"✓ {len(res)} байт", "ok")
+        _status(self.status, _TF('✓ {0} байт', len(res)), "ok")
 
     def _swap(self):
         if self._last_hex:
@@ -266,15 +267,15 @@ class TextToolsTab(QWidget):
         w = QWidget()
         rl = QVBoxLayout(w)
         rl.setContentsMargins(0, 0, 0, 0)
-        rl.addWidget(QLabel("<b>Регулярні вирази</b> — перевірка на рядках логу (Python re ≈ PCRE)"))
+        rl.addWidget(QLabel(_T("<b>Регулярні вирази</b> — перевірка на рядках логу (Python re ≈ PCRE)")))
         self.rx = LineEdit()
         self.rx.setFont(mono_font(10))
         self.rx.setText(r"temp=(?P<temp>-?\d+\.\d+)\s+hum=(?P<hum>\d+)")
         self.rx.textChanged.connect(self._regex)
-        rl.addLayout(field("Шаблон", self.rx))
+        rl.addLayout(field(_T("Шаблон"), self.rx))
         r = QHBoxLayout()
-        self.f_i = CheckBox("Без регістру")
-        self.f_m = CheckBox("Багаторядковий (^ $)")
+        self.f_i = CheckBox(_T("Без регістру"))
+        self.f_m = CheckBox(_T("Багаторядковий (^ $)"))
         self.f_m.setChecked(True)
         for c in (self.f_i, self.f_m):
             c.toggled.connect(self._regex)
@@ -286,7 +287,7 @@ class TextToolsTab(QWidget):
         self.rx_text.setPlainText("I (1234) app: temp=23.50 hum=41\nI (2234) app: temp=-1.25 hum=40\nW (3000) wifi: retry 3")
         self.rx_text.textChanged.connect(self._regex)
         rl.addWidget(self.rx_text, 1)
-        self.rx_out = _table(["#", "Збіг", "Групи"])
+        self.rx_out = _table(["#", _T("Збіг"), _T("Групи")])
         rl.addWidget(self.rx_out, 1)
         self.rx_status = QLabel("")
         rl.addWidget(self.rx_status)
@@ -295,27 +296,27 @@ class TextToolsTab(QWidget):
         w = QWidget()
         pl = QVBoxLayout(w)
         pl.setContentsMargins(8, 0, 0, 0)
-        pl.addWidget(QLabel("<b>printf</b> — що надрукує і які типи аргументів очікує"))
+        pl.addWidget(QLabel(_T("<b>printf</b> — що надрукує і які типи аргументів очікує")))
         self.pf = LineEdit()
         self.pf.setFont(mono_font(10))
         self.pf.setText(r"T=%6.2f C, id=%08lX, n=%u, s=%-6s|")
         self.pf.textChanged.connect(self._printf)
-        pl.addLayout(field("Формат", self.pf))
+        pl.addLayout(field(_T("Формат"), self.pf))
         self.pa = LineEdit()
         self.pa.setFont(mono_font(10))
         self.pa.setText('23.456, 0xBEEF, -1, "ok"')
         self.pa.textChanged.connect(self._printf)
-        pl.addLayout(field("Аргументи через кому", self.pa))
+        pl.addLayout(field(_T("Аргументи через кому"), self.pa))
         self.pf_out = LineEdit()
         self.pf_out.setReadOnly(True)
         self.pf_out.setFont(mono_font(11))
-        pl.addLayout(field("Результат", self.pf_out))
-        self.pf_specs = _table(["Специфікатор", "Очікуваний тип"])
+        pl.addLayout(field(_T("Результат"), self.pf_out))
+        self.pf_specs = _table([_T("Специфікатор"), _T("Очікуваний тип")])
         pl.addWidget(self.pf_specs, 1)
-        cheat = QLabel("Пам'ятка: %d int · %u unsigned · %ld/%lu long (uint32_t на ARM/ESP = long!) · %lld int64 · "
+        cheat = QLabel(_T("Пам'ятка: %d int · %u unsigned · %ld/%lu long (uint32_t на ARM/ESP = long!) · %lld int64 · "
                        "%x hex · %08X з нулями · %f double · %.2f 2 знаки · %e експонента · %s рядок · %c символ · "
                        "%p вказівник · %zu size_t · %% знак %. Для uint32_t переносно: \"%\" PRIu32 з <inttypes.h>. "
-                       "У newlib-nano %f вимкнено — додайте -u _printf_float.")
+                       "У newlib-nano %f вимкнено — додайте -u _printf_float."))
         cheat.setWordWrap(True)
         cheat.setStyleSheet("color: gray; font-size: 11px;")
         pl.addWidget(cheat)
@@ -339,7 +340,7 @@ class TextToolsTab(QWidget):
             gs = ", ".join(f"{k}={v}" for k, v in g.items()) if g else ", ".join(f"${k + 1}={v}" for k, v in enumerate(m.groups()))
             for c, v in enumerate((str(i + 1), m.group(0), gs)):
                 self.rx_out.setItem(i, c, QTableWidgetItem(v))
-        _status(self.rx_status, f"Збігів: {len(ms)}" + (" · іменовані групи (?P<name>…) підходять для «Власного протоколу»"
+        _status(self.rx_status, _TF('Збігів: {0}', len(ms)) + (_T(" · іменовані групи (?P<name>…) підходять для «Власного протоколу»")
                                                          if rx.groupindex else ""), "ok" if ms else "warn")
 
     def _printf(self, *_):
@@ -397,19 +398,19 @@ class TableGenTab(QWidget):
         for k, n in coding.TABLES:
             self.kind.addItem(n, userData=k)
         self.kind.currentIndexChanged.connect(self._kind)
-        f.addRow("Функція:", self.kind)
+        f.addRow(_T("Функція:"), self.kind)
         self.n = SpinBox()
         self.n.setRange(2, 4096)
         self.n.setValue(64)
-        f.addRow("Точок:", self.n)
+        f.addRow(_T("Точок:"), self.n)
         self.lo = LineEdit()
         self.lo.setText("0")
-        f.addRow("Мінімум:", self.lo)
+        f.addRow(_T("Мінімум:"), self.lo)
         self.hi = LineEdit()
         self.hi.setText("255")
-        f.addRow("Максимум:", self.hi)
+        f.addRow(_T("Максимум:"), self.hi)
         self.extra = LineEdit()
-        f.addRow("Параметри:", self.extra)
+        f.addRow(_T("Параметри:"), self.extra)
         self.extra_hint = QLabel("")
         self.extra_hint.setStyleSheet("color: gray; font-size: 11px;")
         self.extra_hint.setWordWrap(True)
@@ -417,11 +418,11 @@ class TableGenTab(QWidget):
         self.ctype = ComboBox()
         for t in ("auto", "uint8_t", "int8_t", "uint16_t", "int16_t", "uint32_t", "int32_t", "float"):
             self.ctype.addItem(t)
-        f.addRow("Тип C:", self.ctype)
+        f.addRow(_T("Тип C:"), self.ctype)
         self.name = LineEdit()
         self.name.setText("sine_table")
-        f.addRow("Ім'я масиву:", self.name)
-        self.hexfmt = CheckBox("Значення в HEX")
+        f.addRow(_T("Ім'я масиву:"), self.name)
+        self.hexfmt = CheckBox(_T("Значення в HEX"))
         f.addRow("", self.hexfmt)
         top.addLayout(f, 1)
         self.preview = _Preview()
@@ -435,7 +436,7 @@ class TableGenTab(QWidget):
         r = QHBoxLayout()
         self.status = QLabel("")
         r.addWidget(self.status, 1)
-        b = PushButton("📋 Копіювати")
+        b = PushButton(_T("📋 Копіювати"))
         b.clicked.connect(lambda: copy_text(self.out.toPlainText()))
         r.addWidget(b)
         lay.addLayout(r)
@@ -446,14 +447,14 @@ class TableGenTab(QWidget):
         self._kind()
 
     HINTS = {
-        "gamma": ("gamma=2.2", "gamma — показник (2.2–2.8 для LED). Вхід — індекс 0…N-1, вихід — ШІМ."),
-        "ntc": ("r25=10000 b=3950 rf=10000 bits=12", "Індекс таблиці = відлік АЦП >> (bits − log2 N). Значення — °C × 10. NTC знизу."),
-        "expr": ("expr=127+127*sin(2*pi*x)", "Змінні: i, x (0…1), n; функції math: sin, cos, exp, log, sqrt, pi…"),
+        "gamma": ("gamma=2.2", _T("gamma — показник (2.2–2.8 для LED). Вхід — індекс 0…N-1, вихід — ШІМ.")),
+        "ntc": ("r25=10000 b=3950 rf=10000 bits=12", _T("Індекс таблиці = відлік АЦП >> (bits − log2 N). Значення — °C × 10. NTC знизу.")),
+        "expr": ("expr=127+127*sin(2*pi*x)", _T("Змінні: i, x (0…1), n; функції math: sin, cos, exp, log, sqrt, pi…")),
     }
 
     def _kind(self, *_):
         k = self.kind.currentData()
-        ex, hint = self.HINTS.get(k, ("", "Значення масштабуються в діапазон мінімум…максимум."))
+        ex, hint = self.HINTS.get(k, ("", _T("Значення масштабуються в діапазон мінімум…максимум.")))
         self.extra.setText(ex)
         self.extra_hint.setText(hint)
         self.name.setText({"gamma": "gamma_table", "ntc": "ntc_table", "expr": "table"}.get(k, f"{k}_table"))
@@ -477,4 +478,4 @@ class TableGenTab(QWidget):
         self.preview.update()
         self.out.setPlainText(code)
         size = len(vals) * {"uint8_t": 1, "int8_t": 1, "uint16_t": 2, "int16_t": 2}.get(ctype, 4)
-        _status(self.status, f"✓ {len(vals)} значень, {ctype}, {size} байт flash", "ok")
+        _status(self.status, _TF('✓ {0} значень, {1}, {2} байт flash', len(vals), ctype, size), "ok")

@@ -1,5 +1,6 @@
 """Сторінка «Шини»: I2C (сканер, ідентифікація датчиків, регістри), SPI (обмін, JEDEC), SPI-flash (flashrom),
 логічний аналізатор (sigrok-cli) з переглядачем сигналів і декодерами протоколів."""
+from core.i18n import _T, _TF
 import os
 import re
 import subprocess
@@ -34,11 +35,11 @@ class AdapterPicker(QWidget):
         self.combo = ComboBox()
         self.combo.setMinimumWidth(280)
         self.combo.currentIndexChanged.connect(self._changed)
-        lay.addLayout(field("Адаптер", self.combo), 2)
+        lay.addLayout(field(_T("Адаптер"), self.combo), 2)
         self.port = PortPicker()
-        lay.addLayout(field("Порт Bus Pirate", self.port), 2)
+        lay.addLayout(field(_T("Порт Bus Pirate"), self.port), 2)
         btn = PushButton("⟳")
-        btn.setToolTip("Оновити список адаптерів")
+        btn.setToolTip(_T("Оновити список адаптерів"))
         btn.clicked.connect(self.refresh)
         lay.addLayout(field(" ", btn))
         self.refresh()
@@ -55,7 +56,7 @@ class AdapterPicker(QWidget):
                 self.combo.addItem(f"Linux {dev}", userData=("linux", dev))
         for url, desc in b.ftdi_devices():
             self.combo.addItem(desc, userData=("ftdi", url))
-        self.combo.addItem("Bus Pirate (порт нижче)", userData=("buspirate", None))
+        self.combo.addItem(_T("Bus Pirate (порт нижче)"), userData=("buspirate", None))
         self.combo.addItem("CH341A (1a86:5512)", userData=("ch341", None))
         self.combo.blockSignals(False)
         keys = [self.combo.itemData(i) for i in range(self.combo.count())]
@@ -75,7 +76,7 @@ class AdapterPicker(QWidget):
         if kind == "buspirate":
             arg = self.port.port()
             if not arg:
-                raise b.BusError("Оберіть порт Bus Pirate")
+                raise b.BusError(_T("Оберіть порт Bus Pirate"))
         if self.kind == "i2c":
             return {"linux": b.LinuxI2C, "ftdi": b.FtdiI2C, "buspirate": b.BusPirateI2C}.get(kind, None)(arg) \
                 if kind != "ch341" else b.Ch341I2C()
@@ -141,7 +142,7 @@ class Waveform(QWidget):
         grid = QColor(255, 255, 255, 25) if is_dark() else QColor(0, 0, 0, 25)
         if not self.data:
             p.setPen(fg)
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Немає даних — захопіть сигнал або відкрийте .vcd")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, _T("Немає даних — захопіть сигнал або відкрийте .vcd"))
             return
         left, right = 70, self.width() - 10
         lanes = list(self.data)
@@ -202,8 +203,8 @@ class Waveform(QWidget):
 
 
 def _fmt_t(s):
-    for unit, k in (("с", 1), ("мс", 1e-3), ("мкс", 1e-6), ("нс", 1e-9)):
-        if abs(s) >= k or unit == "нс":
+    for unit, k in ((_T("с"), 1), (_T("мс"), 1e-3), (_T("мкс"), 1e-6), (_T("нс"), 1e-9)):
+        if abs(s) >= k or unit == _T("нс"):
             return f"{s / k:.3g} {unit}"
     return f"{s:g}"
 
@@ -219,21 +220,21 @@ class BusesPage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(10)
-        lay.addWidget(PageHeader("🧵", "Шини й адаптери",
-                                 "I2C і SPI через FT232H, Bus Pirate, CH341A або Linux i2c-dev/spidev; програматор "
-                                 "SPI-flash (flashrom); логічний аналізатор (sigrok) з декодерами протоколів"))
+        lay.addWidget(PageHeader("🧵", _T("Шини й адаптери"),
+                                 _T("I2C і SPI через FT232H, Bus Pirate, CH341A або Linux i2c-dev/spidev; програматор "
+                                 "SPI-flash (flashrom); логічний аналізатор (sigrok) з декодерами протоколів")))
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self._build_i2c(), "🔗 I2C")
         self.tabs.addTab(self._build_spi(), "🔀 SPI")
         self.tabs.addTab(self._build_flash(), "💾 SPI-flash (flashrom)")
-        self.tabs.addTab(self._build_la(), "📈 Логічний аналізатор")
+        self.tabs.addTab(self._build_la(), _T("📈 Логічний аналізатор"))
         lay.addWidget(self.tabs, 3)
         r = QHBoxLayout()
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         r.addWidget(self.progress, 1)
-        self.btn_cancel = PushButton("✖ Скасувати")
+        self.btn_cancel = PushButton(_T("✖ Скасувати"))
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(lambda: self.job and self.job.cancel())
         r.addWidget(self.btn_cancel)
@@ -285,13 +286,13 @@ class BusesPage(QWidget):
         self.progress.setRange(0, 100)
         if ok:
             self.progress.setValue(100)
-            self.progress.setFormat("готово")
+            self.progress.setFormat(_T("готово"))
             if not quiet:
-                self.log.log(f"✔ Готово за {time.time() - self._t0:.1f} с", "ok")
+                self.log.log(_TF('✔ Готово за {0:.1f} с', time.time() - self._t0), "ok")
             if on_ok:
                 on_ok(res)
         else:
-            self.progress.setFormat("помилка")
+            self.progress.setFormat(_T("помилка"))
             self.log.log(f"✖ {res}", "err")
         if self._lease:
             lease, self._lease = self._lease, None
@@ -353,13 +354,13 @@ class BusesPage(QWidget):
         self.i2c_ad = AdapterPicker("i2c")
         r.addWidget(self.i2c_ad, 4)
         self.i2c_speed = ComboBox()
-        for t, v in (("100 кГц", 100_000), ("400 кГц", 400_000), ("50 кГц", 50_000), ("10 кГц", 10_000)):
+        for t, v in ((_T("100 кГц"), 100_000), (_T("400 кГц"), 400_000), (_T("50 кГц"), 50_000), (_T("10 кГц"), 10_000)):
             self.i2c_speed.addItem(t, userData=v)
-        r.addLayout(field("Швидкість", self.i2c_speed))
-        r.addLayout(field(" ", self._act("🔍 Сканувати шину", self.i2c_scan, True)))
+        r.addLayout(field(_T("Швидкість"), self.i2c_speed))
+        r.addLayout(field(" ", self._act(_T("🔍 Сканувати шину"), self.i2c_scan, True)))
         lay.addLayout(r)
         split = QSplitter(Qt.Orientation.Horizontal)
-        c = Card("🗺 Карта адрес (як i2cdetect)")
+        c = Card(_T("🗺 Карта адрес (як i2cdetect)"))
         self.i2c_grid = QTableWidget(8, 16)
         self.i2c_grid.setHorizontalHeaderLabels([f"{i:X}" for i in range(16)])
         self.i2c_grid.setVerticalHeaderLabels([f"{i:X}0" for i in range(8)])
@@ -379,32 +380,32 @@ class BusesPage(QWidget):
         self.i2c_found.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         c.body.addWidget(self.i2c_found)
         split.addWidget(c)
-        c = Card("🧾 Регістри")
+        c = Card(_T("🧾 Регістри"))
         r = QHBoxLayout()
         self.i2c_addr = LineEdit()
         self.i2c_addr.setPlaceholderText("0x76")
         self.i2c_addr.setFixedWidth(90)
-        r.addLayout(field("Адреса", self.i2c_addr))
+        r.addLayout(field(_T("Адреса"), self.i2c_addr))
         self.i2c_reg = LineEdit()
         self.i2c_reg.setText("0x00")
         self.i2c_reg.setFixedWidth(90)
-        r.addLayout(field("Регістр", self.i2c_reg))
+        r.addLayout(field(_T("Регістр"), self.i2c_reg))
         self.i2c_n = SpinBox()
         self.i2c_n.setRange(1, 256)
         self.i2c_n.setValue(1)
-        r.addLayout(field("Байтів", self.i2c_n))
-        self.i2c_r16 = CheckBox("16-біт адреса регістра")
-        self.i2c_r16.setToolTip("Для EEPROM 24C32 і більших")
+        r.addLayout(field(_T("Байтів"), self.i2c_n))
+        self.i2c_r16 = CheckBox(_T("16-біт адреса регістра"))
+        self.i2c_r16.setToolTip(_T("Для EEPROM 24C32 і більших"))
         r.addLayout(field(" ", self.i2c_r16))
         r.addStretch(1)
         c.body.addLayout(r)
         r = QHBoxLayout()
-        r.addWidget(self._act("📖 Читати", self.i2c_read, True))
-        r.addWidget(self._act("📚 Дамп 256 регістрів", self.i2c_dump))
+        r.addWidget(self._act(_T("📖 Читати"), self.i2c_read, True))
+        r.addWidget(self._act(_T("📚 Дамп 256 регістрів"), self.i2c_dump))
         self.i2c_data = LineEdit()
-        self.i2c_data.setPlaceholderText("дані HEX для запису, напр. 0F A0")
+        self.i2c_data.setPlaceholderText(_T("дані HEX для запису, напр. 0F A0"))
         r.addWidget(self.i2c_data, 1)
-        r.addWidget(self._act("✏ Записати", self.i2c_write))
+        r.addWidget(self._act(_T("✏ Записати"), self.i2c_write))
         c.body.addLayout(r)
         self.i2c_out = QPlainTextEdit()
         self.i2c_out.setReadOnly(True)
@@ -444,7 +445,7 @@ class BusesPage(QWidget):
                 if i % 8 == 0:
                     job.progress(int(i * 100 / 112), f"0x{a:02X}")
             return found
-        self._run("Сканування I2C", self._with_bus(self.i2c_ad, fn, self._i2c_open()), self._scan_done,
+        self._run(_T("Сканування I2C"), self._with_bus(self.i2c_ad, fn, self._i2c_open()), self._scan_done,
                   self.i2c_ad.serial_port())
 
     def _scan_done(self, found):
@@ -458,19 +459,19 @@ class BusesPage(QWidget):
             f.setBold(True)
             it.setFont(f)
             guess = dv.i2c_guess(a)
-            it.setToolTip(ident or guess or "невідомий пристрій")
+            it.setToolTip(ident or guess or _T("невідомий пристрій"))
             lines.append(f"<b>0x{a:02X}</b> — " + (f"<span style='color:{kind_color('ok')}'>{ident}</span>"
-                                                     if ident else (guess or "невідомий")))
+                                                     if ident else (guess or _T("невідомий"))))
         self.i2c_found.setText("<br>".join(lines) if lines else
-                               "Нічого не відповіло. Перевірте SDA/SCL, підтяжки 4.7 кОм і живлення датчика.")
+                               _T("Нічого не відповіло. Перевірте SDA/SCL, підтяжки 4.7 кОм і живлення датчика."))
         if found:
             self.i2c_addr.setText(f"0x{found[0][0]:02X}")
-        self.log.log(f"I2C: знайдено {len(found)} пристр.", "ok" if found else "warn")
+        self.log.log(_TF('I2C: знайдено {0} пристр.', len(found)), "ok" if found else "warn")
 
     def _i2c_target(self):
         a = parse_int(self.i2c_addr.text())
         if a is None or not 0 <= a < 0x80:
-            raise RuntimeError("Вкажіть 7-бітну адресу, напр. 0x76")
+            raise RuntimeError(_T("Вкажіть 7-бітну адресу, напр. 0x76"))
         return a
 
     def i2c_read(self):
@@ -483,7 +484,7 @@ class BusesPage(QWidget):
 
         def fn(job, bus):
             return reg, bus.read_reg(a, reg, n, r16)
-        self._run(f"I2C 0x{a:02X}: читання", self._with_bus(self.i2c_ad, fn, self._i2c_open()), self._show_regs,
+        self._run(_TF('I2C 0x{0:02X}: читання', a), self._with_bus(self.i2c_ad, fn, self._i2c_open()), self._show_regs,
                   self.i2c_ad.serial_port(), quiet=True)
 
     def i2c_dump(self):
@@ -500,7 +501,7 @@ class BusesPage(QWidget):
                 data += bus.read_reg(a, base, 16)
                 job.progress(base * 100 // 256, "")
             return 0, bytes(data)
-        self._run(f"I2C 0x{a:02X}: дамп", self._with_bus(self.i2c_ad, fn, self._i2c_open()), self._show_regs,
+        self._run(_TF('I2C 0x{0:02X}: дамп', a), self._with_bus(self.i2c_ad, fn, self._i2c_open()), self._show_regs,
                   self.i2c_ad.serial_port())
 
     def _show_regs(self, res):
@@ -520,14 +521,14 @@ class BusesPage(QWidget):
             a = self._i2c_target()
             data = bytes.fromhex(self.i2c_data.text().replace(" ", ""))
         except (RuntimeError, ValueError) as e:
-            self.log.log(str(e) or "Некоректний HEX", "err")
+            self.log.log(str(e) or _T("Некоректний HEX"), "err")
             return
         reg, r16 = parse_int(self.i2c_reg.text(), 0), self.i2c_r16.isChecked()
 
         def fn(job, bus):
             bus.write_reg(a, reg, data, r16)
             job.log(f"0x{a:02X}[0x{reg:02X}] ← {data.hex(' ')}", "ok")
-        self._run(f"I2C 0x{a:02X}: запис", self._with_bus(self.i2c_ad, fn, self._i2c_open()), None,
+        self._run(_TF('I2C 0x{0:02X}: запис', a), self._with_bus(self.i2c_ad, fn, self._i2c_open()), None,
                   self.i2c_ad.serial_port())
 
     # ============================== SPI ==============================
@@ -539,24 +540,24 @@ class BusesPage(QWidget):
         self.spi_ad = AdapterPicker("spi")
         r.addWidget(self.spi_ad, 4)
         self.spi_speed = ComboBox()
-        for t, v in (("1 МГц", 1_000_000), ("4 МГц", 4_000_000), ("8 МГц", 8_000_000), ("250 кГц", 250_000)):
+        for t, v in ((_T("1 МГц"), 1_000_000), (_T("4 МГц"), 4_000_000), (_T("8 МГц"), 8_000_000), (_T("250 кГц"), 250_000)):
             self.spi_speed.addItem(t, userData=v)
-        r.addLayout(field("Частота", self.spi_speed))
+        r.addLayout(field(_T("Частота"), self.spi_speed))
         self.spi_mode = ComboBox()
         self.spi_mode.addItems(["Mode 0", "Mode 1", "Mode 2", "Mode 3"])
-        r.addLayout(field("Режим", self.spi_mode))
+        r.addLayout(field(_T("Режим"), self.spi_mode))
         lay.addLayout(r)
-        c = Card("🔀 Обмін")
+        c = Card(_T("🔀 Обмін"))
         r = QHBoxLayout()
         self.spi_tx = LineEdit()
-        self.spi_tx.setPlaceholderText("байти HEX, що надсилаються (CS↓ … CS↑), напр. 9F")
+        self.spi_tx.setPlaceholderText(_T("байти HEX, що надсилаються (CS↓ … CS↑), напр. 9F"))
         r.addWidget(self.spi_tx, 1)
         self.spi_rx = SpinBox()
         self.spi_rx.setRange(0, 4096)
         self.spi_rx.setValue(4)
-        r.addLayout(field("Прочитати байтів", self.spi_rx))
-        r.addLayout(field(" ", self._act("▶ Надіслати", self.spi_xfer, True)))
-        r.addLayout(field(" ", self._act("🆔 JEDEC ID флешки", self.spi_jedec)))
+        r.addLayout(field(_T("Прочитати байтів"), self.spi_rx))
+        r.addLayout(field(" ", self._act(_T("▶ Надіслати"), self.spi_xfer, True)))
+        r.addLayout(field(" ", self._act(_T("🆔 JEDEC ID флешки"), self.spi_jedec)))
         c.body.addLayout(r)
         self.spi_out = QPlainTextEdit()
         self.spi_out.setReadOnly(True)
@@ -572,13 +573,13 @@ class BusesPage(QWidget):
         try:
             tx = bytes.fromhex(self.spi_tx.text().replace(" ", ""))
         except ValueError:
-            self.log.log("Некоректний HEX", "err")
+            self.log.log(_T("Некоректний HEX"), "err")
             return
         n = self.spi_rx.value()
 
         def fn(job, bus):
             return tx, bus.transfer(tx, n)
-        self._run("SPI обмін", self._with_bus(self.spi_ad, fn, self._spi_open()), self._spi_show,
+        self._run(_T("SPI обмін"), self._with_bus(self.spi_ad, fn, self._spi_open()), self._spi_show,
                   self.spi_ad.serial_port(), quiet=True)
 
     def _spi_show(self, res):
@@ -597,31 +598,31 @@ class BusesPage(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
-        c = Card("💾 Програматор SPI-flash", "Прочитати/записати мікросхему 25Qxx: BIOS, роутери, ESP-модулі, "
-                                             "дампи прошивок. Прищіпка SOIC8 або колодка")
+        c = Card(_T("💾 Програматор SPI-flash"), _T("Прочитати/записати мікросхему 25Qxx: BIOS, роутери, ESP-модулі, "
+                                             "дампи прошивок. Прищіпка SOIC8 або колодка"))
         r = QHBoxLayout()
         self.fr_prog = ComboBox()
         for k, v in tl.FLASHROM_PROGRAMMERS:
             self.fr_prog.addItem(v, userData=k)
-        r.addLayout(field("Програматор", self.fr_prog), 2)
+        r.addLayout(field(_T("Програматор"), self.fr_prog), 2)
         self.fr_port = PortPicker()
-        r.addLayout(field("Порт (Bus Pirate / serprog)", self.fr_port), 2)
+        r.addLayout(field(_T("Порт (Bus Pirate / serprog)"), self.fr_port), 2)
         self.fr_chip = EditableComboBox()
-        self.fr_chip.setPlaceholderText("авто")
-        r.addLayout(field("Чип (якщо кілька збігів)", self.fr_chip))
+        self.fr_chip.setPlaceholderText(_T("авто"))
+        r.addLayout(field(_T("Чип (якщо кілька збігів)"), self.fr_chip))
         self.fr_state = Chip("", "dim")
         r.addLayout(field(" ", self.fr_state))
         c.body.addLayout(r)
         r = QHBoxLayout()
-        r.addWidget(self._act("🔍 Визначити чип", lambda: self.fr("probe"), True))
-        r.addWidget(self._act("📥 Прочитати → файл", lambda: self.fr("read")))
-        r.addWidget(self._act("⚡ Записати файл", lambda: self.fr("write")))
-        r.addWidget(self._act("✔ Звірити з файлом", lambda: self.fr("verify")))
-        r.addWidget(self._act("🧽 Стерти", lambda: self.fr("erase")))
+        r.addWidget(self._act(_T("🔍 Визначити чип"), lambda: self.fr("probe"), True))
+        r.addWidget(self._act(_T("📥 Прочитати → файл"), lambda: self.fr("read")))
+        r.addWidget(self._act(_T("⚡ Записати файл"), lambda: self.fr("write")))
+        r.addWidget(self._act(_T("✔ Звірити з файлом"), lambda: self.fr("verify")))
+        r.addWidget(self._act(_T("🧽 Стерти"), lambda: self.fr("erase")))
         r.addStretch(1)
         c.body.addLayout(r)
-        self.fr_info = QLabel("Порада: прочитайте чип двічі й порівняйте файли (кнопка «Звірити») — так видно "
-                              "поганий контакт прищіпки до того, як щось записувати.")
+        self.fr_info = QLabel(_T("Порада: прочитайте чип двічі й порівняйте файли (кнопка «Звірити») — так видно "
+                              "поганий контакт прищіпки до того, як щось записувати."))
         self.fr_info.setWordWrap(True)
         self.fr_info.setStyleSheet("color: gray;")
         c.body.addWidget(self.fr_info)
@@ -634,19 +635,19 @@ class BusesPage(QWidget):
     def fr(self, action):
         exe = tl.flashrom()
         if not exe:
-            self.log.log("flashrom не встановлено: sudo apt install flashrom", "err")
+            self.log.log(_T("flashrom не встановлено: sudo apt install flashrom"), "err")
             return
         path = ""
         if action == "read":
-            path, _ = QFileDialog.getSaveFileName(self, "Зберегти дамп", f"flash_{time.strftime('%Y%m%d_%H%M')}.bin",
-                                                  "Бінарник (*.bin)")
+            path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти дамп"), f"flash_{time.strftime('%Y%m%d_%H%M')}.bin",
+                                                  _T("Бінарник (*.bin)"))
         elif action in ("write", "verify"):
-            path, _ = QFileDialog.getOpenFileName(self, "Файл образу", "", "Бінарник (*.bin *.rom);;Усі (*)")
+            path, _ = QFileDialog.getOpenFileName(self, _T("Файл образу"), "", _T("Бінарник (*.bin *.rom);;Усі (*)"))
         if action in ("read", "write", "verify") and not path:
             return
         if action in ("write", "erase") and QMessageBox.question(
-                self, "Підтвердження", "Дані на мікросхемі буде " + ("перезаписано" if action == "write" else "стерто")
-                + ". Ви зробили резервну копію (Прочитати → файл)?") != QMessageBox.StandardButton.Yes:
+                self, _T("Підтвердження"), _T("Дані на мікросхемі буде ") + (_T("перезаписано") if action == "write" else _T("стерто"))
+                + _T(". Ви зробили резервну копію (Прочитати → файл)?")) != QMessageBox.StandardButton.Yes:
             return
         prog = self.fr_prog.currentData()
         port = self.fr_port.port() if "{port}" in prog else ""
@@ -656,14 +657,14 @@ class BusesPage(QWidget):
             code, out = self._proc(job, [exe] + args, tl.flashrom_progress)
             found = tl.flashrom_found(out)
             if code:
-                raise RuntimeError(tl.flashrom_explain(out) or f"flashrom: код {code}")
+                raise RuntimeError(tl.flashrom_explain(out) or _TF('flashrom: код {0}', code))
             return found
         self._run(f"flashrom: {action}", work, self._fr_done, port or None)
 
     def _fr_done(self, found):
         if found:
             name, kb = found[0]
-            self.fr_state.set(f"{name} · {kb} КБ", "ok")
+            self.fr_state.set(_TF('{0} · {1} КБ', name, kb), "ok")
             if self.fr_chip.findText(name) < 0:
                 self.fr_chip.addItem(name)
 
@@ -675,42 +676,42 @@ class BusesPage(QWidget):
         r = QHBoxLayout()
         self.la_dev = ComboBox()
         self.la_dev.setMinimumWidth(260)
-        r.addLayout(field("Пристрій (sigrok)", self.la_dev), 2)
-        r.addLayout(field(" ", self._act("⟳ Знайти", self.la_scan)))
+        r.addLayout(field(_T("Пристрій (sigrok)"), self.la_dev), 2)
+        r.addLayout(field(" ", self._act(_T("⟳ Знайти"), self.la_scan)))
         self.la_rate = ComboBox()
-        for t, v in (("1 МГц", "1M"), ("4 МГц", "4M"), ("12 МГц", "12M"), ("24 МГц", "24M"), ("200 кГц", "200k")):
+        for t, v in ((_T("1 МГц"), "1M"), (_T("4 МГц"), "4M"), (_T("12 МГц"), "12M"), (_T("24 МГц"), "24M"), (_T("200 кГц"), "200k")):
             self.la_rate.addItem(t, userData=v)
-        r.addLayout(field("Частота", self.la_rate))
+        r.addLayout(field(_T("Частота"), self.la_rate))
         self.la_samples = ComboBox()
         for v in ("100k", "1M", "10M"):
             self.la_samples.addItem(v, userData=v)
         self.la_samples.setCurrentIndex(1)
-        r.addLayout(field("Вибірок", self.la_samples))
+        r.addLayout(field(_T("Вибірок"), self.la_samples))
         self.la_ch = LineEdit()
         self.la_ch.setText("D0,D1,D2,D3")
         self.la_ch.setFixedWidth(140)
-        r.addLayout(field("Канали", self.la_ch))
-        r.addLayout(field(" ", self._act("⏺ Захопити", self.la_capture, True)))
-        r.addLayout(field(" ", self._act("📂 Відкрити .vcd", self.la_open)))
+        r.addLayout(field(_T("Канали"), self.la_ch))
+        r.addLayout(field(" ", self._act(_T("⏺ Захопити"), self.la_capture, True)))
+        r.addLayout(field(" ", self._act(_T("📂 Відкрити .vcd"), self.la_open)))
         self.la_state = Chip("", "dim")
         r.addLayout(field(" ", self.la_state))
         lay.addLayout(r)
         r = QHBoxLayout()
         self.la_dec = ComboBox()
-        self.la_dec.addItem("Без декодера", userData=None)
+        self.la_dec.addItem(_T("Без декодера"), userData=None)
         for k, (name, _pd, _ann) in tl.DECODERS.items():
             self.la_dec.addItem(name, userData=k)
-        r.addLayout(field("Декодер", self.la_dec))
+        r.addLayout(field(_T("Декодер"), self.la_dec))
         self.la_dch = LineEdit()
         self.la_dch.setText("D0")
-        self.la_dch.setToolTip("Канали для декодера через кому: UART rx; I2C scl,sda; SPI clk,mosi,miso,cs")
+        self.la_dch.setToolTip(_T("Канали для декодера через кому: UART rx; I2C scl,sda; SPI clk,mosi,miso,cs"))
         self.la_dch.setFixedWidth(160)
-        r.addLayout(field("Канали декодера", self.la_dch))
+        r.addLayout(field(_T("Канали декодера"), self.la_dch))
         self.la_baud = LineEdit()
         self.la_baud.setText("115200")
         self.la_baud.setFixedWidth(100)
-        r.addLayout(field("Швидкість (UART/CAN)", self.la_baud))
-        r.addLayout(field(" ", self._act("🔎 Декодувати", self.la_decode)))
+        r.addLayout(field(_T("Швидкість (UART/CAN)"), self.la_baud))
+        r.addLayout(field(" ", self._act(_T("🔎 Декодувати"), self.la_decode)))
         r.addStretch(1)
         lay.addLayout(r)
         self.wave = Waveform()
@@ -719,7 +720,7 @@ class BusesPage(QWidget):
         self.la_ann.setReadOnly(True)
         self.la_ann.setFont(mono_font(10))
         self.la_ann.setMaximumHeight(130)
-        self.la_ann.setPlaceholderText("Результат декодера з'явиться тут")
+        self.la_ann.setPlaceholderText(_T("Результат декодера з'явиться тут"))
         lay.addWidget(self.la_ann)
         self.vcd_path = None
         p = tl.sigrok()
@@ -729,8 +730,8 @@ class BusesPage(QWidget):
     def la_scan(self):
         exe = tl.sigrok()
         if not exe:
-            self.log.log("sigrok-cli не встановлено: sudo apt install sigrok-cli (для FX2-аналізаторів також "
-                         "sigrok-firmware-fx2lafw)", "err")
+            self.log.log(_T("sigrok-cli не встановлено: sudo apt install sigrok-cli (для FX2-аналізаторів також "
+                         "sigrok-firmware-fx2lafw)"), "err")
             return
 
         def work(job):
@@ -740,30 +741,30 @@ class BusesPage(QWidget):
         def done(devs):
             self.la_dev.clear()
             for drv, desc, chans in devs:
-                self.la_dev.addItem(f"{desc} ({drv}, {len(chans)} кан.)", userData=drv)
+                self.la_dev.addItem(_TF('{0} ({1}, {2} кан.)', desc, drv, len(chans)), userData=drv)
             if not devs:
-                self.la_dev.addItem("— не знайдено —", userData=None)
-        self._run("sigrok: пошук пристроїв", work, done)
+                self.la_dev.addItem(_T("— не знайдено —"), userData=None)
+        self._run(_T("sigrok: пошук пристроїв"), work, done)
 
     def la_capture(self):
         exe, drv = tl.sigrok(), self.la_dev.currentData()
         if not exe or not drv:
-            self.log.log("Спершу «Знайти» пристрій sigrok", "err")
+            self.log.log(_T("Спершу «Знайти» пристрій sigrok"), "err")
             return
         out = os.path.join(tempfile.gettempdir(), f"edt-capture-{int(time.time())}.vcd")
         chans = [c.strip() for c in self.la_ch.text().split(",") if c.strip()]
         args = tl.sigrok_args(drv, self.la_rate.currentData(), self.la_samples.currentData(), chans, out)
 
         def work(job):
-            job.progress(-1, "захоплення…")
+            job.progress(-1, _T("захоплення…"))
             code, txt = self._proc(job, [exe] + args)
             if code or not os.path.isfile(out):
-                raise RuntimeError(f"sigrok-cli: код {code}")
+                raise RuntimeError(_TF('sigrok-cli: код {0}', code))
             return out
-        self._run("Захоплення", work, self._load_vcd)
+        self._run(_T("Захоплення"), work, self._load_vcd)
 
     def la_open(self):
-        p, _ = QFileDialog.getOpenFileName(self, "VCD", "", "VCD (*.vcd);;Усі (*)")
+        p, _ = QFileDialog.getOpenFileName(self, "VCD", "", _T("VCD (*.vcd);;Усі (*)"))
         if p:
             self._load_vcd(p)
 
@@ -777,7 +778,7 @@ class BusesPage(QWidget):
         self.vcd_path = path
         self.wave.set_data(scale, data, end)
         n = sum(len(v) for v in data.values())
-        self.log.log(f"VCD: {len(data)} канал(ів), {n} фронтів, тривалість {_fmt_t(end * scale)}", "ok")
+        self.log.log(_TF('VCD: {0} канал(ів), {1} фронтів, тривалість {2}', len(data), n, _fmt_t(end * scale)), "ok")
 
     def la_decode(self):
         exe, dec = tl.sigrok(), self.la_dec.currentData()
@@ -785,7 +786,7 @@ class BusesPage(QWidget):
             self.wave.set_annotations([])
             return
         if not exe or not self.vcd_path:
-            self.log.log("Потрібні sigrok-cli і захоплений/відкритий VCD", "err")
+            self.log.log(_T("Потрібні sigrok-cli і захоплений/відкритий VCD"), "err")
             return
         chs = [c.strip() for c in self.la_dch.text().split(",")] + ["D1", "D2", "D3"]
         params = {"ch": chs[0], "ch2": chs[1], "ch3": chs[2], "ch4": chs[3], "baud": self.la_baud.text().strip()}
@@ -794,7 +795,7 @@ class BusesPage(QWidget):
         def work(job):
             code, out = self._proc(job, [exe] + args + ["--protocol-decoder-samplenum"])
             if code:
-                raise RuntimeError(f"sigrok-cli: код {code}")
+                raise RuntimeError(_TF('sigrok-cli: код {0}', code))
             return out
 
         def done(out):
@@ -806,7 +807,7 @@ class BusesPage(QWidget):
                     ann.append((int(m.group(1)), int(m.group(2)), m.group(3)[:12]))
             # номери вибірок → час VCD: VCD від sigrok має timescale = 1/samplerate, тож збігаються
             self.wave.set_annotations(ann)
-        self._run("Декодування", work, done)
+        self._run(_T("Декодування"), work, done)
 
     def shutdown(self):
         if self.job:

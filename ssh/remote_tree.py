@@ -4,6 +4,7 @@
 УТРИМАННЯ натиснутої кнопки миші на елементі ~3 секунди (елемент підсвічується).
 Після цього його можна перетягнути на папку (або на рядок «..» — на рівень вище).
 """
+from core.i18n import _T, _TF
 import json
 
 from PyQt6.QtCore import Qt, QTimer, QMimeData, pyqtSignal, QPoint
@@ -95,7 +96,7 @@ class RemoteTreeWidget(TreeWidget):
         self._armed = True
         self._paint(self._press_item, HOLD_COLOR)
         self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
-        self.hold_state.emit("✋ Готово! Тепер перетягніть на папку (або на «..» щоб підняти вище).")
+        self.hold_state.emit(_T("✋ Готово! Тепер перетягніть на папку (або на «..» щоб підняти вище)."))
 
     def mouseMoveEvent(self, e):
         pos = e.position().toPoint()
@@ -128,7 +129,7 @@ class RemoteTreeWidget(TreeWidget):
         self.hold_state.emit("")
         mime = QMimeData()
         mime.setData(MIME, json.dumps(names).encode("utf-8"))
-        label = names[0] if len(names) == 1 else f"{len(names)} елементів"
+        label = names[0] if len(names) == 1 else _TF('{0} елементів', len(names))
         pm = QPixmap(260, 28)
         pm.fill(QColor("#14532d"))
         p = QPainter(pm)

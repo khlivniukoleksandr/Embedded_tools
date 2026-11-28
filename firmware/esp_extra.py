@@ -1,5 +1,6 @@
 """ESP32: таблиця розділів (bin ↔ CSV, перевірка), розбір NVS, eFuse (espefuse) і розбір core dump без gdb.
 Без Qt — тестується окремо. Операції з платою отримують job (FirmwareJob) і порт."""
+from core.i18n import _T, _TF
 import base64
 import hashlib
 import json
@@ -44,7 +45,7 @@ def parse_num(s):
         return None
     m = re.fullmatch(r"(0x[0-9a-fA-F]+|\d+)\s*([kKmM]?)", s)
     if not m:
-        raise ValueError(f"не число: {s!r}")
+        raise ValueError(_TF('не число: {0!r}', s))
     v = int(m.group(1), 0)
     return v * {"": 1, "k": 1024, "m": 1024 * 1024}[m.group(2).lower()]
 
@@ -103,12 +104,12 @@ def parse_pt_bin(data):
             continue
         if e[:2] != PT_MAGIC:
             if not parts:
-                raise ValueError("Це не таблиця розділів ESP (немає підпису 0xAA50 на початку)")
+                raise ValueError(_T("Це не таблиця розділів ESP (немає підпису 0xAA50 на початку)"))
             break
         t, st, off, size, name, flags = struct.unpack("<BBLL16sL", e[2:])
         parts.append(Partition(name.split(b"\x00")[0].decode("utf-8", "replace"), t, st, off, size, flags))
     if not parts:
-        raise ValueError("Таблиця розділів порожня")
+        raise ValueError(_T("Таблиця розділів порожня"))
     return parts, md5_ok
 
 
@@ -121,7 +122,7 @@ def build_pt_bin(parts, with_md5=True):
     if with_md5:
         out += PT_MD5_MAGIC + b"\xFF" * 14 + hashlib.md5(bytes(out)).digest()
     if len(out) > PT_MAX - 32:
-        raise ValueError("Забагато розділів для таблиці 0xC00 байт")
+        raise ValueError(_T("Забагато розділів для таблиці 0xC00 байт"))
     return bytes(out + b"\xFF" * (PT_MAX - len(out)))
 
 
@@ -139,7 +140,7 @@ def parse_pt_csv(text, pt_offset=PT_OFFSET):
         try:
             t = TYPES[ts] if ts in TYPES else parse_num(ts)
             if t is None:
-                raise ValueError("не вказано тип")
+                raise ValueError(_T("не вказано тип"))
             st = SUBTYPES.get(t, {}).get(sts)
             if st is None:
                 st = parse_num(sts) if sts else 0
@@ -149,14 +150,14 @@ def parse_pt_csv(text, pt_offset=PT_OFFSET):
                 off = (cur + a - 1) // a * a
             size = parse_num(sizes)
             if not size:
-                raise ValueError("не вказано розмір")
+                raise ValueError(_T("не вказано розмір"))
             fl = 0
             for f in filter(None, (x.strip() for x in flags.split(":"))):
                 if f not in FLAGS:
-                    raise ValueError(f"невідомий прапорець {f}")
+                    raise ValueError(_TF('невідомий прапорець {0}', f))
                 fl |= FLAGS[f]
         except (ValueError, KeyError) as e:
-            raise ValueError(f"Рядок {ln}: {e}") from None
+            raise ValueError(_TF('Рядок {0}: {1}', ln, e)) from None
         parts.append(Partition(name, t, st, off, size, fl))
         cur = off + size
     return parts
@@ -175,33 +176,33 @@ def validate(parts, flash_size=None, pt_offset=PT_OFFSET):
     names = set()
     for p in parts:
         if p.name in names:
-            out.append(("err", f"Назва «{p.name}» повторюється"))
+            out.append(("err", _TF('Назва «{0}» повторюється', p.name)))
         names.add(p.name)
         if len(p.name.encode()) > 16:
-            out.append(("err", f"«{p.name}»: назва довша за 16 байт"))
+            out.append(("err", _TF('«{0}»: назва довша за 16 байт', p.name)))
         a = ALIGN.get(p.type, 0x1000)
         if p.offset % a:
-            out.append(("err", f"«{p.name}»: зсув 0x{p.offset:x} не вирівняний на 0x{a:x}"))
+            out.append(("err", _TF('«{0}»: зсув 0x{1:x} не вирівняний на 0x{2:x}', p.name, p.offset, a)))
         if p.type == 0x00 and p.size % 0x1000:
-            out.append(("warn", f"«{p.name}»: розмір app бажано кратний 4K"))
+            out.append(("warn", _TF('«{0}»: розмір app бажано кратний 4K', p.name)))
         if p.offset < pt_offset + 0x1000 and p.type not in (0x02, 0x03):
-            out.append(("err", f"«{p.name}» перекриває бутлоадер / таблицю розділів (до 0x{pt_offset + 0x1000:x})"))
+            out.append(("err", _TF('«{0}» перекриває бутлоадер / таблицю розділів (до 0x{1:x})', p.name, pt_offset + 0x1000)))
         if flash_size and p.end > flash_size:
-            out.append(("err", f"«{p.name}» виходить за межі flash ({fmt_size(flash_size)})"))
+            out.append(("err", _TF('«{0}» виходить за межі flash ({1})', p.name, fmt_size(flash_size))))
     srt = sorted(parts, key=lambda p: p.offset)
     for a, b in zip(srt, srt[1:]):
         if b.offset < a.end:
-            out.append(("err", f"«{a.name}» і «{b.name}» перекриваються"))
+            out.append(("err", _TF('«{0}» і «{1}» перекриваються', a.name, b.name)))
     apps = [p for p in parts if p.type == 0x00]
     if not apps:
-        out.append(("err", "Немає жодного app-розділу"))
+        out.append(("err", _T("Немає жодного app-розділу")))
     otas = [p for p in apps if 0x10 <= p.subtype <= 0x1F]
     if otas and not any(p.type == 0x01 and p.subtype == 0x00 for p in parts):
-        out.append(("err", "Є OTA-розділи, але немає розділу otadata (data, ota)"))
+        out.append(("err", _T("Є OTA-розділи, але немає розділу otadata (data, ota)")))
     if not any(p.type == 0x01 and p.subtype == 0x02 for p in parts):
-        out.append(("warn", "Немає розділу nvs — Wi-Fi/BLE і Preferences не працюватимуть"))
+        out.append(("warn", _T("Немає розділу nvs — Wi-Fi/BLE і Preferences не працюватимуть")))
     if not out:
-        out.append(("ok", "Таблиця коректна"))
+        out.append(("ok", _T("Таблиця коректна")))
     return out
 
 
@@ -237,7 +238,7 @@ class NvsEntry:
         v = self.value
         if isinstance(v, (bytes, bytearray)):
             txt = v.hex(" ")
-            return (txt[:180] + f" … ({len(v)} Б)") if len(v) > 60 else txt
+            return (txt[:180] + _TF(' … ({0} Б)', len(v))) if len(v) > 60 else txt
         return str(v)
 
 
@@ -388,15 +389,15 @@ def efuse_warnings(groups):
                     on = bin(int(v.split()[0], 0)).count("1") % 2 == 1
                 except ValueError:
                     continue
-            out.append(("warn" if on else "ok", "Шифрування flash УВІМКНЕНО" if on else "Шифрування flash вимкнено"))
+            out.append(("warn" if on else "ok", _T("Шифрування flash УВІМКНЕНО") if on else _T("Шифрування flash вимкнено")))
     for k in ("SECURE_BOOT_EN", "ABS_DONE_0", "ABS_DONE_1"):
         if flat.get(k) == "True":
-            out.append(("warn", f"Secure Boot увімкнено ({k})"))
+            out.append(("warn", _TF('Secure Boot увімкнено ({0})', k)))
     for k in ("JTAG_DISABLE", "DIS_PAD_JTAG"):
         if flat.get(k) == "True":
-            out.append(("info", f"JTAG вимкнено назавжди ({k})"))
+            out.append(("info", _TF('JTAG вимкнено назавжди ({0})', k)))
     if flat.get("DIS_DOWNLOAD_MODE") == "True":
-        out.append(("err", "Режим завантаження (UART-загрузчик) вимкнено назавжди"))
+        out.append(("err", _T("Режим завантаження (UART-загрузчик) вимкнено назавжди")))
     return out
 
 
@@ -453,7 +454,7 @@ def _machine_of(elf_path):
     with open(elf_path, "rb") as f:
         head = f.read(20)
     if head[:4] != b"\x7fELF":
-        raise ValueError("Файл програми не ELF")
+        raise ValueError(_T("Файл програми не ELF"))
     return struct.unpack_from("<H", head, 18)[0]
 
 
@@ -469,7 +470,7 @@ def decode_coredump(raw, app_elf=None, machine=None):
     from esp_coredump.corefile.elf import ESPCoreDumpElfFile, EspTaskStatus
     from esp_coredump.corefile.loader import ESPCoreDumpFileLoader
     if is_empty_flash(raw):
-        raise ValueError("Розділ coredump порожній — після останнього прошивання падінь із дампом не було")
+        raise ValueError(_T("Розділ coredump порожній — після останнього прошивання падінь із дампом не було"))
     em = machine or (_machine_of(app_elf) if app_elf else None)
     with tempfile.NamedTemporaryFile("wb", suffix=".bin", delete=False) as f:
         f.write(raw)
@@ -499,7 +500,7 @@ def decode_coredump(raw, app_elf=None, machine=None):
             if n.type == ESPCoreDumpElfFile.PT_ESP_TASK_INFO:
                 ti = EspTaskStatus.parse(n.desc)
                 names[ti.task_tcb_addr] = ti.task_name.split(b"\x00")[0].decode("utf-8", "replace")
-                statuses[ti.task_tcb_addr] = {0: "", 1: "TCB пошкоджено", 2: "стек пошкоджено"}.get(ti.task_flags, "")
+                statuses[ti.task_tcb_addr] = {0: "", 1: _T("TCB пошкоджено"), 2: _T("стек пошкоджено")}.get(ti.task_flags, "")
             elif n.type == ESPCoreDumpElfFile.PT_ESP_EXTRA_INFO:
                 words = struct.unpack(f"<{len(n.desc) // 4}I", n.desc[:len(n.desc) // 4 * 4])
                 crashed = words[0] if words else None

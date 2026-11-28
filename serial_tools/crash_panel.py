@@ -1,4 +1,5 @@
 """Вкладка «Збої» Serial-монітора: список падінь, розшифрований бектрейс, вибір ELF, вставка логу вручну."""
+from core.i18n import _T, _TF
 import os
 import threading
 import time
@@ -40,39 +41,39 @@ class CrashPanel(QWidget):
         lay.setContentsMargins(0, 6, 0, 0)
         lay.setSpacing(8)
         top = QHBoxLayout()
-        top.addWidget(QLabel("ELF прошивки:"))
+        top.addWidget(QLabel(_T("ELF прошивки:")))
         self.elf = EditableComboBox()
-        self.elf.setPlaceholderText("firmware.elf / project.elf / *.ino.elf — щоб бачити функції й рядки коду")
+        self.elf.setPlaceholderText(_T("firmware.elf / project.elf / *.ino.elf — щоб бачити функції й рядки коду"))
         recent = [p for p in settings.get("serial_elf_recent") or [] if p]
         self.elf.addItems(recent)
         self.elf.setText(settings.get("serial_elf") or "")
         self.elf.setMinimumWidth(420)
         top.addWidget(self.elf, 1)
-        b = PushButton("📂 Обрати…")
+        b = PushButton(_T("📂 Обрати…"))
         b.clicked.connect(self._pick)
         top.addWidget(b)
-        b = PushButton("🔍 Знайти")
-        b.setToolTip("Шукати ELF поруч із прошивкою, обраною на сторінках ESP32 / STM32")
+        b = PushButton(_T("🔍 Знайти"))
+        b.setToolTip(_T("Шукати ELF поруч із прошивкою, обраною на сторінках ESP32 / STM32"))
         b.clicked.connect(self._auto_find)
         top.addWidget(b)
-        self.chip = Chip("ELF не обрано", "dim")
+        self.chip = Chip(_T("ELF не обрано"), "dim")
         top.addWidget(self.chip)
         lay.addLayout(top)
         bar = QHBoxLayout()
-        self.chk_term = CheckBox("Показувати розшифровку в терміналі")
+        self.chk_term = CheckBox(_T("Показувати розшифровку в терміналі"))
         self.chk_term.setChecked(bool(settings.get("serial_crash_decode")))
         self.chk_term.toggled.connect(lambda v: settings.put(serial_crash_decode=v))
         bar.addWidget(self.chk_term)
         bar.addStretch(1)
-        b = PushButton("📋 Вставити лог…")
-        b.setToolTip("Розшифрувати падіння зі скопійованого тексту (наприклад, з чужого логу)")
+        b = PushButton(_T("📋 Вставити лог…"))
+        b.setToolTip(_T("Розшифрувати падіння зі скопійованого тексту (наприклад, з чужого логу)"))
         b.clicked.connect(self._paste)
         bar.addWidget(b)
-        b = PushButton("🧾 Копіювати звіт")
-        b.setToolTip("Markdown: причина, бектрейс, лог — для issue / чату")
+        b = PushButton(_T("🧾 Копіювати звіт"))
+        b.setToolTip(_T("Markdown: причина, бектрейс, лог — для issue / чату"))
         b.clicked.connect(self._copy)
         bar.addWidget(b)
-        b = PushButton("🧹 Очистити")
+        b = PushButton(_T("🧹 Очистити"))
         b.clicked.connect(self.clear)
         bar.addWidget(b)
         lay.addLayout(bar)
@@ -84,8 +85,8 @@ class CrashPanel(QWidget):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        self.title = QLabel("Падінь не виявлено. Коли плата впаде (Guru Meditation, abort, watchdog, HardFault…) — "
-                            "звіт з'явиться тут автоматично.")
+        self.title = QLabel(_T("Падінь не виявлено. Коли плата впаде (Guru Meditation, abort, watchdog, HardFault…) — "
+                            "звіт з'явиться тут автоматично."))
         self.title.setWordWrap(True)
         self.title.setStyleSheet("font-weight: 600; font-size: 14px;")
         rl.addWidget(self.title)
@@ -94,7 +95,7 @@ class CrashPanel(QWidget):
         self.expl.setStyleSheet("color: gray;")
         rl.addWidget(self.expl)
         self.frames = QTableWidget(0, 5)
-        self.frames.setHorizontalHeaderLabels(["#", "Адреса", "Функція", "Файл : рядок", "Тип"])
+        self.frames.setHorizontalHeaderLabels(["#", _T("Адреса"), _T("Функція"), _T("Файл : рядок"), _T("Тип")])
         self.frames.verticalHeader().setVisible(False)
         self.frames.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.frames.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -125,7 +126,7 @@ class CrashPanel(QWidget):
     # ------------------------------ ELF ------------------------------
     def _pick(self):
         start = os.path.dirname(self.elf.text().strip()) if self.elf.text().strip() else ""
-        p, _ = QFileDialog.getOpenFileName(self, "ELF-файл прошивки", start, "ELF (*.elf *.out *.axf);;Усі файли (*)")
+        p, _ = QFileDialog.getOpenFileName(self, _T("ELF-файл прошивки"), start, _T("ELF (*.elf *.out *.axf);;Усі файли (*)"))
         if p:
             self.set_elf(p)
 
@@ -141,24 +142,24 @@ class CrashPanel(QWidget):
             if e:
                 self.set_elf(e)
                 return
-        QMessageBox.information(self, "ELF", "Поруч із прошивками зі сторінок ESP32/STM32 ELF-файл не знайдено.\n\n"
+        QMessageBox.information(self, "ELF", _T("Поруч із прошивками зі сторінок ESP32/STM32 ELF-файл не знайдено.\n\n"
                                              "PlatformIO: .pio/build/<env>/firmware.elf\nESP-IDF: build/<проєкт>.elf\n"
                                              "Arduino IDE 2: Sketch → Export compiled binary → build/…/*.ino.elf\n"
-                                             "STM32CubeIDE: Debug/<проєкт>.elf")
+                                             "STM32CubeIDE: Debug/<проєкт>.elf"))
 
     def _load_sym(self):
         path = self.elf.text().strip()
         if not path:
             self.sym = None
-            self.chip.set("ELF не обрано", "dim")
+            self.chip.set(_T("ELF не обрано"), "dim")
             return
         if not os.path.isfile(path):
-            self.chip.set("файл не знайдено", "bad")
+            self.chip.set(_T("файл не знайдено"), "bad")
             return
         if self.sym and self.sym.path == path and self.sym.mtime == os.path.getmtime(path):
             return
         self._sym_loading = True
-        self.chip.set("◌ читаю ELF…", "warn")
+        self.chip.set(_T("◌ читаю ELF…"), "warn")
 
         def work():
             try:
@@ -172,7 +173,7 @@ class CrashPanel(QWidget):
         self._sym_loading = False
         if err:
             self.sym = None
-            self.chip.set("помилка ELF", "bad")
+            self.chip.set(_T("помилка ELF"), "bad")
             self.chip.setToolTip(err)
             return
         old = self.sym
@@ -183,11 +184,10 @@ class CrashPanel(QWidget):
         recent = [p for p in settings.get("serial_elf_recent") or [] if p != path]
         recent.insert(0, path)
         settings.put(serial_elf=path, serial_elf_recent=recent[:10])
-        tool = os.path.basename(sym.tool) if sym.tool else "вбудований розбір DWARF"
-        dw = "" if sym.has_dwarf else " · ⚠ без налагоджувальної інформації (лише функції)"
-        self.chip.set(f"✓ {sym.machine} · {sym.n_funcs} функцій", "ok")
-        self.chip.setToolTip(f"{path}\nСимволізатор: {tool}{dw}\nЗмінено: "
-                             f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(sym.mtime))}")
+        tool = os.path.basename(sym.tool) if sym.tool else _T("вбудований розбір DWARF")
+        dw = "" if sym.has_dwarf else _T(" · ⚠ без налагоджувальної інформації (лише функції)")
+        self.chip.set(_TF('✓ {0} · {1} функцій', sym.machine, sym.n_funcs), "ok")
+        self.chip.setToolTip(_TF('{0}\nСимволізатор: {1}{2}\nЗмінено: {3}', path, tool, dw, time.strftime('%Y-%m-%d %H:%M', time.localtime(sym.mtime))))
         # перерозшифрувати те, що вже є
         for r in self.reports:
             self._decode(r)
@@ -239,7 +239,7 @@ class CrashPanel(QWidget):
 
     def _on_decoded(self, rep, err):
         if err:
-            rep.note = f"Помилка розшифровки: {err}"
+            rep.note = _TF('Помилка розшифровки: {0}', err)
         i = self.reports.index(rep) if rep in self.reports else -1
         if i >= 0 and i == self.list.currentRow():
             self._show(i)
@@ -256,7 +256,7 @@ class CrashPanel(QWidget):
         if rep.note:
             ex = (ex + "\n" if ex else "") + "⚠ " + rep.note
         if not rep.decoded:
-            ex += ("\n" if ex else "") + ("ℹ️ Оберіть ELF-файл цієї прошивки, щоб побачити функції й рядки коду."
+            ex += ("\n" if ex else "") + (_T("ℹ️ Оберіть ELF-файл цієї прошивки, щоб побачити функції й рядки коду.")
                                           if self.sym is None else "")
         self.expl.setText(ex)
         self.frames.setRowCount(len(rep.frames))
@@ -288,7 +288,7 @@ class CrashPanel(QWidget):
         if f and os.path.isfile(f):
             QDesktopServices.openUrl(QUrl.fromLocalFile(f))
         elif f:
-            QMessageBox.information(self, "Джерело", f"Файл не знайдено на цьому комп'ютері:\n{f}")
+            QMessageBox.information(self, _T("Джерело"), _TF("Файл не знайдено на цьому комп'ютері:\n{0}", f))
 
     def _frame_menu(self, pos):
         rep = self._current()
@@ -297,10 +297,10 @@ class CrashPanel(QWidget):
             return
         fr = rep.frames[row]
         m = QMenu(self)
-        m.addAction("📋 Копіювати рядок", lambda: copy_text(format_frame(row, fr)))
+        m.addAction(_T("📋 Копіювати рядок"), lambda: copy_text(format_frame(row, fr)))
         if fr.get("file"):
-            m.addAction("📋 Копіювати шлях:рядок", lambda: copy_text(f"{fr['file']}:{fr.get('line') or ''}"))
-            m.addAction("📂 Відкрити файл", lambda: self._open_src(row, 0))
+            m.addAction(_T("📋 Копіювати шлях:рядок"), lambda: copy_text(f"{fr['file']}:{fr.get('line') or ''}"))
+            m.addAction(_T("📂 Відкрити файл"), lambda: self._open_src(row, 0))
         m.exec(self.frames.viewport().mapToGlobal(pos))
 
     def _copy(self):
@@ -310,10 +310,10 @@ class CrashPanel(QWidget):
 
     def _paste(self):
         dlg = QDialog(self)
-        dlg.setWindowTitle("Розшифрувати лог падіння")
+        dlg.setWindowTitle(_T("Розшифрувати лог падіння"))
         dlg.resize(760, 480)
         l = QVBoxLayout(dlg)
-        l.addWidget(QLabel("Вставте текст падіння (Guru Meditation / Backtrace / Exception / HardFault з адресами):"))
+        l.addWidget(QLabel(_T("Вставте текст падіння (Guru Meditation / Backtrace / Exception / HardFault з адресами):")))
         ed = QPlainTextEdit()
         ed.setFont(mono_font(9))
         l.addWidget(ed, 1)
@@ -337,7 +337,7 @@ class CrashPanel(QWidget):
         if r:
             found.append(r)
         if not found:      # без відомих маркерів — усе як один звіт
-            rep = CrashReport(now, "Вставлений лог", lines[0])
+            rep = CrashReport(now, _T("Вставлений лог"), lines[0])
             rep.lines = lines
             found = [rep]
         for rep in found:
@@ -348,6 +348,6 @@ class CrashPanel(QWidget):
         self.list.clear()
         self.frames.setRowCount(0)
         self.raw.clear()
-        self.title.setText("Падінь не виявлено.")
+        self.title.setText(_T("Падінь не виявлено."))
         self.expl.setText("")
         self.count_changed.emit(0)

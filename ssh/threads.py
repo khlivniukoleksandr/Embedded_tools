@@ -1,3 +1,4 @@
+from core.i18n import _T, _TF
 import os
 import re
 import sys
@@ -56,7 +57,7 @@ def is_connection_error(exc: Exception) -> bool:
     markers = (
         "socket is closed", "server connection dropped", "connection reset",
         "broken pipe", "transport is not active", "ssh connection is not active",
-        "no existing session", "connection lost", "ssh-транспорт закрито",
+        "no existing session", "connection lost", _T("ssh-транспорт закрито"),
         "ssh transport став неактивним", "timeout openning channel",
     )
     if any(m in text for m in markers):
@@ -219,7 +220,7 @@ class ConnectionMonitorThread(QThread):
                 if fails >= self.FAIL_LIMIT or "неактивним" in str(e):
                     if not self._lost_emitted:
                         self._lost_emitted = True
-                        self.connection_lost.emit(str(e) or "Немає відповіді від сервера")
+                        self.connection_lost.emit(str(e) or _T("Немає відповіді від сервера"))
                     break
             if new_state != state:
                 state = new_state
@@ -282,7 +283,7 @@ class TransferThread(QThread):
     def _progress_callback(self, base_done, total, filename):
         def callback(transferred, file_total):
             if self._stop_requested:
-                raise RuntimeError("Передачу скасовано користувачем")
+                raise RuntimeError(_T("Передачу скасовано користувачем"))
 
             done = base_done + transferred
             now = time.monotonic()
@@ -326,7 +327,7 @@ class TransferThread(QThread):
                     )
 
                 self.progress_signal.emit(total, total, 0, filename)
-                self.finished_signal.emit(True, f"Успішно: {filename}")
+                self.finished_signal.emit(True, _TF('Успішно: {0}', filename))
                 return
 
             if self.mode == "upload_dir":
@@ -338,7 +339,7 @@ class TransferThread(QThread):
 
                 for local_file, size in files:
                     if self._stop_requested:
-                        raise RuntimeError("Передачу скасовано користувачем")
+                        raise RuntimeError(_T("Передачу скасовано користувачем"))
 
                     rel = os.path.relpath(local_file, self.local_path)
                     remote_file = self.remote_path.rstrip("/") + "/" + rel.replace(os.sep, "/")
@@ -360,19 +361,19 @@ class TransferThread(QThread):
 
                 self.progress_signal.emit(total, total, 0, os.path.basename(self.local_path))
                 self.finished_signal.emit(
-                    True, f"Папку завантажено: {os.path.basename(self.local_path)}"
+                    True, _TF('Папку завантажено: {0}', os.path.basename(self.local_path))
                 )
                 return
 
             if self.mode == "download_dir":
                 import stat as _stat
-                self.log_signal.emit("[СИСТЕМА] Аналіз віддаленої папки…")
+                self.log_signal.emit(_T("[СИСТЕМА] Аналіз віддаленої папки…"))
                 dirs, files = [""], []
                 stack = [""]
                 base = self.remote_path.rstrip("/")
                 while stack:
                     if self._stop_requested:
-                        raise RuntimeError("Передачу скасовано користувачем")
+                        raise RuntimeError(_T("Передачу скасовано користувачем"))
                     rel = stack.pop()
                     cur = base + ("/" + rel if rel else "")
                     for attr in sftp.listdir_attr(cur):
@@ -394,7 +395,7 @@ class TransferThread(QThread):
 
                 for rel_file, size in files:
                     if self._stop_requested:
-                        raise RuntimeError("Передачу скасовано користувачем")
+                        raise RuntimeError(_T("Передачу скасовано користувачем"))
                     local_file = os.path.join(self.local_path, *[_safe_local_name(p) for p in rel_file.split("/")])
                     sftp.get(base + "/" + rel_file, local_file,
                              callback=self._progress_callback(done, total, rel_file))
@@ -402,16 +403,16 @@ class TransferThread(QThread):
 
                 self.progress_signal.emit(total, total, 0, os.path.basename(base))
                 self.finished_signal.emit(
-                    True, f"Папку скачано: {os.path.basename(base)} ({len(files)} файлів)")
+                    True, _TF('Папку скачано: {0} ({1} файлів)', os.path.basename(base), len(files)))
                 return
 
-            raise ValueError(f"Невідомий режим передачі: {self.mode}")
+            raise ValueError(_TF('Невідомий режим передачі: {0}', self.mode))
 
         except Exception as e:
             msg = str(e)
             if is_connection_error(e):
                 self.connection_lost.emit(msg)
-            self.finished_signal.emit(False, f"[ПОМИЛКА] {msg}")
+            self.finished_signal.emit(False, _TF('[ПОМИЛКА] {0}', msg))
         finally:
             if sftp:
                 try:
@@ -581,7 +582,7 @@ class TerminalSessionThread(QThread):
 
             while not self._stop_requested:
                 if transport is None or not transport.is_active():
-                    raise ConnectionError("SSH-транспорт закрито (з'єднання втрачено)")
+                    raise ConnectionError(_T("SSH-транспорт закрито (з'єднання втрачено)"))
                 got = False
                 if self._swallow and time.time() > self._swallow_deadline:
                     self._swallow = False      # не bash / немає PROMPT_COMMAND — не блокуємо вивід
@@ -612,7 +613,7 @@ class TerminalSessionThread(QThread):
             if is_connection_error(e):
                 self.connection_lost.emit(str(e))
             else:
-                self.output_bytes.emit(f"\r\n[ПОМИЛКА ТЕРМІНАЛУ] {e}\r\n".encode("utf-8"))
+                self.output_bytes.emit(_TF('\r\n[ПОМИЛКА ТЕРМІНАЛУ] {0}\r\n', e).encode("utf-8"))
         finally:
             self.finished_signal.emit()
 
@@ -656,7 +657,7 @@ class ScriptRunnerThread(QThread):
 
             while not self._stop_requested:
                 if transport is None or not transport.is_active():
-                    raise ConnectionError("SSH-транспорт закрито (з'єднання втрачено)")
+                    raise ConnectionError(_T("SSH-транспорт закрито (з'єднання втрачено)"))
 
                 if channel.exit_status_ready() and not channel.recv_ready() and not channel.recv_stderr_ready():
                     break
@@ -677,7 +678,7 @@ class ScriptRunnerThread(QThread):
                     self.msleep(25)
 
             if self._stop_requested:
-                self.log_signal.emit("\n[СИСТЕМА] Виконання скрипта перервано користувачем.")
+                self.log_signal.emit(_T("\n[СИСТЕМА] Виконання скрипта перервано користувачем."))
                 self.finished_signal.emit(-2)
                 return
 
@@ -691,7 +692,7 @@ class ScriptRunnerThread(QThread):
             msg = str(e)
             if is_connection_error(e):
                 self.connection_lost.emit(msg)
-            self.log_signal.emit(f"[ПОМИЛКА ВИКОНАННЯ]: {msg}")
+            self.log_signal.emit(_TF('[ПОМИЛКА ВИКОНАННЯ]: {0}', msg))
             self.finished_signal.emit(-1)
 
 
@@ -715,7 +716,7 @@ class RemoteMoveThread(QThread):
                 try:
                     try:
                         sftp.stat(dst)
-                        results.append((src, dst, "exists", "Призначення вже існує"))
+                        results.append((src, dst, "exists", _T("Призначення вже існує")))
                         continue
                     except IOError:
                         pass
@@ -737,7 +738,7 @@ class RemoteMoveThread(QThread):
                     elif "ermission" in err:
                         results.append((src, dst, "perm", err))
                     else:
-                        results.append((src, dst, "error", err or f"mv код {code}"))
+                        results.append((src, dst, "error", err or _TF('mv код {0}', code)))
                 except Exception as e:
                     if is_connection_error(e):
                         raise

@@ -4,6 +4,7 @@ SimWorker — «віртуальний порт» для Serial-монітора
 SimServer — віддає потік назовні: TCP-сервер, UDP або псевдотермінал (Linux/macOS: /dev/pts/N), щоб
 підключити будь-яку іншу програму (Mission Planner, QGroundControl, свій скрипт, Betaflight Configurator…).
 """
+from core.i18n import _T, _TF
 import os
 import queue
 import random
@@ -17,8 +18,8 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from .generators import BY_KEY
 
-OUT_MODES = {"monitor": "Лише в Serial-монітор", "tcpserver": "TCP-сервер (інші програми підключаються)",
-             "udp": "UDP (надсилати на адресу)", "pty": "Віртуальний COM-порт (pty, Linux/macOS)"}
+OUT_MODES = {"monitor": _T("Лише в Serial-монітор"), "tcpserver": _T("TCP-сервер (інші програми підключаються)"),
+             "udp": _T("UDP (надсилати на адресу)"), "pty": _T("Віртуальний COM-порт (pty, Linux/macOS)")}
 
 
 def new_scenario(gen_key="kv", name=None):
@@ -83,7 +84,7 @@ class _Loop:
             try:
                 out += self.gen.tick(t)
             except Exception as e:
-                out += f"[симулятор: помилка генератора: {e}]\r\n".encode()
+                out += _TF('[симулятор: помилка генератора: {0}]\r\n', e).encode()
         out = _impair(out, self.sc)
         self.tx += len(out)
         return out, max(0.001, min(0.05, self.next - time.time()))
@@ -119,7 +120,7 @@ class SimWorker(QThread):
         try:
             self.loop = _Loop(self.sc)
         except Exception as e:
-            self.error.emit(f"Сценарій не запустився: {e}")
+            self.error.emit(_TF('Сценарій не запустився: {0}', e))
             self.closed.emit("error")
             return
         self.ser = True
@@ -173,7 +174,7 @@ class SimServer(QThread):
         try:
             loop = _Loop(self.sc)
         except Exception as e:
-            self.status.emit(f"Помилка генератора: {e}", "err")
+            self.status.emit(_TF('Помилка генератора: {0}', e), "err")
             return
         mode = self.sc.get("out")
         try:
@@ -184,10 +185,10 @@ class SimServer(QThread):
             elif mode == "pty":
                 self._pty(loop)
             else:
-                self.status.emit("Цей сценарій запускається з Serial-монітора (режим «🧪 Симулятор»)", "warn")
+                self.status.emit(_T("Цей сценарій запускається з Serial-монітора (режим «🧪 Симулятор»)"), "warn")
         except OSError as e:
-            self.status.emit(f"Помилка: {e}", "err")
-        self.status.emit("Зупинено", "dim")
+            self.status.emit(_TF('Помилка: {0}', e), "err")
+        self.status.emit(_T("Зупинено"), "dim")
 
     def _emit(self, loop, clients, last):
         now = time.time()
@@ -202,7 +203,7 @@ class SimServer(QThread):
         srv.listen(8)
         srv.setblocking(False)
         self.endpoint = f"tcp://127.0.0.1:{self.sc['port']}"
-        self.status.emit(f"TCP-сервер слухає порт {self.sc['port']} — підключайтесь до {self._ips()}:{self.sc['port']}", "ok")
+        self.status.emit(_TF('TCP-сервер слухає порт {0} — підключайтесь до {1}:{2}', self.sc['port'], self._ips(), self.sc['port']), "ok")
         clients = []
         last = [0]
         while not self._stop:
@@ -210,7 +211,7 @@ class SimServer(QThread):
                 c, addr = srv.accept()
                 c.setblocking(False)
                 clients.append(c)
-                self.status.emit(f"Підключився {addr[0]}:{addr[1]} (клієнтів: {len(clients)})", "ok")
+                self.status.emit(_TF('Підключився {0}:{1} (клієнтів: {2})', addr[0], addr[1], len(clients)), "ok")
             except BlockingIOError:
                 pass
             for c in list(clients):
@@ -246,7 +247,7 @@ class SimServer(QThread):
         s.setblocking(False)
         dest = (self.sc.get("host") or "127.0.0.1", int(self.sc.get("port") or 14550))
         self.endpoint = f"udp://{dest[0]}:{dest[1]}"
-        self.status.emit(f"UDP → {dest[0]}:{dest[1]} (відповіді приймаю на порт {s.getsockname()[1]})", "ok")
+        self.status.emit(_TF('UDP → {0}:{1} (відповіді приймаю на порт {2})', dest[0], dest[1], s.getsockname()[1]), "ok")
         last = [0]
         while not self._stop:
             try:
@@ -269,8 +270,8 @@ class SimServer(QThread):
 
     def _pty(self, loop):
         if os.name == "nt":
-            self.status.emit("На Windows віртуальні COM-порти створює com0com (пара COMx↔COMy). Оберіть TCP-сервер "
-                             "або встановіть com0com і використайте «hub4com».", "err")
+            self.status.emit(_T("На Windows віртуальні COM-порти створює com0com (пара COMx↔COMy). Оберіть TCP-сервер "
+                             "або встановіть com0com і використайте «hub4com»."), "err")
             return
         import tty
         master, slave = os.openpty()
@@ -286,8 +287,8 @@ class SimServer(QThread):
         except OSError:
             link = ""
         self.endpoint = name
-        self.status.emit(f"Віртуальний порт: {name}" + (f" (постійне посилання {link})" if link else "") +
-                         " — відкрийте його в будь-якій програмі", "ok")
+        self.status.emit(_TF('Віртуальний порт: {0}', name) + (_TF(' (постійне посилання {0})', link) if link else "") +
+                         _T(" — відкрийте його в будь-якій програмі"), "ok")
         last = [0]
         while not self._stop:
             r, _, _ = select.select([master], [], [], 0)

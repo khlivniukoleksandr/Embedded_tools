@@ -1,4 +1,5 @@
 """Редактор власних протоколів: опис формату + перевірка на вставлених байтах."""
+from core.i18n import _T, _TF
 import copy
 import json
 
@@ -11,11 +12,11 @@ from qfluentwidgets import ComboBox, LineEdit, PushButton
 
 from core.app_settings import settings
 from core.ui import mono_font
-from .custom import FIELD_TYPES, checksum_names, new_spec, test_parse
+from .custom import FIELD_TYPES, NO_CRC, checksum_names, new_spec, test_parse
 
-COLS = ["Назва", "Тип", "Зсув", "N / біт", "Масштаб", "+ Зсув", "Од.", "Для типу", "Порядок"]
+COLS = [_T("Назва"), _T("Тип"), _T("Зсув"), _T("N / біт"), _T("Масштаб"), _T("+ Зсув"), _T("Од."), _T("Для типу"), _T("Порядок")]
 EXAMPLES = {
-    "binary": "AA 55 04 01 85 FF E4 0C xx xx   ← вставте один або кілька кадрів у HEX (CRC можна взяти з реального потоку)",
+    "binary": _T("AA 55 04 01 85 FF E4 0C xx xx   ← вставте один або кілька кадрів у HEX (CRC можна взяти з реального потоку)"),
     "text": "T=21.5;H=40",
 }
 
@@ -30,7 +31,7 @@ def _spin(lo, hi, val):
 class CustomProtocolsDialog(QDialog):
     def __init__(self, parent=None, current=None):
         super().__init__(parent)
-        self.setWindowTitle("🛠 Власні протоколи")
+        self.setWindowTitle(_T("🛠 Власні протоколи"))
         self.resize(1250, 820)
         self.specs = copy.deepcopy(settings.get("serial_custom_protocols") or [])
         self.chosen = None
@@ -40,8 +41,8 @@ class CustomProtocolsDialog(QDialog):
         self.list = QListWidget()
         self.list.currentRowChanged.connect(self._select)
         left.addWidget(self.list, 1)
-        for title, fn in (("➕ Новий", self._new), ("⧉ Дублювати", self._dup), ("🗑 Видалити", self._del),
-                          ("📥 Імпорт JSON…", self._import), ("📤 Експорт JSON…", self._export)):
+        for title, fn in ((_T("➕ Новий"), self._new), (_T("⧉ Дублювати"), self._dup), (_T("🗑 Видалити"), self._del),
+                          (_T("📥 Імпорт JSON…"), self._import), (_T("📤 Експорт JSON…"), self._export)):
             b = PushButton(title)
             b.clicked.connect(fn)
             left.addWidget(b)
@@ -55,22 +56,22 @@ class CustomProtocolsDialog(QDialog):
         fl.setContentsMargins(0, 0, 0, 0)
         top = QFormLayout()
         self.e_name = LineEdit()
-        top.addRow("Назва:", self.e_name)
+        top.addRow(_T("Назва:"), self.e_name)
         row = QHBoxLayout()
         self.e_kind = ComboBox()
-        self.e_kind.addItem("Бінарний кадр", userData="binary")
-        self.e_kind.addItem("Текстовий рядок (регулярний вираз)", userData="text")
+        self.e_kind.addItem(_T("Бінарний кадр"), userData="binary")
+        self.e_kind.addItem(_T("Текстовий рядок (регулярний вираз)"), userData="text")
         self.e_kind.currentIndexChanged.connect(self._kind_changed)
         row.addWidget(self.e_kind)
-        row.addWidget(QLabel("Швидкість порту:"))
+        row.addWidget(QLabel(_T("Швидкість порту:")))
         self.e_baud = LineEdit()
         self.e_baud.setFixedWidth(110)
         row.addWidget(self.e_baud)
         row.addStretch(1)
-        top.addRow("Формат:", row)
+        top.addRow(_T("Формат:"), row)
         self.e_notes = LineEdit()
-        self.e_notes.setPlaceholderText("підказка, що показуватиметься над панеллю")
-        top.addRow("Опис:", self.e_notes)
+        self.e_notes.setPlaceholderText(_T("підказка, що показуватиметься над панеллю"))
+        top.addRow(_T("Опис:"), self.e_notes)
         fl.addLayout(top)
 
         self.kstack = QStackedWidget()
@@ -78,55 +79,55 @@ class CustomProtocolsDialog(QDialog):
         bw = QWidget()
         bl = QHBoxLayout(bw)
         bl.setContentsMargins(0, 0, 0, 0)
-        g1 = QGroupBox("Кадр")
+        g1 = QGroupBox(_T("Кадр"))
         f1 = QFormLayout(g1)
         self.e_sync = LineEdit()
-        self.e_sync.setPlaceholderText("AA 55 (порожньо — без sync)")
+        self.e_sync.setPlaceholderText(_T("AA 55 (порожньо — без sync)"))
         f1.addRow("Sync (HEX):", self.e_sync)
         self.e_endian = QComboBox()
         self.e_endian.addItem("Little-endian (STM32, ESP, x86)", "<")
-        self.e_endian.addItem("Big-endian (мережевий)", ">")
-        f1.addRow("Порядок байтів:", self.e_endian)
+        self.e_endian.addItem(_T("Big-endian (мережевий)"), ">")
+        f1.addRow(_T("Порядок байтів:"), self.e_endian)
         self.e_lenmode = QComboBox()
-        self.e_lenmode.addItem("Із поля довжини", "field")
-        self.e_lenmode.addItem("Фіксована", "fixed")
-        f1.addRow("Довжина:", self.e_lenmode)
+        self.e_lenmode.addItem(_T("Із поля довжини"), "field")
+        self.e_lenmode.addItem(_T("Фіксована"), "fixed")
+        f1.addRow(_T("Довжина:"), self.e_lenmode)
         self.e_fixed = _spin(1, 4096, 16)
-        f1.addRow("   фіксована, байт:", self.e_fixed)
+        f1.addRow(_T("   фіксована, байт:"), self.e_fixed)
         lr = QHBoxLayout()
         self.e_loff = _spin(0, 255, 2)
         self.e_lsize = _spin(1, 4, 1)
         self.e_ladd = _spin(-255, 255, 0)
-        for t, w in (("зсув", self.e_loff), ("розмір", self.e_lsize), ("загальна = поле +", self.e_ladd)):
+        for t, w in ((_T("зсув"), self.e_loff), (_T("розмір"), self.e_lsize), (_T("загальна = поле +"), self.e_ladd)):
             lr.addWidget(QLabel(t))
             lr.addWidget(w)
-        f1.addRow("   поле довжини:", lr)
+        f1.addRow(_T("   поле довжини:"), lr)
         self.e_max = _spin(4, 65535, 512)
-        f1.addRow("   максимум (захист):", self.e_max)
+        f1.addRow(_T("   максимум (захист):"), self.e_max)
         bl.addWidget(g1, 1)
-        g2 = QGroupBox("Тип повідомлення і контрольна сума")
+        g2 = QGroupBox(_T("Тип повідомлення і контрольна сума"))
         f2 = QFormLayout(g2)
         tr = QHBoxLayout()
         self.e_toff = _spin(0, 255, 3)
         self.e_tsize = _spin(0, 4, 1)
-        tr.addWidget(QLabel("зсув"))
+        tr.addWidget(QLabel(_T("зсув")))
         tr.addWidget(self.e_toff)
-        tr.addWidget(QLabel("розмір (0 — немає)"))
+        tr.addWidget(QLabel(_T("розмір (0 — немає)")))
         tr.addWidget(self.e_tsize)
-        f2.addRow("Поле типу:", tr)
+        f2.addRow(_T("Поле типу:"), tr)
         self.e_tnames = QPlainTextEdit()
         self.e_tnames.setPlaceholderText("1=TELEMETRY\n2=STATUS\n0x10=GPS")
         self.e_tnames.setMaximumHeight(70)
-        f2.addRow("Назви типів:", self.e_tnames)
+        f2.addRow(_T("Назви типів:"), self.e_tnames)
         self.e_crc = ComboBox()
         self.e_crc.addItems(checksum_names())
         self.e_crc.setMaxVisibleItems(18)
-        f2.addRow("Контрольна сума:", self.e_crc)
+        f2.addRow(_T("Контрольна сума:"), self.e_crc)
         cr = QHBoxLayout()
         self.e_cfrom = _spin(0, 255, 0)
-        cr.addWidget(QLabel("рахувати з байта"))
+        cr.addWidget(QLabel(_T("рахувати з байта")))
         cr.addWidget(self.e_cfrom)
-        cr.addWidget(QLabel("до CRC; у кадрі:"))
+        cr.addWidget(QLabel(_T("до CRC; у кадрі:")))
         self.e_cend = QComboBox()
         self.e_cend.addItem("LE", "<")
         self.e_cend.addItem("BE", ">")
@@ -141,20 +142,20 @@ class CustomProtocolsDialog(QDialog):
         self.e_regex = LineEdit()
         self.e_regex.setPlaceholderText(r"T=(?P<temp>[-\d.]+);H=(?P<hum>[\d.]+)")
         self.e_regex.setFont(mono_font(10))
-        tl.addRow("Регулярний вираз:", self.e_regex)
+        tl.addRow(_T("Регулярний вираз:"), self.e_regex)
         self.e_ttype = LineEdit()
         self.e_ttype.setPlaceholderText("LINE")
-        tl.addRow("Назва повідомлення:", self.e_ttype)
-        tl.addRow("", QLabel("Кожна іменована група (?P<назва>…) стає полем. У таблиці нижче можна задати масштаб "
-                             "і одиниці для полів з тими ж назвами (тип/зсув ігноруються)."))
+        tl.addRow(_T("Назва повідомлення:"), self.e_ttype)
+        tl.addRow("", QLabel(_T("Кожна іменована група (?P<назва>…) стає полем. У таблиці нижче можна задати масштаб "
+                             "і одиниці для полів з тими ж назвами (тип/зсув ігноруються).")))
         self.kstack.addWidget(tw)
         fl.addWidget(self.kstack)
 
         fb = QHBoxLayout()
-        fb.addWidget(QLabel("<b>Поля</b>  (зсув від початку кадру, від'ємний — від кінця; N — довжина для char/bytes "
-                            "або номер біта для bits)"))
+        fb.addWidget(QLabel(_T("<b>Поля</b>  (зсув від початку кадру, від'ємний — від кінця; N — довжина для char/bytes "
+                            "або номер біта для bits)")))
         fb.addStretch(1)
-        for t, fn in (("➕ Поле", self._add_field), ("➖", self._del_field)):
+        for t, fn in ((_T("➕ Поле"), self._add_field), ("➖", self._del_field)):
             b = PushButton(t)
             b.clicked.connect(fn)
             fb.addWidget(b)
@@ -166,14 +167,14 @@ class CustomProtocolsDialog(QDialog):
         self.ft.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         fl.addWidget(self.ft, 2)
 
-        tg = QGroupBox("Перевірка на прикладі")
+        tg = QGroupBox(_T("Перевірка на прикладі"))
         tgl = QVBoxLayout(tg)
         self.sample = QPlainTextEdit()
         self.sample.setFont(mono_font(9.5))
         self.sample.setMaximumHeight(70)
         tgl.addWidget(self.sample)
         tb = QHBoxLayout()
-        b = PushButton("▶ Розібрати")
+        b = PushButton(_T("▶ Розібрати"))
         b.clicked.connect(self._test)
         tb.addWidget(b)
         self.test_out = QLabel("")
@@ -184,7 +185,7 @@ class CustomProtocolsDialog(QDialog):
         tgl.addLayout(tb)
         fl.addWidget(tg, 1)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QDialogButtonBox.StandardButton.Save).setText("Зберегти й використати")
+        bb.button(QDialogButtonBox.StandardButton.Save).setText(_T("Зберегти й використати"))
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self.reject)
         fl.addWidget(bb)
@@ -209,7 +210,7 @@ class CustomProtocolsDialog(QDialog):
         self.form.setEnabled(0 <= row < len(self.specs))
 
     def _new(self):
-        sp = new_spec(f"Протокол {len(self.specs) + 1}")
+        sp = new_spec(_TF('Протокол {0}', len(self.specs) + 1))
         self.specs.append(sp)
         self.list.addItem(sp["name"])
         self.list.setCurrentRow(len(self.specs) - 1)
@@ -220,7 +221,7 @@ class CustomProtocolsDialog(QDialog):
         sp = copy.deepcopy(self._collect(self.specs[self._cur]))
         import uuid
         sp["id"] = uuid.uuid4().hex[:10]
-        sp["name"] += " (копія)"
+        sp["name"] += _T(" (копія)")
         self.specs.append(sp)
         self.list.addItem(sp["name"])
         self.list.setCurrentRow(len(self.specs) - 1)
@@ -229,7 +230,7 @@ class CustomProtocolsDialog(QDialog):
         r = self._cur
         if r < 0:
             return
-        if QMessageBox.question(self, "Видалити", f"Видалити «{self.specs[r]['name']}»?") != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, _T("Видалити"), _TF('Видалити «{0}»?', self.specs[r]['name'])) != QMessageBox.StandardButton.Yes:
             return
         self._cur = -1
         self.specs.pop(r)
@@ -240,7 +241,7 @@ class CustomProtocolsDialog(QDialog):
             self.form.setEnabled(False)
 
     def _import(self):
-        p, _ = QFileDialog.getOpenFileName(self, "Опис протоколу", "", "JSON (*.json)")
+        p, _ = QFileDialog.getOpenFileName(self, _T("Опис протоколу"), "", "JSON (*.json)")
         if not p:
             return
         try:
@@ -256,13 +257,13 @@ class CustomProtocolsDialog(QDialog):
                 self.list.addItem(base["name"])
             self.list.setCurrentRow(len(self.specs) - 1)
         except Exception as e:
-            QMessageBox.warning(self, "Імпорт", f"Не вдалося прочитати: {e}")
+            QMessageBox.warning(self, _T("Імпорт"), _TF('Не вдалося прочитати: {0}', e))
 
     def _export(self):
         if self._cur < 0:
             return
         sp = self._collect(self.specs[self._cur])
-        p, _ = QFileDialog.getSaveFileName(self, "Експорт", f"{sp['name']}.json", "JSON (*.json)")
+        p, _ = QFileDialog.getSaveFileName(self, _T("Експорт"), f"{sp['name']}.json", "JSON (*.json)")
         if p:
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(sp, f, ensure_ascii=False, indent=1)
@@ -290,7 +291,7 @@ class CustomProtocolsDialog(QDialog):
         self.e_toff.setValue(int(sp.get("type_off", 0)))
         self.e_tsize.setValue(int(sp.get("type_size", 0)))
         self.e_tnames.setPlainText(sp.get("type_names", ""))
-        self.e_crc.setCurrentText(sp.get("crc") or "немає")
+        self.e_crc.setCurrentText(_T("немає") if (sp.get("crc") or "") in NO_CRC else sp["crc"])
         self.e_cfrom.setValue(int(sp.get("crc_from", 0)))
         self.e_cend.setCurrentIndex(0 if sp.get("crc_endian", "<") == "<" else 1)
         self.e_regex.setText(sp.get("regex", ""))
@@ -315,7 +316,7 @@ class CustomProtocolsDialog(QDialog):
                 self.ft.setCellWidget(r, c, cb)
             elif c == 8:
                 cb = QComboBox()
-                cb.addItem("як кадр", "")
+                cb.addItem(_T("як кадр"), "")
                 cb.addItem("LE", "<")
                 cb.addItem("BE", ">")
                 cb.setCurrentIndex({"": 0, "<": 1, ">": 2}.get(f.get("endian", ""), 0))
@@ -338,7 +339,7 @@ class CustomProtocolsDialog(QDialog):
             except (TypeError, ValueError):
                 return d
         sp.update({
-            "name": self.e_name.text().strip() or "Без назви", "kind": self.e_kind.currentData(),
+            "name": self.e_name.text().strip() or _T("Без назви"), "kind": self.e_kind.currentData(),
             "baud": num(self.e_baud.text(), 115200, int), "notes": self.e_notes.text().strip(),
             "sync": self.e_sync.text().strip(), "endian": self.e_endian.currentData(),
             "len_mode": self.e_lenmode.currentData(), "fixed_len": self.e_fixed.value(), "len_off": self.e_loff.value(),
@@ -370,10 +371,10 @@ class CustomProtocolsDialog(QDialog):
             self.test_out.setText(f"⚠ {type(e).__name__}: {e}")
             return
         lines = [f"✓ {m.type}: {m.summary}" for m in msgs[:12]]
-        lines.append(f"кадрів {d.ok}, помилок CRC {d.bad}, пропущено байт {d.skipped}"
-                     + (f", у буфері чекає {len(d.buf)} Б (неповний кадр?)" if d.buf else ""))
+        lines.append(_TF('кадрів {0}, помилок CRC {1}, пропущено байт {2}', d.ok, d.bad, d.skipped)
+                     + (_TF(', у буфері чекає {0} Б (неповний кадр?)', len(d.buf)) if d.buf else ""))
         if not msgs and d.bad:
-            lines.append("💡 Кадр знайдено, але CRC не збігся — перевірте алгоритм, діапазон «з байта» і порядок байтів CRC.")
+            lines.append(_T("💡 Кадр знайдено, але CRC не збігся — перевірте алгоритм, діапазон «з байта» і порядок байтів CRC."))
         self.test_out.setText("\n".join(lines))
 
     def _accept(self):

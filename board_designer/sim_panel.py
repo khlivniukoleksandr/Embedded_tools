@@ -1,5 +1,6 @@
 """Вкладка «▶ Симуляція» конструктора: запуск прошивки обраної плати в емуляторі, термінал UART,
 стан GPIO на схемі (світлодіоди, реле), керування входами (кнопки) для STM32/Renode."""
+from core.i18n import _T, _TF
 import os
 import re
 
@@ -15,9 +16,9 @@ from . import emulator, export, library, model
 
 LED_COLORS = {"red": "#ef4444", "yellow": "#facc15", "green": "#22c55e", "green_hb": "#22c55e", "blue": "#3b82f6",
               "white": "#f8fafc", "ir": "#a855f7"}
-ACTUATORS = {"relay1": ("#f59e0b", "РЕЛЕ ON", 0), "relay4": ("#f59e0b", "РЕЛЕ ON", 0), "buzzer": ("#f472b6", "🔊", 1),
+ACTUATORS = {"relay1": ("#f59e0b", _T("РЕЛЕ ON"), 0), "relay4": ("#f59e0b", _T("РЕЛЕ ON"), 0), "buzzer": ("#f472b6", "🔊", 1),
              "vibro": ("#f472b6", "〰 ON", 1), "mosfet": ("#f59e0b", "ON", 1), "uln2003": ("#f59e0b", "", 1)}
-INPUTS = {"button": "Кнопка", "ttp223": "Сенсорна кнопка", "pir": "PIR (рух)", "encoder": "Енкодер", "joystick": "Джойстик (SW)",
+INPUTS = {"button": _T("Кнопка"), "ttp223": _T("Сенсорна кнопка"), "pir": _T("PIR (рух)"), "encoder": _T("Енкодер"), "joystick": _T("Джойстик (SW)"),
           "hcsr04": "HC-SR04 Echo"}
 
 
@@ -44,11 +45,11 @@ class SimPanel(QWidget):
         r.addStretch(1)
         lay.addLayout(r)
         r = QHBoxLayout()
-        self.btn_install = PrimaryPushButton("⬇ Встановити емулятор")
+        self.btn_install = PrimaryPushButton(_T("⬇ Встановити емулятор"))
         self.btn_install.clicked.connect(self._install)
         r.addWidget(self.btn_install)
-        self.btn_path = PushButton("📂 Шлях…")
-        self.btn_path.setToolTip("Вказати вже встановлений емулятор (qemu-system-xtensa / qemu-system-riscv32 / renode)")
+        self.btn_path = PushButton(_T("📂 Шлях…"))
+        self.btn_path.setToolTip(_T("Вказати вже встановлений емулятор (qemu-system-xtensa / qemu-system-riscv32 / renode)"))
         self.btn_path.clicked.connect(self._pick_tool)
         r.addWidget(self.btn_path)
         r.addStretch(1)
@@ -58,31 +59,31 @@ class SimPanel(QWidget):
         lay.addWidget(self.prog)
         r = QHBoxLayout()
         self.fw = LineEdit()
-        self.fw.setPlaceholderText("прошивка: firmware.bin / .elf / .hex або папка збірки")
+        self.fw.setPlaceholderText(_T("прошивка: firmware.bin / .elf / .hex або папка збірки"))
         self.fw.editingFinished.connect(self._store_fw)
         r.addWidget(self.fw, 1)
         b = PushButton("📄")
-        b.setToolTip("Файл прошивки")
+        b.setToolTip(_T("Файл прошивки"))
         b.clicked.connect(lambda: self._pick_fw(False))
         r.addWidget(b)
         b = PushButton("📁")
-        b.setToolTip("Папка збірки (.pio/build/<env>, build/, Debug/)")
+        b.setToolTip(_T("Папка збірки (.pio/build/<env>, build/, Debug/)"))
         b.clicked.connect(lambda: self._pick_fw(True))
         r.addWidget(b)
         lay.addLayout(r)
         r = QHBoxLayout()
-        self.btn_run = PrimaryPushButton("▶ Запустити")
+        self.btn_run = PrimaryPushButton(_T("▶ Запустити"))
         self.btn_run.clicked.connect(self.start)
         r.addWidget(self.btn_run)
-        self.btn_stop = PushButton("⏹ Стоп")
+        self.btn_stop = PushButton(_T("⏹ Стоп"))
         self.btn_stop.clicked.connect(self.stop)
         r.addWidget(self.btn_stop)
         self.btn_restart = PushButton("🔄")
-        self.btn_restart.setToolTip("Перезапустити (reset)")
+        self.btn_restart.setToolTip(_T("Перезапустити (reset)"))
         self.btn_restart.clicked.connect(lambda: (self.stop(), self.start()))
         r.addWidget(self.btn_restart)
-        self.btn_mon = PushButton("📟 У монітор")
-        self.btn_mon.setToolTip("Передати UART у Serial-монітор (графіки, протоколи, розшифровка падінь)")
+        self.btn_mon = PushButton(_T("📟 У монітор"))
+        self.btn_mon.setToolTip(_T("Передати UART у Serial-монітор (графіки, протоколи, розшифровка падінь)"))
         self.btn_mon.clicked.connect(self._to_monitor)
         r.addWidget(self.btn_mon)
         lay.addLayout(r)
@@ -108,7 +109,7 @@ class SimPanel(QWidget):
         tl.addWidget(self.term, 1)
         r = QHBoxLayout()
         self.inp = LineEdit()
-        self.inp.setPlaceholderText("надіслати в UART (Enter)")
+        self.inp.setPlaceholderText(_T("надіслати в UART (Enter)"))
         self.inp.returnPressed.connect(self._send)
         r.addWidget(self.inp, 1)
         self.eol = ComboBox()
@@ -126,24 +127,24 @@ class SimPanel(QWidget):
         self.in_hint.setStyleSheet("color: gray; font-size: 11px;")
         il.addWidget(self.in_hint)
         self.in_table = QTableWidget(0, 3)
-        self.in_table.setHorizontalHeaderLabels(["Вхід", "Пін МК", "Рівень"])
+        self.in_table.setHorizontalHeaderLabels([_T("Вхід"), _T("Пін МК"), _T("Рівень")])
         self.in_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.in_table.verticalHeader().setVisible(False)
         self.in_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         il.addWidget(self.in_table, 1)
-        self.tabs.addTab(w, "🔘 Входи")
+        self.tabs.addTab(w, _T("🔘 Входи"))
         # GPIO
         self.gpio = QTableWidget(0, 3)
-        self.gpio.setHorizontalHeaderLabels(["Пін", "Рівень", "Підключено до"])
+        self.gpio.setHorizontalHeaderLabels([_T("Пін"), _T("Рівень"), _T("Підключено до")])
         self.gpio.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.gpio.verticalHeader().setVisible(False)
         self.gpio.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabs.addTab(self.gpio, "📍 GPIO")
         self.log = LogView()
-        self.tabs.addTab(self.log, "📜 Емулятор")
+        self.tabs.addTab(self.log, _T("📜 Емулятор"))
         lay.addWidget(self.tabs, 1)
-        note = QLabel("Емулюється ядро, flash/RAM, UART, таймери, GPIO. Зовнішні датчики (I2C/SPI), Wi-Fi/BLE, АЦП — "
-                      "ні: прошивка побачить «датчик не знайдено». ESP32: стан GPIO експериментальний, входи не керуються.")
+        note = QLabel(_T("Емулюється ядро, flash/RAM, UART, таймери, GPIO. Зовнішні датчики (I2C/SPI), Wi-Fi/BLE, АЦП — "
+                      "ні: прошивка побачить «датчик не знайдено». ESP32: стан GPIO експериментальний, входи не керуються."))
         note.setWordWrap(True)
         note.setStyleSheet("color: gray; font-size: 11px;")
         lay.addWidget(note)
@@ -161,15 +162,15 @@ class SimPanel(QWidget):
         if not self.fw.hasFocus() and not running:
             self.fw.setText(t.get("firmware", ""))
         if not part:
-            self.target.setText("Додайте в проєкт плату мікроконтролера.")
+            self.target.setText(_T("Додайте в проєкт плату мікроконтролера."))
             self._buttons(False, False)
-            self.chip.set("немає плати", "dim")
+            self.chip.set(_T("немає плати"), "dim")
             return
         tgt = emulator.target_for(part)
         if not tgt:
             self.target.setText(f"<b>{part['name']}</b>: {emulator.unsupported_reason(part)}")
             self._buttons(False, False)
-            self.chip.set("не підтримується", "warn")
+            self.chip.set(_T("не підтримується"), "warn")
             return
         tool = tgt[0]
         exe = emulator.find_tool(tool)
@@ -177,7 +178,7 @@ class SimPanel(QWidget):
                             (f"<br><span style='color:gray'>{exe}</span>" if exe else ""))
         self.btn_install.setVisible(not exe)
         if not running:
-            self.chip.set("готово" if exe else "емулятор не встановлено", "ok" if exe else "warn")
+            self.chip.set(_T("готово") if exe else _T("емулятор не встановлено"), "ok" if exe else "warn")
         self._buttons(bool(exe), running)
         self._fill_inputs()
 
@@ -200,9 +201,9 @@ class SimPanel(QWidget):
     def _pick_fw(self, folder):
         start = os.path.dirname(self.fw.text()) if self.fw.text() else ""
         if folder:
-            p = QFileDialog.getExistingDirectory(self, "Папка збірки", start)
+            p = QFileDialog.getExistingDirectory(self, _T("Папка збірки"), start)
         else:
-            p, _ = QFileDialog.getOpenFileName(self, "Прошивка", start, "Прошивка (*.bin *.elf *.hex *.axf);;Усі (*)")
+            p, _ = QFileDialog.getOpenFileName(self, _T("Прошивка"), start, _T("Прошивка (*.bin *.elf *.hex *.axf);;Усі (*)"))
         if p:
             self.fw.setText(p)
             self._store_fw()
@@ -212,7 +213,7 @@ class SimPanel(QWidget):
         tgt = emulator.target_for(part) if part else None
         if not tgt:
             return
-        p, _ = QFileDialog.getOpenFileName(self, f"Виконуваний файл: {emulator.TOOLS[tgt[0]]['exe']}")
+        p, _ = QFileDialog.getOpenFileName(self, _TF('Виконуваний файл: {0}', emulator.TOOLS[tgt[0]]['exe']))
         if p:
             paths = dict(settings.get("emu_paths") or {})
             paths[tgt[0]] = p
@@ -234,7 +235,7 @@ class SimPanel(QWidget):
     def _inst_progress(self, got, total, text):
         self.prog.setMaximum(total or 0)
         self.prog.setValue(got)
-        self.prog.setFormat(f"{text} {got / 1048576:.1f}/{total / 1048576:.1f} МБ" if total else text)
+        self.prog.setFormat(_TF('{0} {1:.1f}/{2:.1f} МБ', text, got / 1048576, total / 1048576) if total else text)
         self.chip.set(text[:40], "warn")
 
     def _inst_done(self, exe, err):
@@ -242,11 +243,11 @@ class SimPanel(QWidget):
         self.prog.setVisible(False)
         self.btn_install.setEnabled(True)
         if err:
-            self.log.log(f"Встановлення: {err}", "err")
-            self.chip.set("помилка встановлення", "err")
+            self.log.log(_TF('Встановлення: {0}', err), "err")
+            self.chip.set(_T("помилка встановлення"), "err")
             self.tabs.setCurrentWidget(self.log)
         else:
-            self.log.log(f"Встановлено: {exe}", "ok")
+            self.log.log(_TF('Встановлено: {0}', exe), "ok")
         self.refresh()
 
     # ------------------------------ запуск ------------------------------
@@ -268,7 +269,7 @@ class SimPanel(QWidget):
             self.sess.start()
         except Exception as e:
             self.log.log(str(e), "err")
-            self.chip.set("не запустилось", "err")
+            self.chip.set(_T("не запустилось"), "err")
             self.tabs.setCurrentWidget(self.log)
             self.sess.stop()
             self.sess = None
@@ -293,7 +294,7 @@ class SimPanel(QWidget):
         self.refresh()
 
     def _on_state(self, st):
-        txt = {"starting": ("запуск…", "warn"), "running": ("● працює", "ok"), "stopped": ("зупинено", "dim")}[st]
+        txt = {"starting": (_T("запуск…"), "warn"), "running": (_T("● працює"), "ok"), "stopped": (_T("зупинено"), "dim")}[st]
         self.chip.set(*txt)
         if st == "stopped" and self.sess:
             self.sess = None
@@ -337,7 +338,7 @@ class SimPanel(QWidget):
             return
         k = self.uart_sel.currentData() or 0
         self.sess.detach_uart(k)
-        self.log.log(f"UART{k} передано в Serial-монітор (у терміналі панелі він більше не оновлюється)", "info")
+        self.log.log(_TF('UART{0} передано в Serial-монітор (у терміналі панелі він більше не оновлюється)', k), "info")
         t = self.page.scene.project.get("target") or {}
         self.open_monitor.emit(f"socket://127.0.0.1:{self.sess.uart_ports[k]}", 115200, t.get("elf", ""))
 
@@ -400,7 +401,7 @@ class SimPanel(QWidget):
                         break
         # вбудований світлодіод плати (особливості: «LED …: GPIO2» / «PC13»)
         for a, b in part.get("features", []):
-            if "LED" in a.upper() or "світлодіод" in a.lower():
+            if "LED" in a.upper() or _T("світлодіод") in a.lower():
                 m = re.search(r"GPIO\s*(\d+)|\b(P[A-K]\d+)\b", f"{a} {b}")
                 if m:
                     key = int(m.group(1)) if m.group(1) else m.group(2)
@@ -443,9 +444,9 @@ class SimPanel(QWidget):
             return
         ns = model.nets(p)
         ok = self.sess is not None and self.sess.kind == "renode"
-        self.in_hint.setText("Натискайте, щоб подати рівень на вхід МК (кнопка з INPUT_PULLUP: натиснута = 0)."
+        self.in_hint.setText(_T("Натискайте, щоб подати рівень на вхід МК (кнопка з INPUT_PULLUP: натиснута = 0).")
                              if part.get("family") == "stm32" else
-                             "Керування входами доступне лише для STM32 (Renode). У QEMU ESP32 входи GPIO не емулюються.")
+                             _T("Керування входами доступне лише для STM32 (Renode). У QEMU ESP32 входи GPIO не емулюються."))
         rows = []
         for it in p["instances"]:
             pt = model.part_of(p, it)
@@ -468,7 +469,7 @@ class SimPanel(QWidget):
             self.in_table.setItem(r, 1, QTableWidgetItem(str(key)))
             default = 1 if pid == "button" else 0
             lvl = self.inputs.get(key, default)
-            b = PushButton(("● 1 (HIGH)" if lvl else "○ 0 (LOW)") + ("  — натиснута" if pid == "button" and not lvl else ""))
+            b = PushButton(("● 1 (HIGH)" if lvl else "○ 0 (LOW)") + (_T("  — натиснута") if pid == "button" and not lvl else ""))
             b.setEnabled(ok)
             b.clicked.connect(lambda _=False, k=key, d=default: self._toggle_input(k, d))
             self.in_table.setCellWidget(r, 2, b)
@@ -478,7 +479,7 @@ class SimPanel(QWidget):
         lvl = 1 - self.inputs.get(key, default)
         if self.sess and self.sess.set_input(key, lvl):
             self.inputs[key] = lvl
-            self.log.log(f"Вхід {key} ← {lvl}", "info")
+            self.log.log(_TF('Вхід {0} ← {1}', key, lvl), "info")
         self._fill_inputs()
 
     def shutdown(self):

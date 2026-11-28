@@ -1,4 +1,5 @@
 """Serial-монітор: термінал (Text/HEX), живий графік, аналізатор пакетів з перевіркою CRC, макроси."""
+from core.i18n import _T, _TF
 import codecs
 import os
 import re
@@ -28,7 +29,7 @@ from .session_rec import ReplayWorker, SessionRecorder
 from .sim.engine import SimWorker
 from .serial_io import BAUD_RATES, LINE_ENDING_KEYS, LINE_ENDINGS, SerialWorker
 
-OWNER = "Serial-монітор"
+OWNER = _T("Serial-монітор")
 ANSI_RE = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
 ESP_LVL = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)?([EWIDV]) \(\d+\)")
 ERR_WORDS = re.compile(r"\b(error|err|fail(ed|ure)?|fatal|panic|abort(ed)?|exception|guru meditation|assert(ion)?|"
@@ -180,22 +181,22 @@ class FrameSplitter:
 class MacroDialog(QDialog):
     def __init__(self, macros, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Макроси")
+        self.setWindowTitle(_T("Макроси"))
         self.resize(620, 380)
         lay = QVBoxLayout(self)
-        hint = QLabel("Текст підтримує \\n, \\r, \\t, \\xNN. Позначте HEX, щоб задати сирі байти (напр. «AA 55 01 FF»).")
+        hint = QLabel(_T("Текст підтримує \\n, \\r, \\t, \\xNN. Позначте HEX, щоб задати сирі байти (напр. «AA 55 01 FF»)."))
         hint.setWordWrap(True)
         lay.addWidget(hint)
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Назва", "Дані", "HEX"])
+        self.table.setHorizontalHeaderLabels([_T("Назва"), _T("Дані"), "HEX"])
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         lay.addWidget(self.table, 1)
         for m in macros:
             self._add(m.get("name", ""), m.get("data", ""), m.get("hex", False))
         row = QHBoxLayout()
-        b_add = PushButton("➕ Додати")
+        b_add = PushButton(_T("➕ Додати"))
         b_add.clicked.connect(lambda: self._add("", "", False))
-        b_del = PushButton("🗑 Видалити")
+        b_del = PushButton(_T("🗑 Видалити"))
         b_del.clicked.connect(lambda: [self.table.removeRow(r) for r in sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)])
         row.addWidget(b_add)
         row.addWidget(b_del)
@@ -264,26 +265,26 @@ class SerialMonitorPage(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
         root.setSpacing(10)
-        header = PageHeader("📟", "Serial-монітор", "Читання/запис UART, графіки, пакети з CRC, макроси")
-        self.chip_state = Chip("● Відключено", "dim")
+        header = PageHeader("📟", _T("Serial-монітор"), _T("Читання/запис UART, графіки, пакети з CRC, макроси"))
+        self.chip_state = Chip(_T("● Відключено"), "dim")
         header.right.addWidget(self.chip_state)
         root.addWidget(header)
         root.addWidget(self._build_conn_bar())
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_terminal(), "🖥 Термінал")
-        self.tabs.addTab(self._build_plot(), "📈 Графік")
-        self.tabs.addTab(self._build_packets(), "📦 Пакети")
+        self.tabs.addTab(self._build_terminal(), _T("🖥 Термінал"))
+        self.tabs.addTab(self._build_plot(), _T("📈 Графік"))
+        self.tabs.addTab(self._build_packets(), _T("📦 Пакети"))
         self.proto = ProtocolPage()
         self.proto.send_bytes.connect(self._proto_send)
         self.proto.apply_port.connect(self._proto_port)
-        self.tabs.addTab(self.proto, "🧩 Протоколи")
+        self.tabs.addTab(self.proto, _T("🧩 Протоколи"))
         self.crash = CrashPanel()
         self.crash.decoded.connect(self._on_crash_decoded)
         self.crash.count_changed.connect(lambda n: self.tabs.setTabText(self.tabs.indexOf(self.crash),
-                                                                        f"💥 Збої ({n})" if n else "💥 Збої"))
-        self.tabs.addTab(self.crash, "💥 Збої")
+                                                                        _TF('💥 Збої ({0})', n) if n else _T("💥 Збої")))
+        self.tabs.addTab(self.crash, _T("💥 Збої"))
         self.proto.plot_samples.connect(self._proto_plot)
         root.addWidget(self.tabs, 1)
         root.addWidget(self._build_send_bar())
@@ -325,88 +326,88 @@ class SerialMonitorPage(QWidget):
             return w
 
         self.mode_combo = ComboBox()
-        for k, v in (("serial", "🔌 USB / COM"), ("tcp", "🌐 TCP-клієнт"), ("tcpserver", "🌐 TCP-сервер"),
-                     ("udp", "📡 UDP"), ("rfc2217", "🌐 RFC2217"), ("sim", "🧪 Симулятор"),
-                     ("replay", "▶ Відтворення запису")):
+        for k, v in (("serial", "🔌 USB / COM"), ("tcp", _T("🌐 TCP-клієнт")), ("tcpserver", _T("🌐 TCP-сервер")),
+                     ("udp", "📡 UDP"), ("rfc2217", "🌐 RFC2217"), ("sim", _T("🧪 Симулятор")),
+                     ("replay", _T("▶ Відтворення запису"))):
             self.mode_combo.addItem(v, userData=k)
-        self.mode_combo.setToolTip("USB / COM — звичайний послідовний порт.\n"
+        self.mode_combo.setToolTip(_T("USB / COM — звичайний послідовний порт.\n"
                                    "TCP-клієнт — WiFi-UART мости (ESP-Link, ser2net raw, ESP32 «telnet»), порт 23/2323/8880.\n"
                                    "TCP-сервер — пристрій сам підключається до цього ПК.\n"
                                    "UDP — MAVLink (SITL, телеметрія по Wi-Fi: слухати 14550), NMEA (10110).\n"
                                    "RFC2217 — віддалений COM-порт з керуванням швидкістю/DTR/RTS (ser2net telnet, ESP-Link).\n"
                                    "Симулятор — віртуальний пристрій (GPS, CRSF, MAVLink, MSP, Modbus, свій протокол…) без заліза.\n"
-                                   "Відтворення — програти записану сесію (.serrec) з тими самими таймінгами.")
-        self._w_mode = fw("Підключення", self.mode_combo)
+                                   "Відтворення — програти записану сесію (.serrec) з тими самими таймінгами."))
+        self._w_mode = fw(_T("Підключення"), self.mode_combo)
         self.port_combo = EditableComboBox()
-        self.port_combo.setPlaceholderText("/dev/ttyUSB0 або COM3")
+        self.port_combo.setPlaceholderText(_T("/dev/ttyUSB0 або COM3"))
         self.port_combo.setMinimumWidth(300)
-        self._w_port = fw("Порт", self.port_combo, 3)
+        self._w_port = fw(_T("Порт"), self.port_combo, 3)
         self.btn_refresh = ToolButton(FIF.SYNC)
-        self.btn_refresh.setToolTip("Оновити список портів")
+        self.btn_refresh.setToolTip(_T("Оновити список портів"))
         self.btn_refresh.clicked.connect(self.watcher.poll)
         self._w_refresh = fw(" ", self.btn_refresh)
         self.host_edit = EditableComboBox()
-        self.host_edit.setPlaceholderText("192.168.4.1 або esp-link.local")
+        self.host_edit.setPlaceholderText(_T("192.168.4.1 або esp-link.local"))
         self.host_edit.addItems([h for h in (settings.get("serial_net_hosts") or []) if h])
         self.host_edit.setText(settings.get("serial_net_host") or "")
         self.host_edit.setMinimumWidth(220)
-        self._w_host = fw("Адреса (IP / ім'я)", self.host_edit, 3)
+        self._w_host = fw(_T("Адреса (IP / ім'я)"), self.host_edit, 3)
         self.rport_spin = SpinBox()
         self.rport_spin.setRange(0, 65535)
         self.rport_spin.setValue(int(settings.get("serial_net_port") or 23))
-        self.rport_spin.setToolTip("Порт пристрою. UDP: 0 — відповідати тому, хто надіслав дані")
-        self._w_rport = fw("Порт", self.rport_spin)
+        self.rport_spin.setToolTip(_T("Порт пристрою. UDP: 0 — відповідати тому, хто надіслав дані"))
+        self._w_rport = fw(_T("Порт"), self.rport_spin)
         self.lport_spin = SpinBox()
         self.lport_spin.setRange(0, 65535)
         self.lport_spin.setValue(int(settings.get("serial_net_local") or 14550))
-        self.lport_spin.setToolTip("Локальний порт, який слухає програма (MAVLink: 14550, NMEA: 10110)")
-        self._w_lport = fw("Слухати порт", self.lport_spin)
+        self.lport_spin.setToolTip(_T("Локальний порт, який слухає програма (MAVLink: 14550, NMEA: 10110)"))
+        self._w_lport = fw(_T("Слухати порт"), self.lport_spin)
         self.sim_combo = ComboBox()
         self.sim_combo.setMinimumWidth(260)
-        self._w_sim = fw("Сценарій симуляції", self.sim_combo, 3)
-        self.btn_sim_edit = PushButton("⚙ Сценарії…")
-        self.btn_sim_edit.setToolTip("Створити / змінити сценарії на сторінці «🧪 Симулятор пристроїв»")
+        self._w_sim = fw(_T("Сценарій симуляції"), self.sim_combo, 3)
+        self.btn_sim_edit = PushButton(_T("⚙ Сценарії…"))
+        self.btn_sim_edit.setToolTip(_T("Створити / змінити сценарії на сторінці «🧪 Симулятор пристроїв»"))
         self.btn_sim_edit.clicked.connect(self.open_simulator.emit)
         self._w_sim_edit = fw(" ", self.btn_sim_edit)
         self.replay_edit = EditableComboBox()
-        self.replay_edit.setPlaceholderText("файл запису .serrec (або .log / .bin)")
+        self.replay_edit.setPlaceholderText(_T("файл запису .serrec (або .log / .bin)"))
         self.replay_edit.addItems([p for p in (settings.get("serial_replay_recent") or []) if p])
         self.replay_edit.setText(settings.get("serial_replay_file") or "")
         self.replay_edit.setMinimumWidth(300)
-        self._w_replay = fw("Запис", self.replay_edit, 3)
+        self._w_replay = fw(_T("Запис"), self.replay_edit, 3)
         self.btn_replay_pick = ToolButton(FIF.FOLDER)
         self.btn_replay_pick.clicked.connect(self._pick_replay)
         self._w_replay_pick = fw(" ", self.btn_replay_pick)
         self.replay_speed = ComboBox()
-        for k, v in ((0.25, "×0.25"), (0.5, "×0.5"), (1.0, "×1 (реальний час)"), (2.0, "×2"), (5.0, "×5"),
-                     (20.0, "×20"), (0.0, "максимально")):
+        for k, v in ((0.25, "×0.25"), (0.5, "×0.5"), (1.0, _T("×1 (реальний час)")), (2.0, "×2"), (5.0, "×5"),
+                     (20.0, "×20"), (0.0, _T("максимально"))):
             self.replay_speed.addItem(v, userData=k)
         self.replay_speed.setCurrentIndex(2)
-        self._w_replay_speed = fw("Швидкість", self.replay_speed)
+        self._w_replay_speed = fw(_T("Швидкість"), self.replay_speed)
         self.baud_combo = EditableComboBox()
         self.baud_combo.addItems([str(b) for b in BAUD_RATES])
         self.baud_combo.setText(str(settings.get("serial_baud")))
         self.baud_combo.setMinimumWidth(120)
-        self._w_baud = fw("Швидкість", self.baud_combo, 1)
+        self._w_baud = fw(_T("Швидкість"), self.baud_combo, 1)
         self.bits_combo = ComboBox()
         self.bits_combo.addItems(["8", "7", "6", "5"])
         self.bits_combo.setCurrentText(str(settings.get("serial_databits")))
-        self._w_bits = fw("Біти", self.bits_combo)
+        self._w_bits = fw(_T("Біти"), self.bits_combo)
         self.parity_combo = ComboBox()
         for k, v in (("N", "None"), ("E", "Even"), ("O", "Odd"), ("M", "Mark"), ("S", "Space")):
             self.parity_combo.addItem(v, userData=k)
         self.parity_combo.setCurrentIndex(["N", "E", "O", "M", "S"].index(settings.get("serial_parity") or "N"))
-        self._w_parity = fw("Парність", self.parity_combo)
+        self._w_parity = fw(_T("Парність"), self.parity_combo)
         self.stop_combo = ComboBox()
         self.stop_combo.addItems(["1", "1.5", "2"])
         self.stop_combo.setCurrentText(str(settings.get("serial_stopbits")))
-        self._w_stop = fw("Стоп", self.stop_combo)
+        self._w_stop = fw(_T("Стоп"), self.stop_combo)
         self.flow_combo = ComboBox()
-        for k, v in (("none", "Немає"), ("rtscts", "RTS/CTS"), ("xonxoff", "XON/XOFF"), ("dsrdtr", "DSR/DTR")):
+        for k, v in (("none", _T("Немає")), ("rtscts", "RTS/CTS"), ("xonxoff", "XON/XOFF"), ("dsrdtr", "DSR/DTR")):
             self.flow_combo.addItem(v, userData=k)
         self.flow_combo.setCurrentIndex(["none", "rtscts", "xonxoff", "dsrdtr"].index(settings.get("serial_flow") or "none"))
-        self._w_flow = fw("Потік", self.flow_combo)
-        self.btn_connect = PrimaryPushButton("Підключити")
+        self._w_flow = fw(_T("Потік"), self.flow_combo)
+        self.btn_connect = PrimaryPushButton(_T("Підключити"))
         self.btn_connect.setMinimumWidth(140)
         self.btn_connect.clicked.connect(self.toggle_connection)
         fw(" ", self.btn_connect)
@@ -419,28 +420,28 @@ class SerialMonitorPage(QWidget):
         row2.setSpacing(10)
         self.chk_dtr = CheckBox("DTR")
         self.chk_rts = CheckBox("RTS")
-        self.chk_dtr.setToolTip("Data Terminal Ready. Для нативного USB (RP2040, Leonardo, STM32 CDC, ESP32-S3 CDC)\n"
-                                "часто треба увімкнути, інакше плата не надсилає даних.")
-        self.chk_rts.setToolTip("Request To Send. На ESP32 DevKit RTS керує EN (reset).")
+        self.chk_dtr.setToolTip(_T("Data Terminal Ready. Для нативного USB (RP2040, Leonardo, STM32 CDC, ESP32-S3 CDC)\n"
+                                "часто треба увімкнути, інакше плата не надсилає даних."))
+        self.chk_rts.setToolTip(_T("Request To Send. На ESP32 DevKit RTS керує EN (reset)."))
         self.chk_dtr.toggled.connect(lambda v: self.worker and self.worker.set_dtr(v))
         self.chk_rts.toggled.connect(lambda v: self.worker and self.worker.set_rts(v))
         row2.addWidget(self.chk_dtr)
         row2.addWidget(self.chk_rts)
-        self.btn_reset = PushButton("🔄 Reset плати")
+        self.btn_reset = PushButton(_T("🔄 Reset плати"))
         m = QMenu(self)
         m.addAction("ESP32 / ESP8266 (RTS→EN)", lambda: self._reset("esp"))
-        m.addAction("Arduino (імпульс DTR)", lambda: self._reset("arduino"))
-        m.addAction("Надіслати BREAK", self._send_break)
+        m.addAction(_T("Arduino (імпульс DTR)"), lambda: self._reset("arduino"))
+        m.addAction(_T("Надіслати BREAK"), self._send_break)
         self.btn_reset.setMenu(m)
         row2.addWidget(self.btn_reset)
-        self.chk_autoreconnect = CheckBox("Автоперепідключення")
+        self.chk_autoreconnect = CheckBox(_T("Автоперепідключення"))
         self.chk_autoreconnect.setChecked(True)
-        self.chk_autoreconnect.setToolTip("Якщо плату відключили/перезавантажили (USB перепідключився) або обірвалось "
-                                          "мережеве з'єднання — підключитися знову")
+        self.chk_autoreconnect.setToolTip(_T("Якщо плату відключили/перезавантажили (USB перепідключився) або обірвалось "
+                                          "мережеве з'єднання — підключитися знову"))
         row2.addWidget(self.chk_autoreconnect)
-        self.chk_replay_loop = CheckBox("По колу")
-        self.chk_replay_tx = CheckBox("Разом з TX")
-        self.chk_replay_tx.setToolTip("Показувати і надіслані тоді дані (як RX)")
+        self.chk_replay_loop = CheckBox(_T("По колу"))
+        self.chk_replay_tx = CheckBox(_T("Разом з TX"))
+        self.chk_replay_tx.setToolTip(_T("Показувати і надіслані тоді дані (як RX)"))
         row2.addWidget(self.chk_replay_loop)
         row2.addWidget(self.chk_replay_tx)
         self.btn_replay_pause = PushButton("⏸")
@@ -490,16 +491,16 @@ class SerialMonitorPage(QWidget):
             w.setVisible(m in ("serial", "rfc2217"))
         for w in (self.chk_dtr, self.chk_rts, self.btn_reset):
             w.setVisible(m in ("serial", "rfc2217"))
-        self._w_host.findChildren(QLabel)[0].setText("Адреса пристрою (необов'язково)" if m == "udp" else "Адреса (IP / ім'я)")
+        self._w_host.findChildren(QLabel)[0].setText(_T("Адреса пристрою (необов'язково)") if m == "udp" else _T("Адреса (IP / ім'я)"))
         if m == "udp" and not self.host_edit.text().strip():
             self.rport_spin.setValue(0)
-        hints = {"tcp": "WiFi-UART міст / ser2net (raw) / сокет-сервер на пристрої. Типові порти: 23, 2323, 8880.",
-                 "tcpserver": "Програма слухає порт; пристрій (ESP, модем) підключається сам. Один клієнт одночасно.",
-                 "udp": "Слухаємо локальний порт; відповіді — на вказану адресу або тому, хто надіслав дані останнім. "
-                        "MAVLink: 14550, NMEA: 10110.",
-                 "rfc2217": "Віддалений COM-порт з керуванням швидкістю, DTR/RTS (ser2net у режимі telnet, ESP-Link).",
-                 "sim": "Віртуальний пристрій: дані генеруються програмою, протокол вмикається сам. Ваші команди йдуть «пристрою».",
-                 "replay": "Програвання запису з тими самими паузами. Записати сесію: «⏺ Запис у файл» → формат .serrec."}
+        hints = {"tcp": _T("WiFi-UART міст / ser2net (raw) / сокет-сервер на пристрої. Типові порти: 23, 2323, 8880."),
+                 "tcpserver": _T("Програма слухає порт; пристрій (ESP, модем) підключається сам. Один клієнт одночасно."),
+                 "udp": _T("Слухаємо локальний порт; відповіді — на вказану адресу або тому, хто надіслав дані останнім. "
+                        "MAVLink: 14550, NMEA: 10110."),
+                 "rfc2217": _T("Віддалений COM-порт з керуванням швидкістю, DTR/RTS (ser2net у режимі telnet, ESP-Link)."),
+                 "sim": _T("Віртуальний пристрій: дані генеруються програмою, протокол вмикається сам. Ваші команди йдуть «пристрою»."),
+                 "replay": _T("Програвання запису з тими самими паузами. Записати сесію: «⏺ Запис у файл» → формат .serrec.")}
         if net or m in ("sim", "replay"):
             self.lbl_port_info.setText("ℹ️ " + hints[m])
         else:
@@ -514,37 +515,37 @@ class SerialMonitorPage(QWidget):
         bar = QHBoxLayout()
         bar.setSpacing(8)
         self.view_combo = ComboBox()
-        self.view_combo.addItem("Текст", userData="text")
-        self.view_combo.addItem("HEX-дамп", userData="hex")
+        self.view_combo.addItem(_T("Текст"), userData="text")
+        self.view_combo.addItem(_T("HEX-дамп"), userData="hex")
         self.view_combo.setCurrentIndex(1 if settings.get("serial_view") == "hex" else 0)
         self.view_combo.currentIndexChanged.connect(lambda: (settings.put(serial_view=self.view_combo.currentData()),
                                                              self._rerender()))
         bar.addWidget(self.view_combo)
-        self.chk_ts = CheckBox("Час")
+        self.chk_ts = CheckBox(_T("Час"))
         self.chk_ts.setChecked(bool(settings.get("serial_timestamps")))
         self.chk_ts.toggled.connect(lambda v: (settings.put(serial_timestamps=v), self._rerender()))
         bar.addWidget(self.chk_ts)
-        self.chk_hl = CheckBox("Підсвічування")
-        self.chk_hl.setToolTip("Кольори рівнів логів ESP-IDF (E/W/I/D), ANSI-кольори, слова error/warning")
+        self.chk_hl = CheckBox(_T("Підсвічування"))
+        self.chk_hl.setToolTip(_T("Кольори рівнів логів ESP-IDF (E/W/I/D), ANSI-кольори, слова error/warning"))
         self.chk_hl.setChecked(bool(settings.get("serial_highlight")))
         self.chk_hl.toggled.connect(lambda v: (settings.put(serial_highlight=v), self._rerender()))
         bar.addWidget(self.chk_hl)
-        self.chk_echo = CheckBox("Відправлене")
+        self.chk_echo = CheckBox(_T("Відправлене"))
         self.chk_echo.setChecked(True)
-        self.chk_echo.setToolTip("Показувати надіслані дані (→)")
+        self.chk_echo.setToolTip(_T("Показувати надіслані дані (→)"))
         self.chk_echo.toggled.connect(lambda _: self._rerender())
         bar.addWidget(self.chk_echo)
-        self.chk_autoscroll = CheckBox("Автопрокрутка")
+        self.chk_autoscroll = CheckBox(_T("Автопрокрутка"))
         self.chk_autoscroll.setChecked(True)
         bar.addWidget(self.chk_autoscroll)
-        self.chk_wrap = CheckBox("Перенос")
+        self.chk_wrap = CheckBox(_T("Перенос"))
         self.chk_wrap.setChecked(True)
         self.chk_wrap.toggled.connect(lambda v: self.term.setLineWrapMode(
             QPlainTextEdit.LineWrapMode.WidgetWidth if v else QPlainTextEdit.LineWrapMode.NoWrap))
         bar.addWidget(self.chk_wrap)
         bar.addStretch(1)
         self.filter_edit = LineEdit()
-        self.filter_edit.setPlaceholderText("Фільтр рядків (re:… для regex)")
+        self.filter_edit.setPlaceholderText(_T("Фільтр рядків (re:… для regex)"))
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.setFixedWidth(220)
         self._filter_timer = QTimer(self)
@@ -554,7 +555,7 @@ class SerialMonitorPage(QWidget):
         self.filter_edit.textChanged.connect(lambda _: self._filter_timer.start())
         bar.addWidget(self.filter_edit)
         self.search_edit = LineEdit()
-        self.search_edit.setPlaceholderText("Пошук… (Enter)")
+        self.search_edit.setPlaceholderText(_T("Пошук… (Enter)"))
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setFixedWidth(170)
         self.search_edit.textChanged.connect(self._highlight_search)
@@ -566,21 +567,21 @@ class SerialMonitorPage(QWidget):
         b_dn.clicked.connect(lambda: self._find(False))
         bar.addWidget(b_up)
         bar.addWidget(b_dn)
-        self.btn_pause = PushButton("⏸ Пауза")
+        self.btn_pause = PushButton(_T("⏸ Пауза"))
         self.btn_pause.setCheckable(True)
         self.btn_pause.toggled.connect(self._toggle_pause)
         bar.addWidget(self.btn_pause)
-        b_clear = PushButton("🧹 Очистити")
+        b_clear = PushButton(_T("🧹 Очистити"))
         b_clear.setToolTip("Ctrl+L")
         b_clear.clicked.connect(self.clear_terminal)
         bar.addWidget(b_clear)
-        self.btn_log = PushButton("⏺ Запис у файл")
+        self.btn_log = PushButton(_T("⏺ Запис у файл"))
         self.btn_log.setCheckable(True)
-        self.btn_log.setToolTip("*.bin — сирі байти RX; інше розширення — текст з часом і напрямком")
+        self.btn_log.setToolTip(_T("*.bin — сирі байти RX; інше розширення — текст з часом і напрямком"))
         self.btn_log.toggled.connect(self._toggle_logging)
         bar.addWidget(self.btn_log)
         b_save = PushButton("💾")
-        b_save.setToolTip("Зберегти вміст термінала / сирі дані")
+        b_save.setToolTip(_T("Зберегти вміст термінала / сирі дані"))
         b_save.clicked.connect(self._save_buffer)
         bar.addWidget(b_save)
         lay.addLayout(bar)
@@ -608,7 +609,7 @@ class SerialMonitorPage(QWidget):
         self.series_list = QListWidget()
         self.series_list.itemChanged.connect(lambda it: self.plot.set_visible(it.data(Qt.ItemDataRole.UserRole),
                                                                               it.checkState() == Qt.CheckState.Checked))
-        sl.addWidget(QLabel("Серії (зніміть позначку, щоб сховати):"))
+        sl.addWidget(QLabel(_T("Серії (зніміть позначку, щоб сховати):")))
         sl.addWidget(self.series_list, 1)
         self.stats_label = QLabel("")
         self.stats_label.setFont(mono_font(9.5))
@@ -620,27 +621,27 @@ class SerialMonitorPage(QWidget):
         self.pts_spin.setRange(50, 20000)
         self.pts_spin.setValue(self.plot.max_points)
         self.pts_spin.valueChanged.connect(lambda v: (self.plot.set_max_points(v), settings.put(serial_plot_points=v)))
-        r.addLayout(field("Точок у вікні", self.pts_spin))
+        r.addLayout(field(_T("Точок у вікні"), self.pts_spin))
         sl.addLayout(r)
-        self.chk_named = CheckBox("Лише іменовані (a:1, b=2)")
-        self.chk_named.setToolTip("Ігнорувати рядки без «назва:значення» — зручно, коли в потоці є звичайні логи")
+        self.chk_named = CheckBox(_T("Лише іменовані (a:1, b=2)"))
+        self.chk_named.setToolTip(_T("Ігнорувати рядки без «назва:значення» — зручно, коли в потоці є звичайні логи"))
         sl.addWidget(self.chk_named)
         self.plot_filter = LineEdit()
-        self.plot_filter.setPlaceholderText("Лише рядки з… (напр. DATA або re:^>)")
+        self.plot_filter.setPlaceholderText(_T("Лише рядки з… (напр. DATA або re:^>)"))
         sl.addWidget(self.plot_filter)
         r2 = QHBoxLayout()
         self.btn_plot_pause = PushButton("⏸")
         self.btn_plot_pause.setCheckable(True)
-        self.btn_plot_pause.setToolTip("Зупинити графік (дані далі йдуть у термінал)")
+        self.btn_plot_pause.setToolTip(_T("Зупинити графік (дані далі йдуть у термінал)"))
         self.btn_plot_pause.toggled.connect(lambda v: setattr(self.plot, "paused", v))
         b_cl = PushButton("🧹")
-        b_cl.setToolTip("Очистити графік")
+        b_cl.setToolTip(_T("Очистити графік"))
         b_cl.clicked.connect(self._clear_plot)
         b_csv = PushButton("CSV")
-        b_csv.setToolTip("Експорт даних графіка в CSV")
+        b_csv.setToolTip(_T("Експорт даних графіка в CSV"))
         b_csv.clicked.connect(self._export_csv)
         b_png = PushButton("PNG")
-        b_png.setToolTip("Зберегти картинку графіка")
+        b_png.setToolTip(_T("Зберегти картинку графіка"))
         b_png.clicked.connect(self._export_png)
         for b in (self.btn_plot_pause, b_cl, b_csv, b_png):
             r2.addWidget(b)
@@ -661,46 +662,46 @@ class SerialMonitorPage(QWidget):
         self.gap_spin.setRange(1, 5000)
         self.gap_spin.setValue(int(settings.get("serial_frame_gap_ms") or 20))
         self.gap_spin.valueChanged.connect(self._apply_frame_cfg)
-        bar.addLayout(field("Пауза між пакетами, мс", self.gap_spin))
+        bar.addLayout(field(_T("Пауза між пакетами, мс"), self.gap_spin))
         self.delim_edit = LineEdit()
-        self.delim_edit.setPlaceholderText("напр. 0A або 7E (порожньо — за паузою)")
+        self.delim_edit.setPlaceholderText(_T("напр. 0A або 7E (порожньо — за паузою)"))
         self.delim_edit.setFixedWidth(240)
         self.delim_edit.editingFinished.connect(self._apply_frame_cfg)
-        bar.addLayout(field("Кінець пакета (HEX)", self.delim_edit))
+        bar.addLayout(field(_T("Кінець пакета (HEX)"), self.delim_edit))
         self.pk_crc = ComboBox()
-        self.pk_crc.addItem("— без перевірки —", userData=None)
+        self.pk_crc.addItem(_T("— без перевірки —"), userData=None)
         for s in crcmod.CATALOG:
             self.pk_crc.addItem(s.name, userData=("crc", s.name))
         for n, wbits, _f, _note in crcmod.CHECKSUMS[:3]:
             self.pk_crc.addItem(n, userData=("sum", n))
         self.pk_crc.setMinimumWidth(240)
         self.pk_crc.currentIndexChanged.connect(self._recheck_packets)
-        bar.addLayout(field("CRC в кінці пакета", self.pk_crc))
+        bar.addLayout(field(_T("CRC в кінці пакета"), self.pk_crc))
         self.pk_order = ComboBox()
-        self.pk_order.addItem("LE (молодший першим)", userData="little")
-        self.pk_order.addItem("BE (старший першим)", userData="big")
+        self.pk_order.addItem(_T("LE (молодший першим)"), userData="little")
+        self.pk_order.addItem(_T("BE (старший першим)"), userData="big")
         self.pk_order.currentIndexChanged.connect(self._recheck_packets)
-        bar.addLayout(field("Порядок байтів CRC", self.pk_order))
+        bar.addLayout(field(_T("Порядок байтів CRC"), self.pk_order))
         self.pk_skip = SpinBox()
         self.pk_skip.setRange(0, 64)
-        self.pk_skip.setToolTip("Скільки байтів на початку пакета (заголовок / sync) не входить у CRC")
+        self.pk_skip.setToolTip(_T("Скільки байтів на початку пакета (заголовок / sync) не входить у CRC"))
         self.pk_skip.valueChanged.connect(self._recheck_packets)
-        bar.addLayout(field("Пропустити на початку", self.pk_skip))
+        bar.addLayout(field(_T("Пропустити на початку"), self.pk_skip))
         self.pk_tail = SpinBox()
         self.pk_tail.setRange(0, 64)
-        self.pk_tail.setToolTip("Байти після CRC (напр. роздільник \\n), які не входять у CRC")
+        self.pk_tail.setToolTip(_T("Байти після CRC (напр. роздільник \\n), які не входять у CRC"))
         self.pk_tail.valueChanged.connect(self._recheck_packets)
-        bar.addLayout(field("Після CRC", self.pk_tail))
+        bar.addLayout(field(_T("Після CRC"), self.pk_tail))
         bar.addStretch(1)
-        b = PushButton("🧹 Очистити")
+        b = PushButton(_T("🧹 Очистити"))
         b.clicked.connect(self._clear_packets)
         bar.addLayout(field(" ", b))
         lay.addLayout(bar)
-        self.pk_summary = QLabel("Пакетів: 0")
+        self.pk_summary = QLabel(_T("Пакетів: 0"))
         self.pk_summary.setStyleSheet("color: gray;")
         lay.addWidget(self.pk_summary)
         self.pk_table = QTableWidget(0, 7)
-        self.pk_table.setHorizontalHeaderLabels(["#", "Час", "Δ мс", "Довж.", "HEX", "ASCII", "CRC"])
+        self.pk_table.setHorizontalHeaderLabels(["#", _T("Час"), _T("Δ мс"), _T("Довж."), "HEX", "ASCII", "CRC"])
         hh = self.pk_table.horizontalHeader()
         hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         for i, wdt in ((0, 60), (1, 110), (2, 70), (3, 60), (5, 200), (6, 150)):
@@ -710,7 +711,7 @@ class SerialMonitorPage(QWidget):
         self.pk_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.pk_table.setFont(mono_font(10))
         self.pk_table.cellDoubleClicked.connect(lambda r, c: copy_text(self.pk_table.item(r, 4).text()))
-        self.pk_table.setToolTip("Подвійний клік — скопіювати HEX пакета")
+        self.pk_table.setToolTip(_T("Подвійний клік — скопіювати HEX пакета"))
         lay.addWidget(self.pk_table, 1)
         self._packets = []
         self._last_frame_ts = None
@@ -724,16 +725,16 @@ class SerialMonitorPage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(8)
         self.send_edit = HistoryLineEdit()
-        self.send_edit.setPlaceholderText("Дані для відправки…  (↑/↓ — історія, Ctrl+C — надіслати ETX 0x03)")
+        self.send_edit.setPlaceholderText(_T("Дані для відправки…  (↑/↓ — історія, Ctrl+C — надіслати ETX 0x03)"))
         self.send_edit.history = list(settings.get("serial_history") or [])[-200:]
         self.send_edit.returnPressed.connect(self.send_current)
         self.send_edit.interrupt_requested.connect(lambda: self._send_bytes(b"\x03", "^C"))
         self.send_edit.setFont(mono_font(10.5))
         row.addWidget(self.send_edit, 1)
         self.send_mode = ComboBox()
-        self.send_mode.addItem("Текст", userData="text")
+        self.send_mode.addItem(_T("Текст"), userData="text")
         self.send_mode.addItem("HEX", userData="hex")
-        self.send_mode.setToolTip("Текст: підтримує \\n \\r \\t \\xNN.  HEX: «AA 55 01» або «AA5501»")
+        self.send_mode.setToolTip(_T("Текст: підтримує \\n \\r \\t \\xNN.  HEX: «AA 55 01» або «AA5501»"))
         row.addWidget(self.send_mode)
         self.eol_combo = ComboBox()
         self.eol_combo.addItems(list(LINE_ENDINGS))
@@ -741,20 +742,20 @@ class SerialMonitorPage(QWidget):
         self.eol_combo.currentTextChanged.connect(
             lambda t: settings.put(serial_line_ending={v: k for k, v in LINE_ENDING_KEYS.items()}.get(t, "LF")))
         row.addWidget(self.eol_combo)
-        self.btn_send = PrimaryPushButton("Надіслати")
+        self.btn_send = PrimaryPushButton(_T("Надіслати"))
         self.btn_send.clicked.connect(self.send_current)
         row.addWidget(self.btn_send)
-        self.chk_repeat = CheckBox("Кожні")
+        self.chk_repeat = CheckBox(_T("Кожні"))
         self.chk_repeat.toggled.connect(self._toggle_repeat)
         row.addWidget(self.chk_repeat)
         self.repeat_ms = SpinBox()
         self.repeat_ms.setRange(10, 3_600_000)
         self.repeat_ms.setValue(1000)
-        self.repeat_ms.setSuffix(" мс")
+        self.repeat_ms.setSuffix(_T(" мс"))
         self.repeat_ms.valueChanged.connect(lambda v: self._repeat_timer.setInterval(v))
         row.addWidget(self.repeat_ms)
-        b_file = PushButton("📄 Файл")
-        b_file.setToolTip("Надіслати вміст файлу як є (сирі байти)")
+        b_file = PushButton(_T("📄 Файл"))
+        b_file.setToolTip(_T("Надіслати вміст файлу як є (сирі байти)"))
         b_file.clicked.connect(self._send_file)
         row.addWidget(b_file)
         card.body.addLayout(row)
@@ -769,7 +770,7 @@ class SerialMonitorPage(QWidget):
             it = self.macro_row.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        lbl = QLabel("Макроси:")
+        lbl = QLabel(_T("Макроси:"))
         lbl.setStyleSheet("color: gray;")
         self.macro_row.addWidget(lbl)
         for m in settings.get("serial_macros") or []:
@@ -777,7 +778,7 @@ class SerialMonitorPage(QWidget):
             b.setToolTip(("HEX: " if m.get("hex") else "") + m.get("data", ""))
             b.clicked.connect(lambda _=False, m=m: self._send_macro(m))
             self.macro_row.addWidget(b)
-        edit = TransparentPushButton("✎ Редагувати")
+        edit = TransparentPushButton(_T("✎ Редагувати"))
         edit.clicked.connect(self._edit_macros)
         self.macro_row.addWidget(edit)
         self.macro_row.addStretch(1)
@@ -866,16 +867,16 @@ class SerialMonitorPage(QWidget):
             return self._connect_virtual(mode)
         port = self.current_port() if mode == "serial" else self._rfc_url()
         if not port:
-            QMessageBox.warning(self, "Serial", "Оберіть або введіть порт.")
+            QMessageBox.warning(self, "Serial", _T("Оберіть або введіть порт."))
             return
         try:
             baud = int(self.baud_combo.text().strip())
         except ValueError:
-            QMessageBox.warning(self, "Serial", "Некоректна швидкість (baudrate).")
+            QMessageBox.warning(self, "Serial", _T("Некоректна швидкість (baudrate)."))
             return
         owner = self.registry.owner_of(port) if mode == "serial" else None
         if owner and owner != OWNER:
-            QMessageBox.warning(self, "Serial", f"Порт {port} зараз використовує: {owner}.")
+            QMessageBox.warning(self, "Serial", _TF('Порт {0} зараз використовує: {1}.', port, owner))
             return
         stop = float(self.stop_combo.currentText())
         stop = int(stop) if stop.is_integer() else stop
@@ -888,20 +889,20 @@ class SerialMonitorPage(QWidget):
         self.worker.closed.connect(self._on_closed)
         self.worker.lines_changed.connect(self._on_lines)
         self.btn_connect.setEnabled(False)
-        self.chip_state.set("◌ Підключення…", "warn")
+        self.chip_state.set(_T("◌ Підключення…"), "warn")
         self.worker.start()
 
     def _rfc_url(self):
         host = self.host_edit.text().strip()
         if not host or not self.rport_spin.value():
-            QMessageBox.warning(self, "RFC2217", "Вкажіть адресу і порт (ser2net telnet: зазвичай 2000+, ESP-Link: 23).")
+            QMessageBox.warning(self, "RFC2217", _T("Вкажіть адресу і порт (ser2net telnet: зазвичай 2000+, ESP-Link: 23)."))
             return ""
         return f"rfc2217://{host}:{self.rport_spin.value()}"
 
     def _connect_net(self, mode):
         host = self.host_edit.text().strip()
         if mode == "tcp" and (not host or not self.rport_spin.value()):
-            QMessageBox.warning(self, "TCP", "Вкажіть IP-адресу (або ім'я) і порт пристрою.")
+            QMessageBox.warning(self, "TCP", _T("Вкажіть IP-адресу (або ім'я) і порт пристрою."))
             return
         if mode == "udp" and host and not self.rport_spin.value():
             host = ""
@@ -913,7 +914,7 @@ class SerialMonitorPage(QWidget):
         self.worker.note.connect(lambda t: (self._sys(t), self.chip_state.set(f"● {self.worker.describe()}", "ok")
                                             if self.worker else None))
         self.btn_connect.setEnabled(False)
-        self.chip_state.set("◌ Підключення…", "warn")
+        self.chip_state.set(_T("◌ Підключення…"), "warn")
         self.worker.start()
 
     # ---------- симулятор / відтворення ----------
@@ -924,7 +925,7 @@ class SerialMonitorPage(QWidget):
         for sc in settings.get("serial_sim_scenarios") or []:
             self.sim_combo.addItem(sc["name"], userData=sc["id"])
         if self.sim_combo.count() == 0:
-            self.sim_combo.addItem("(немає — створіть у «⚙ Сценарії…»)", userData=None)
+            self.sim_combo.addItem(_T("(немає — створіть у «⚙ Сценарії…»)"), userData=None)
         i = self.sim_combo.findData(cur)
         self.sim_combo.setCurrentIndex(max(0, i))
         self.sim_combo.blockSignals(False)
@@ -947,8 +948,8 @@ class SerialMonitorPage(QWidget):
         QTimer.singleShot(150, self.connect_port)
 
     def _pick_replay(self):
-        p, _ = QFileDialog.getOpenFileName(self, "Запис сесії", os.path.dirname(self.replay_edit.text()),
-                                           "Записи (*.serrec *.log *.txt *.bin);;Усі (*)")
+        p, _ = QFileDialog.getOpenFileName(self, _T("Запис сесії"), os.path.dirname(self.replay_edit.text()),
+                                           _T("Записи (*.serrec *.log *.txt *.bin);;Усі (*)"))
         if p:
             self.replay_edit.setText(p)
 
@@ -960,14 +961,14 @@ class SerialMonitorPage(QWidget):
     def _replay_progress(self, cur, dur):
         if not self.replay_slider.isSliderDown():
             self.replay_slider.setValue(int(cur / dur * 1000) if dur else 0)
-        self.lbl_replay.setText(f"{cur:.1f} / {dur:.1f} с")
+        self.lbl_replay.setText(_TF('{0:.1f} / {1:.1f} с', cur, dur))
 
     def _connect_virtual(self, mode):
         if mode == "sim":
             sid = self.sim_combo.currentData()
             sc = next((s for s in settings.get("serial_sim_scenarios") or [] if s["id"] == sid), None)
             if not sc:
-                QMessageBox.information(self, "Симулятор", "Спочатку створіть сценарій: «⚙ Сценарії…».")
+                QMessageBox.information(self, _T("Симулятор"), _T("Спочатку створіть сценарій: «⚙ Сценарії…»."))
                 return
             settings.put(serial_sim_last=sid)
             self.worker = SimWorker(sc)
@@ -977,7 +978,7 @@ class SerialMonitorPage(QWidget):
         else:
             path = self.replay_edit.text().strip()
             if not os.path.isfile(path):
-                QMessageBox.warning(self, "Відтворення", "Оберіть файл запису.")
+                QMessageBox.warning(self, _T("Відтворення"), _T("Оберіть файл запису."))
                 return
             rec = [p for p in (settings.get("serial_replay_recent") or []) if p != path]
             settings.put(serial_replay_file=path, serial_replay_recent=[path] + rec[:9])
@@ -1022,11 +1023,10 @@ class SerialMonitorPage(QWidget):
         if virt and isinstance(w, ReplayWorker) and w.meta.get("protocol"):
             self.proto.select_protocol(w.meta["protocol"])
         if net:
-            extra = {"udp": " — чекаю на дані", "tcpserver": " — чекаю на клієнта"}.get(w.mode, "")
-            self._sys(f"Підключено: {w.describe()}{extra}")
+            extra = {"udp": _T(" — чекаю на дані"), "tcpserver": _T(" — чекаю на клієнта")}.get(w.mode, "")
+            self._sys(_TF('Підключено: {0}{1}', w.describe(), extra))
         else:
-            self._sys(f"Підключено до {w.port} @ {w.params['baud']} "
-                      f"{w.params['bytesize']}{w.params['parity']}{w.params['stopbits']}")
+            self._sys(_TF('Підключено до {0} @ {1} {2}{3}{4}', w.port, w.params['baud'], w.params['bytesize'], w.params['parity'], w.params['stopbits']))
         self._reconnect_timer.stop()
         self._reconnect_timer.setInterval(800)
         self._want_reconnect = None
@@ -1053,29 +1053,29 @@ class SerialMonitorPage(QWidget):
         if tail:
             self.pending.append(("flush", b"", time.time()))
         if reason == "end":
-            self._sys("▶ Відтворення завершено")
+            self._sys(_T("▶ Відтворення завершено"))
             self.status_changed.emit("", "idle")
             return
         if virt:
-            self._sys(f"Зупинено: {w.describe()}")
+            self._sys(_TF('Зупинено: {0}', w.describe()))
             self.status_changed.emit("", "idle")
             return
         if reason == "lost":
-            self._sys(f"З'єднання {port} втрачено" if net else f"Порт {port} зник (відключено / перезавантаження USB)", "warn")
+            self._sys(_TF("З'єднання {0} втрачено", port) if net else _TF('Порт {0} зник (відключено / перезавантаження USB)', port), "warn")
             if self.chk_autoreconnect.isChecked():
                 self._want_reconnect = params
                 if net:
                     self._want_reconnect["netmode"] = True
                     self._reconnect_timer.setInterval(2000)
                 self._reconnect_timer.start()
-                self.chip_state.set("◌ Чекаю на пристрій…", "warn")
-                self.status_changed.emit(f"{port}: чекаю на пристрій", "lost")
+                self.chip_state.set(_T("◌ Чекаю на пристрій…"), "warn")
+                self.status_changed.emit(_TF('{0}: чекаю на пристрій', port), "lost")
                 return
         elif reason == "":
             if self._suspended_for:
-                self._sys(f"Порт {port} тимчасово звільнено для прошивки", "warn")
+                self._sys(_TF('Порт {0} тимчасово звільнено для прошивки', port), "warn")
             else:
-                self._sys(f"Відключено від {port}")
+                self._sys(_TF('Відключено від {0}', port))
         elif reason == "error" and self._want_reconnect:
             self._reconnect_timer.start()   # пристрій ще не готовий — пробуємо далі
             return
@@ -1134,7 +1134,7 @@ class SerialMonitorPage(QWidget):
 
     def _set_connected_ui(self, on):
         self.btn_connect.setEnabled(True)
-        self.btn_connect.setText("Відключити" if on else "Підключити")
+        self.btn_connect.setText(_T("Відключити") if on else _T("Підключити"))
         for wdg in (self.port_combo, self.baud_combo, self.bits_combo, self.parity_combo, self.stop_combo,
                     self.flow_combo, self.btn_refresh, self.mode_combo, self.host_edit, self.rport_spin, self.lport_spin,
                     self.sim_combo, self.replay_edit, self.btn_replay_pick, self.replay_speed, self.chk_replay_loop,
@@ -1145,7 +1145,7 @@ class SerialMonitorPage(QWidget):
         if on:
             self.chip_state.set(f"● {self.worker.describe()}", "ok")
         else:
-            self.chip_state.set("● Відключено", "dim")
+            self.chip_state.set(_T("● Відключено"), "dim")
             self.lbl_lines.setText("")
 
     def _reset(self, style):
@@ -1357,7 +1357,7 @@ class SerialMonitorPage(QWidget):
 
     def _toggle_pause(self, on):
         self.paused = on
-        self.btn_pause.setText("▶ Продовжити" if on else "⏸ Пауза")
+        self.btn_pause.setText(_T("▶ Продовжити") if on else _T("⏸ Пауза"))
         if not on:
             self._rerender()
 
@@ -1407,7 +1407,7 @@ class SerialMonitorPage(QWidget):
             payload = self._payload_from_input(text, is_hex)
         except ValueError as e:
             self.chk_repeat.setChecked(False)
-            QMessageBox.warning(self, "HEX", f"Некоректні HEX-дані: {e}")
+            QMessageBox.warning(self, "HEX", _TF('Некоректні HEX-дані: {0}', e))
             return
         if not payload:
             return
@@ -1424,7 +1424,7 @@ class SerialMonitorPage(QWidget):
         try:
             self.worker.write(payload)
         except Exception as e:
-            self._sys(f"Помилка відправки: {e}", "err")
+            self._sys(_TF('Помилка відправки: {0}', e), "err")
             return False
         self._tx_total += len(payload)
         if self._rec:
@@ -1440,7 +1440,7 @@ class SerialMonitorPage(QWidget):
             else:
                 payload = escape_text_to_bytes(m.get("data", "")) + LINE_ENDINGS.get(self.eol_combo.currentText(), b"")
         except ValueError as e:
-            QMessageBox.warning(self, "Макрос", f"Некоректні HEX-дані: {e}")
+            QMessageBox.warning(self, _T("Макрос"), _TF('Некоректні HEX-дані: {0}', e))
             return
         self._send_bytes(payload, ("HEX " + " ".join(f"{b:02X}" for b in payload)) if m.get("hex") else m.get("data"))
 
@@ -1462,18 +1462,18 @@ class SerialMonitorPage(QWidget):
 
     def _send_file(self):
         if not self.worker:
-            QMessageBox.information(self, "Serial", "Спочатку підключіться до порту.")
+            QMessageBox.information(self, "Serial", _T("Спочатку підключіться до порту."))
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Надіслати файл")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Надіслати файл"))
         if not path:
             return
         with open(path, "rb") as f:
             data = f.read()
-        if len(data) > 4 * 1024 * 1024 and QMessageBox.question(self, "Файл", f"Файл {human_size(len(data))}. Надіслати?") \
+        if len(data) > 4 * 1024 * 1024 and QMessageBox.question(self, _T("Файл"), _TF('Файл {0}. Надіслати?', human_size(len(data)))) \
                 != QMessageBox.StandardButton.Yes:
             return
-        if self._send_bytes(data, f"[файл {os.path.basename(path)}, {human_size(len(data))}]"):
-            self._sys(f"Надіслано {len(data)} байт з {os.path.basename(path)}")
+        if self._send_bytes(data, _TF('[файл {0}, {1}]', os.path.basename(path), human_size(len(data)))):
+            self._sys(_TF('Надіслано {0} байт з {1}', len(data), os.path.basename(path)))
 
     # ============================ графік ============================
     def _on_series_added(self, name):
@@ -1490,13 +1490,13 @@ class SerialMonitorPage(QWidget):
         self.stats_label.setText("")
 
     def _export_csv(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Експорт CSV", "serial_plot.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Експорт CSV"), "serial_plot.csv", "CSV (*.csv)")
         if path:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(self.plot.to_csv())
 
     def _export_png(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти графік", "serial_plot.png", "PNG (*.png)")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти графік"), "serial_plot.png", "PNG (*.png)")
         if path:
             self.plot.grab().save(path)
 
@@ -1526,7 +1526,7 @@ class SerialMonitorPage(QWidget):
         skip, after = self.pk_skip.value(), self.pk_tail.value()
         end = len(frame) - after
         if end - nbytes <= skip:
-            return False, "коротко"
+            return False, _T("коротко")
         body = frame[skip:end - nbytes]
         got = int.from_bytes(frame[end - nbytes:end], self.pk_order.currentData())
         calc = fn(body)
@@ -1564,7 +1564,7 @@ class SerialMonitorPage(QWidget):
         if self.chk_autoscroll.isChecked():
             t.scrollToBottom()
         extra = f"   ·   CRC: ✅ {self._crc_ok}  ❌ {self._crc_bad}" if self.pk_crc.currentData() else ""
-        self.pk_summary.setText(f"Пакетів: {self.frame_count}{extra}")
+        self.pk_summary.setText(_TF('Пакетів: {0}{1}', self.frame_count, extra))
 
     def _rebuild_packet_table(self):
         self.pk_table.setRowCount(0)
@@ -1582,14 +1582,14 @@ class SerialMonitorPage(QWidget):
     def _clear_packets(self):
         self._packets = []
         self._rebuild_packet_table()
-        self.pk_summary.setText("Пакетів: 0")
+        self.pk_summary.setText(_T("Пакетів: 0"))
 
     # ============================ файли/статистика ============================
     def _toggle_logging(self, on):
         if on:
-            path, flt = QFileDialog.getSaveFileName(self, "Записувати потік у файл",
+            path, flt = QFileDialog.getSaveFileName(self, _T("Записувати потік у файл"),
                                                     time.strftime("serial_%Y%m%d_%H%M%S.serrec"),
-                                                    "Сесія для відтворення (*.serrec);;Текст з часом (*.log *.txt);;Сирі байти (*.bin)")
+                                                    _T("Сесія для відтворення (*.serrec);;Текст з часом (*.log *.txt);;Сирі байти (*.bin)"))
             if not path:
                 self.btn_log.blockSignals(True)
                 self.btn_log.setChecked(False)
@@ -1601,26 +1601,26 @@ class SerialMonitorPage(QWidget):
                 w = self.worker
                 self._rec = SessionRecorder(path, {"port": w.port if w else "", "baud": (w.params or {}).get("baud") if w else None,
                                                    "protocol": self.proto.combo.currentData() or ""})
-                self.btn_log.setText("⏹ Зупинити запис")
-                self._sys(f"Запис сесії в {path} (відтворення: режим «▶ Відтворення запису»)")
+                self.btn_log.setText(_T("⏹ Зупинити запис"))
+                self._sys(_TF('Запис сесії в {0} (відтворення: режим «▶ Відтворення запису»)', path))
                 return
             self._log_binary = path.lower().endswith(".bin")
             self._log_file = open(path, "ab" if self._log_binary else "a", **({} if self._log_binary else {"encoding": "utf-8"}))
-            self.btn_log.setText("⏹ Зупинити запис")
-            self._sys(f"Запис у {path}")
+            self.btn_log.setText(_T("⏹ Зупинити запис"))
+            self._sys(_TF('Запис у {0}', path))
         else:
             if self._rec:
-                self._sys(f"Запис збережено: {self._rec.path} ({human_size(self._rec.bytes)})")
+                self._sys(_TF('Запис збережено: {0} ({1})', self._rec.path, human_size(self._rec.bytes)))
                 self._rec.close()
                 self._rec = None
             if self._log_file:
                 self._log_file.close()
                 self._log_file = None
-            self.btn_log.setText("⏺ Запис у файл")
+            self.btn_log.setText(_T("⏺ Запис у файл"))
 
     def _save_buffer(self):
-        path, flt = QFileDialog.getSaveFileName(self, "Зберегти", time.strftime("serial_%H%M%S.txt"),
-                                                "Видимий текст (*.txt);;Сирі RX-байти (*.bin)")
+        path, flt = QFileDialog.getSaveFileName(self, _T("Зберегти"), time.strftime("serial_%H%M%S.txt"),
+                                                _T("Видимий текст (*.txt);;Сирі RX-байти (*.bin)"))
         if not path:
             return
         if path.lower().endswith(".bin") or "bin" in flt:
@@ -1639,8 +1639,7 @@ class SerialMonitorPage(QWidget):
         avg = sum(self._rate_rx) / max(1, len(self._rate_rx))
         if self.worker or self._rx_total:
             self.lbl_lines.setText((self.lbl_lines.text().split("   ⇅")[0] if self.worker else "") +
-                                   f"   ⇅ RX {human_size(self._rx_total)} · TX {human_size(self._tx_total)} · "
-                                   f"{human_size(avg)}/с · рядків {self._lines_total}")
+                                   _TF('   ⇅ RX {0} · TX {1} · {2}/с · рядків {3}', human_size(self._rx_total), human_size(self._tx_total), human_size(avg), self._lines_total))
         if self.tabs.currentIndex() == 1:
             self.plot.update()
             rows = []
@@ -1653,13 +1652,13 @@ class SerialMonitorPage(QWidget):
 
     def _on_crash_decoded(self, rep):
         n = self.notify
-        n.emit("💥 Плата впала", rep.reason, "err")
+        n.emit(_T("💥 Плата впала"), rep.reason, "err")
         if not self.crash.chk_term.isChecked():
             return
         if not rep.frames:
-            self.pending.append(("sys", f"💥 {rep.reason} — див. вкладку «Збої»".encode("utf-8"), time.time(), "err"))
+            self.pending.append(("sys", _TF('💥 {0} — див. вкладку «Збої»', rep.reason).encode("utf-8"), time.time(), "err"))
             return
-        lines = [f"💥 {rep.reason}" + (" — розшифровка:" if rep.decoded else " — адреси (оберіть ELF у вкладці «Збої»):")]
+        lines = [f"💥 {rep.reason}" + (_T(" — розшифровка:") if rep.decoded else _T(" — адреси (оберіть ELF у вкладці «Збої»):"))]
         if rep.explanation():
             lines.append("   " + rep.explanation())
         if rep.note:
@@ -1674,7 +1673,7 @@ class SerialMonitorPage(QWidget):
 
     def _proto_send(self, data, label):
         if not self._send_bytes(data, f"[{label}]" if label else None) and label:
-            self._sys("Порт не відкрито — команду протоколу не надіслано", "warn")
+            self._sys(_T("Порт не відкрито — команду протоколу не надіслано"), "warn")
 
     def _proto_port(self, p):
         """Рекомендовані параметри порту для протоколу; якщо порт відкритий — перепідключитись."""
@@ -1685,7 +1684,7 @@ class SerialMonitorPage(QWidget):
         self.flow_combo.setCurrentIndex(0)
         if self.worker and not isinstance(self.worker, (NetWorker, SimWorker, ReplayWorker)):
             port = self.worker.port
-            self._sys(f"Перепідключення з параметрами протоколу: {p['baud']} 8{p.get('parity', 'N')}{p.get('stop', 1)}")
+            self._sys(_TF('Перепідключення з параметрами протоколу: {0} 8{1}{2}', p['baud'], p.get('parity', 'N'), p.get('stop', 1)))
             self._reopen(port)
 
     def _reopen(self, port, tries=0):

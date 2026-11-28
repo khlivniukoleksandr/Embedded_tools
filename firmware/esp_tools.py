@@ -1,5 +1,6 @@
 """Панель на сторінці ESP32: таблиця розділів, NVS, eFuse, core dump. Операції з платою йдуть через Esp32Page._start
 (звільнення порту, лог, прогрес, скасування)."""
+from core.i18n import _T, _TF
 import os
 import tempfile
 
@@ -15,22 +16,22 @@ from core.ui import Card, Chip, copy_text, human_size, is_dark, kind_color, mono
 from . import esp_extra as x
 
 PT_TEMPLATES = {
-    "Один застосунок, 4 МБ (типовий IDF)": "nvs,data,nvs,0x9000,0x6000,\nphy_init,data,phy,0xf000,0x1000,\n"
+    _T("Один застосунок, 4 МБ (типовий IDF)"): "nvs,data,nvs,0x9000,0x6000,\nphy_init,data,phy,0xf000,0x1000,\n"
                                            "factory,app,factory,0x10000,1M,\n",
-    "OTA, 4 МБ (два app по 1.25 МБ + SPIFFS)": "nvs,data,nvs,0x9000,0x5000,\notadata,data,ota,0xe000,0x2000,\n"
+    _T("OTA, 4 МБ (два app по 1.25 МБ + SPIFFS)"): "nvs,data,nvs,0x9000,0x5000,\notadata,data,ota,0xe000,0x2000,\n"
                                               "app0,app,ota_0,0x10000,0x140000,\napp1,app,ota_1,0x150000,0x140000,\n"
                                               "spiffs,data,spiffs,0x290000,0x160000,\ncoredump,data,coredump,0x3F0000,0x10000,\n",
-    "Великий застосунок, 4 МБ (huge_app 3 МБ)": "nvs,data,nvs,0x9000,0x5000,\notadata,data,ota,0xe000,0x2000,\n"
+    _T("Великий застосунок, 4 МБ (huge_app 3 МБ)"): "nvs,data,nvs,0x9000,0x5000,\notadata,data,ota,0xe000,0x2000,\n"
                                                "app0,app,ota_0,0x10000,0x300000,\nspiffs,data,spiffs,0x310000,0xE0000,\n"
                                                "coredump,data,coredump,0x3F0000,0x10000,\n",
-    "OTA, 8 МБ": "nvs,data,nvs,0x9000,0x5000,\notadata,data,ota,0xe000,0x2000,\napp0,app,ota_0,0x10000,0x330000,\n"
+    _T("OTA, 8 МБ"): "nvs,data,nvs,0x9000,0x5000,\notadata,data,ota,0xe000,0x2000,\napp0,app,ota_0,0x10000,0x330000,\n"
                  "app1,app,ota_1,0x340000,0x330000,\nspiffs,data,spiffs,0x670000,0x180000,\n"
                  "coredump,data,coredump,0x7F0000,0x10000,\n",
-    "OTA, 16 МБ": "nvs,data,nvs,0x9000,0x5000,\notadata,data,ota,0xe000,0x2000,\napp0,app,ota_0,0x10000,0x640000,\n"
+    _T("OTA, 16 МБ"): "nvs,data,nvs,0x9000,0x5000,\notadata,data,ota,0xe000,0x2000,\napp0,app,ota_0,0x10000,0x640000,\n"
                   "app1,app,ota_1,0x650000,0x640000,\nspiffs,data,spiffs,0xc90000,0x360000,\n"
                   "coredump,data,coredump,0xFF0000,0x10000,\n",
 }
-FLASH_SIZES = [("2 МБ", 2 << 20), ("4 МБ", 4 << 20), ("8 МБ", 8 << 20), ("16 МБ", 16 << 20), ("32 МБ", 32 << 20)]
+FLASH_SIZES = [(_T("2 МБ"), 2 << 20), (_T("4 МБ"), 4 << 20), (_T("8 МБ"), 8 << 20), (_T("16 МБ"), 16 << 20), (_T("32 МБ"), 32 << 20)]
 
 
 def _tbl(cols, stretch=None):
@@ -114,20 +115,20 @@ class FlashMap(QWidget):
         used = sum(x_.size for x_ in self.parts) + 0x9000
         p.setPen(QPen(QColor(kind_color("dim") or "gray")))
         p.drawText(QRectF(1, h + 4, w, 18), Qt.AlignmentFlag.AlignLeft,
-                   f"Зайнято {human_size(used)} з {human_size(self.size)} · вільно {human_size(max(0, self.size - used))}")
+                   _TF('Зайнято {0} з {1} · вільно {2}', human_size(used), human_size(self.size), human_size(max(0, self.size - used))))
         p.end()
 
 
 class EspToolsPanel(Card):
     def __init__(self, page):
-        super().__init__("🧰 Розділи · NVS · eFuse · Core dump",
-                         "Читання й редагування таблиці розділів, перегляд налаштувань у NVS, стан eFuse "
-                         "і розшифровка core dump після падіння")
+        super().__init__(_T("🧰 Розділи · NVS · eFuse · Core dump"),
+                         _T("Читання й редагування таблиці розділів, перегляд налаштувань у NVS, стан eFuse "
+                         "і розшифровка core dump після падіння"))
         self.page = page
         self.parts = []
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_pt(), "🗂 Розділи")
+        self.tabs.addTab(self._build_pt(), _T("🗂 Розділи"))
         self.tabs.addTab(self._build_nvs(), "🔑 NVS")
         self.tabs.addTab(self._build_efuse(), "🔥 eFuse")
         self.tabs.addTab(self._build_core(), "💥 Core dump")
@@ -176,16 +177,16 @@ class EspToolsPanel(Card):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn("📥 Прочитати з плати", self.pt_read, True, True,
-                                "Прочитати таблицю розділів з адреси 0x8000"))
-        bar.addWidget(self._btn("📂 Відкрити…", self.pt_open, tip=".csv або .bin (partitions.bin із build/)"))
+        bar.addWidget(self._btn(_T("📥 Прочитати з плати"), self.pt_read, True, True,
+                                _T("Прочитати таблицю розділів з адреси 0x8000")))
+        bar.addWidget(self._btn(_T("📂 Відкрити…"), self.pt_open, tip=_T(".csv або .bin (partitions.bin із build/)")))
         self.pt_tpl = ComboBox()
-        self.pt_tpl.addItem("Шаблон…")
+        self.pt_tpl.addItem(_T("Шаблон…"))
         self.pt_tpl.addItems(list(PT_TEMPLATES))
         self.pt_tpl.currentIndexChanged.connect(self._pt_template)
         bar.addWidget(self.pt_tpl)
-        bar.addWidget(self._btn("＋ Рядок", self._pt_add_row))
-        bar.addWidget(self._btn("－ Рядок", self._pt_del_row))
+        bar.addWidget(self._btn(_T("＋ Рядок"), self._pt_add_row))
+        bar.addWidget(self._btn(_T("－ Рядок"), self._pt_del_row))
         bar.addStretch(1)
         bar.addWidget(QLabel("Flash:"))
         self.pt_flash = ComboBox()
@@ -197,19 +198,19 @@ class EspToolsPanel(Card):
         lay.addLayout(bar)
         self.pt_map = FlashMap()
         lay.addWidget(self.pt_map)
-        self.pt_tbl = _tbl(["Назва", "Тип", "Підтип", "Зсув", "Розмір", "Прапорці"], stretch=0)
+        self.pt_tbl = _tbl([_T("Назва"), _T("Тип"), _T("Підтип"), _T("Зсув"), _T("Розмір"), _T("Прапорці")], stretch=0)
         self.pt_tbl.itemChanged.connect(self._pt_edited)
         lay.addWidget(self.pt_tbl, 1)
         self.pt_issues = QHBoxLayout()
         self.pt_issues.setSpacing(6)
         lay.addLayout(self.pt_issues)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn("💾 Зберегти CSV…", self.pt_save_csv))
-        bar.addWidget(self._btn("💾 Зберегти .bin…", self.pt_save_bin))
-        bar.addWidget(self._btn("📋 Копіювати CSV", lambda: copy_text(x.to_csv(self.parts))))
+        bar.addWidget(self._btn(_T("💾 Зберегти CSV…"), self.pt_save_csv))
+        bar.addWidget(self._btn(_T("💾 Зберегти .bin…"), self.pt_save_bin))
+        bar.addWidget(self._btn(_T("📋 Копіювати CSV"), lambda: copy_text(x.to_csv(self.parts))))
         bar.addStretch(1)
-        bar.addWidget(self._btn("⚡ Записати в плату (0x8000)", self.pt_write, device=True,
-                                tip="Записати таблицю розділів. Дані в розділах, що змістилися, стануть недійсними"))
+        bar.addWidget(self._btn(_T("⚡ Записати в плату (0x8000)"), self.pt_write, device=True,
+                                tip=_T("Записати таблицю розділів. Дані в розділах, що змістилися, стануть недійсними")))
         lay.addLayout(bar)
         return w
 
@@ -266,8 +267,8 @@ class EspToolsPanel(Card):
         if idx <= 0:
             return
         name = self.pt_tpl.currentText()
-        self._pt_set(x.parse_pt_csv(PT_TEMPLATES[name]), f"Шаблон: {name}")
-        size = 16 << 20 if "16" in name else 8 << 20 if "8 МБ" in name else 4 << 20
+        self._pt_set(x.parse_pt_csv(PT_TEMPLATES[name]), _TF('Шаблон: {0}', name))
+        size = 16 << 20 if "16" in name else 8 << 20 if _T("8 МБ") in name else 4 << 20
         self.pt_flash.setCurrentIndex(next(i for i, (_, v) in enumerate(FLASH_SIZES) if v == size))
         self.pt_tpl.blockSignals(True)
         self.pt_tpl.setCurrentIndex(0)
@@ -286,9 +287,9 @@ class EspToolsPanel(Card):
     def pt_read(self, then=None):
         def ok(data):
             if x.is_empty_flash(data):
-                self.page.log.log("За адресою 0x8000 порожньо (0xFF) — таблиці розділів немає: flash стерта "
-                                  "або прошивка без неї", "warn")
-                self._pt_set([], "Таблиці розділів на платі немає")
+                self.page.log.log(_T("За адресою 0x8000 порожньо (0xFF) — таблиці розділів немає: flash стерта "
+                                  "або прошивка без неї"), "warn")
+                self._pt_set([], _T("Таблиці розділів на платі немає"))
                 return
             try:
                 parts, md5 = x.parse_pt_bin(data)
@@ -296,15 +297,15 @@ class EspToolsPanel(Card):
                 self.page.log.log(str(e), "err")
                 return
             self._guess_flash_size()
-            self._pt_set(parts, "Прочитано з плати" + ("" if md5 is not False else " · ⚠ MD5 не збігається"))
-            self.page.log.log(f"Таблиця розділів: {len(parts)} розділ(и)", "ok")
+            self._pt_set(parts, _T("Прочитано з плати") + ("" if md5 is not False else _T(" · ⚠ MD5 не збігається")))
+            self.page.log.log(_TF('Таблиця розділів: {0} розділ(и)', len(parts)), "ok")
             if then:
                 then(parts)
-        self._read_region("Читання таблиці розділів", x.PT_OFFSET, x.PT_MAX, ok, "partitions.bin")
+        self._read_region(_T("Читання таблиці розділів"), x.PT_OFFSET, x.PT_MAX, ok, "partitions.bin")
 
     def pt_open(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Таблиця розділів", settings.get("esp_last_dir") or "",
-                                              "Таблиця розділів (*.csv *.bin);;Усі (*)")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Таблиця розділів"), settings.get("esp_last_dir") or "",
+                                              _T("Таблиця розділів (*.csv *.bin);;Усі (*)"))
         if not path:
             return
         try:
@@ -315,7 +316,7 @@ class EspToolsPanel(Card):
             else:
                 parts = x.parse_pt_csv(data.decode("utf-8", "replace"))
         except (ValueError, OSError) as e:
-            QMessageBox.warning(self, "Таблиця розділів", str(e))
+            QMessageBox.warning(self, _T("Таблиця розділів"), str(e))
             return
         self._pt_set(parts, os.path.basename(path))
 
@@ -324,12 +325,12 @@ class EspToolsPanel(Card):
         if not self.parts:
             return False
         if issues:
-            return QMessageBox.question(self, "Таблиця з помилками", "Є помилки:\n• " + "\n• ".join(issues)
-                                        + "\n\nВсе одно продовжити?") == QMessageBox.StandardButton.Yes
+            return QMessageBox.question(self, _T("Таблиця з помилками"), _T("Є помилки:\n• ") + "\n• ".join(issues)
+                                        + _T("\n\nВсе одно продовжити?")) == QMessageBox.StandardButton.Yes
         return True
 
     def pt_save_csv(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти CSV", "partitions.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти CSV"), "partitions.csv", "CSV (*.csv)")
         if path:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(x.to_csv(self.parts))
@@ -337,7 +338,7 @@ class EspToolsPanel(Card):
     def pt_save_bin(self):
         if not self._pt_valid_or_ask():
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти .bin", "partitions.bin", "Бінарник (*.bin)")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти .bin"), "partitions.bin", _T("Бінарник (*.bin)"))
         if path:
             with open(path, "wb") as f:
                 f.write(x.build_pt_bin(self.parts))
@@ -345,12 +346,12 @@ class EspToolsPanel(Card):
     def pt_write(self):
         if not self._pt_valid_or_ask():
             return
-        if QMessageBox.question(self, "Записати таблицю розділів?",
-                                "Таблицю буде записано на 0x8000. Якщо розділи змістилися, застосунок, NVS або "
-                                "файлова система за новими адресами стануть недійсними.\n\nПродовжити?") \
+        if QMessageBox.question(self, _T("Записати таблицю розділів?"),
+                                _T("Таблицю буде записано на 0x8000. Якщо розділи змістилися, застосунок, NVS або "
+                                "файлова система за новими адресами стануть недійсними.\n\nПродовжити?")) \
                 != QMessageBox.StandardButton.Yes:
             return
-        self._write_region("Запис таблиці розділів", x.PT_OFFSET, x.build_pt_bin(self.parts), "partitions_new.bin")
+        self._write_region(_T("Запис таблиці розділів"), x.PT_OFFSET, x.build_pt_bin(self.parts), "partitions_new.bin")
 
     # ============================== NVS ==============================
     def _build_nvs(self):
@@ -358,30 +359,30 @@ class EspToolsPanel(Card):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn("📥 Прочитати з плати", self.nvs_read, True, True,
-                                "Знайти розділ nvs у таблиці розділів і прочитати його"))
-        bar.addWidget(self._btn("📂 Відкрити .bin…", self.nvs_open))
+        bar.addWidget(self._btn(_T("📥 Прочитати з плати"), self.nvs_read, True, True,
+                                _T("Знайти розділ nvs у таблиці розділів і прочитати його")))
+        bar.addWidget(self._btn(_T("📂 Відкрити .bin…"), self.nvs_open))
         self.nvs_filter = LineEdit()
-        self.nvs_filter.setPlaceholderText("Фільтр: простір імен, ключ або значення")
+        self.nvs_filter.setPlaceholderText(_T("Фільтр: простір імен, ключ або значення"))
         self.nvs_filter.textChanged.connect(self._nvs_fill)
         bar.addWidget(self.nvs_filter, 1)
         lay.addLayout(bar)
-        self.nvs_info = QLabel("Розділ NVS зберігає налаштування: Wi-Fi, Preferences (Arduino), калібрування, "
-                               "лічильники. Дані читаються як є — без розшифрування (для NVS encryption потрібен ключ).")
+        self.nvs_info = QLabel(_T("Розділ NVS зберігає налаштування: Wi-Fi, Preferences (Arduino), калібрування, "
+                               "лічильники. Дані читаються як є — без розшифрування (для NVS encryption потрібен ключ)."))
         self.nvs_info.setWordWrap(True)
         self.nvs_info.setStyleSheet("color: gray;")
         lay.addWidget(self.nvs_info)
-        self.nvs_tbl = _tbl(["Простір імен", "Ключ", "Тип", "Значення", "CRC"], stretch=3)
+        self.nvs_tbl = _tbl([_T("Простір імен"), _T("Ключ"), _T("Тип"), _T("Значення"), "CRC"], stretch=3)
         self.nvs_tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.nvs_tbl.cellDoubleClicked.connect(lambda r, c: copy_text(self.nvs_tbl.item(r, 3).text()))
         lay.addWidget(self.nvs_tbl, 1)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn("💾 Експорт CSV…", self.nvs_export,
-                                tip="CSV у форматі nvs_partition_gen — його можна відредагувати і зібрати назад"))
-        bar.addWidget(self._btn("🧱 Зібрати .bin з CSV…", self.nvs_generate,
-                                tip="Офіційний генератор Espressif (esp-idf-nvs-partition-gen)"))
+        bar.addWidget(self._btn(_T("💾 Експорт CSV…"), self.nvs_export,
+                                tip=_T("CSV у форматі nvs_partition_gen — його можна відредагувати і зібрати назад")))
+        bar.addWidget(self._btn(_T("🧱 Зібрати .bin з CSV…"), self.nvs_generate,
+                                tip=_T("Офіційний генератор Espressif (esp-idf-nvs-partition-gen)")))
         bar.addStretch(1)
-        bar.addWidget(self._btn("⚡ Записати .bin у розділ NVS…", self.nvs_write, device=True))
+        bar.addWidget(self._btn(_T("⚡ Записати .bin у розділ NVS…"), self.nvs_write, device=True))
         lay.addLayout(bar)
         self.nvs_entries = []
         return w
@@ -393,15 +394,15 @@ class EspToolsPanel(Card):
     def nvs_read(self):
         def got_pt(parts):
             p = self._nvs_part(parts)
-            self._read_region(f"Читання NVS (0x{p.offset:X}, {x.fmt_size(p.size)})", p.offset, p.size,
-                              lambda d: self._nvs_show(d, f"з плати, 0x{p.offset:X}"), "nvs.bin")
+            self._read_region(_TF('Читання NVS (0x{0:X}, {1})', p.offset, x.fmt_size(p.size)), p.offset, p.size,
+                              lambda d: self._nvs_show(d, _TF('з плати, 0x{0:X}', p.offset)), "nvs.bin")
         if self.parts:
             got_pt(self.parts)
         else:
             self.pt_read(then=got_pt)
 
     def nvs_open(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Образ NVS", "", "Бінарник (*.bin);;Усі (*)")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Образ NVS"), "", _T("Бінарник (*.bin);;Усі (*)"))
         if path:
             with open(path, "rb") as f:
                 self._nvs_show(f.read(), os.path.basename(path))
@@ -409,21 +410,21 @@ class EspToolsPanel(Card):
     def _nvs_show(self, data, src):
         if x.is_empty_flash(data):
             self.nvs_entries = []
-            self.nvs_info.setText(f"NVS ({src}) порожній — записів немає.")
+            self.nvs_info.setText(_TF('NVS ({0}) порожній — записів немає.', src))
             self._nvs_fill()
             return
         try:
             self.nvs_entries, pages = x.parse_nvs(data)
         except Exception as e:
-            self.page.log.log(f"Не вдалося розібрати NVS: {e}", "err")
+            self.page.log.log(_TF('Не вдалося розібрати NVS: {0}', e), "err")
             return
         st = {}
         for p in pages:
             st[p["state"]] = st.get(p["state"], 0) + 1
         bad = sum(1 for e in self.nvs_entries if not e.crc_ok)
-        self.nvs_info.setText(f"NVS ({src}): {len(self.nvs_entries)} записів · сторінки: "
+        self.nvs_info.setText(_TF('NVS ({0}): {1} записів · сторінки: ', src, len(self.nvs_entries))
                               + ", ".join(f"{k} {v}" for k, v in st.items())
-                              + (f" · ⚠ з помилкою CRC: {bad}" if bad else ""))
+                              + (_TF(' · ⚠ з помилкою CRC: {0}', bad) if bad else ""))
         self._nvs_fill()
 
     def _nvs_fill(self, *_):
@@ -436,13 +437,13 @@ class EspToolsPanel(Card):
                 self.nvs_tbl.setItem(r, c, _it(v, kind_color("err") if (c == 4 and not e.crc_ok) else None))
 
     def nvs_export(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Експорт NVS", "nvs.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Експорт NVS"), "nvs.csv", "CSV (*.csv)")
         if path:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(x.nvs_to_csv(self.nvs_entries))
 
     def nvs_generate(self):
-        src, _ = QFileDialog.getOpenFileName(self, "CSV для NVS", "", "CSV (*.csv)")
+        src, _ = QFileDialog.getOpenFileName(self, _T("CSV для NVS"), "", "CSV (*.csv)")
         if not src:
             return
         size = self._nvs_part(self.parts).size if self.parts else 0x6000
@@ -450,29 +451,28 @@ class EspToolsPanel(Card):
             with open(src, encoding="utf-8") as f:
                 data = x.generate_nvs(f.read(), size)
         except Exception as e:
-            QMessageBox.warning(self, "NVS", f"Помилка генерації: {e}")
+            QMessageBox.warning(self, "NVS", _TF('Помилка генерації: {0}', e))
             return
-        dst, _ = QFileDialog.getSaveFileName(self, "Зберегти образ NVS", os.path.splitext(src)[0] + ".bin",
-                                             "Бінарник (*.bin)")
+        dst, _ = QFileDialog.getSaveFileName(self, _T("Зберегти образ NVS"), os.path.splitext(src)[0] + ".bin",
+                                             _T("Бінарник (*.bin)"))
         if dst:
             with open(dst, "wb") as f:
                 f.write(data)
             self._nvs_show(data, os.path.basename(dst))
 
     def nvs_write(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Образ NVS для запису", "", "Бінарник (*.bin)")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Образ NVS для запису"), "", _T("Бінарник (*.bin)"))
         if not path:
             return
         with open(path, "rb") as f:
             data = f.read()
         p = self._nvs_part(self.parts)
         if len(data) > p.size:
-            QMessageBox.warning(self, "NVS", f"Образ ({len(data)} Б) більший за розділ ({p.size} Б).")
+            QMessageBox.warning(self, "NVS", _TF('Образ ({0} Б) більший за розділ ({1} Б).', len(data), p.size))
             return
-        if QMessageBox.question(self, "Записати NVS?", f"Записати {os.path.basename(path)} у розділ «{p.name}» "
-                                                       f"(0x{p.offset:X})? Поточні налаштування буде замінено.") \
+        if QMessageBox.question(self, _T("Записати NVS?"), _TF('Записати {0} у розділ «{1}» (0x{2:X})? Поточні налаштування буде замінено.', os.path.basename(path), p.name, p.offset)) \
                 == QMessageBox.StandardButton.Yes:
-            self._write_region("Запис NVS", p.offset, data, "nvs_new.bin")
+            self._write_region(_T("Запис NVS"), p.offset, data, "nvs_new.bin")
 
     # ============================== eFuse ==============================
     def _build_efuse(self):
@@ -480,23 +480,23 @@ class EspToolsPanel(Card):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn("📥 Прочитати eFuse", self.efuse_read, True, True))
+        bar.addWidget(self._btn(_T("📥 Прочитати eFuse"), self.efuse_read, True, True))
         self.ef_filter = LineEdit()
-        self.ef_filter.setPlaceholderText("Фільтр за назвою або описом")
+        self.ef_filter.setPlaceholderText(_T("Фільтр за назвою або описом"))
         self.ef_filter.textChanged.connect(self._ef_fill)
         bar.addWidget(self.ef_filter, 1)
-        bar.addWidget(self._btn("📋 Копіювати все", self._ef_copy))
+        bar.addWidget(self._btn(_T("📋 Копіювати все"), self._ef_copy))
         lay.addLayout(bar)
         self.ef_verdict = QHBoxLayout()
         self.ef_verdict.setSpacing(6)
         lay.addLayout(self.ef_verdict)
-        note = QLabel("Лише читання. Запис eFuse незворотний (зокрема вмикання шифрування і Secure Boot), тому "
-                      "програма його не робить — для цього є espefuse у терміналі.")
+        note = QLabel(_T("Лише читання. Запис eFuse незворотний (зокрема вмикання шифрування і Secure Boot), тому "
+                      "програма його не робить — для цього є espefuse у терміналі."))
         note.setWordWrap(True)
         note.setStyleSheet("color: gray;")
         lay.addWidget(note)
         self.ef_tree = QTreeWidget()
-        self.ef_tree.setHeaderLabels(["Назва", "Значення", "R/W", "Опис"])
+        self.ef_tree.setHeaderLabels([_T("Назва"), _T("Значення"), "R/W", _T("Опис")])
         self.ef_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.ef_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.ef_tree.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
@@ -521,14 +521,14 @@ class EspToolsPanel(Card):
             try:
                 self.ef_groups = x.parse_efuse_json(text)
             except ValueError as e:
-                self.page.log.log(f"Не вдалося розібрати eFuse: {e}", "err")
+                self.page.log.log(_TF('Не вдалося розібрати eFuse: {0}', e), "err")
                 return
             _clear(self.ef_verdict)
             for lvl, t in x.efuse_warnings(self.ef_groups):
                 self.ef_verdict.addWidget(Chip(t, lvl))
             self.ef_verdict.addStretch(1)
             self._ef_fill()
-        self.page._start("Читання eFuse", work, port, on_ok=ok)
+        self.page._start(_T("Читання eFuse"), work, port, on_ok=ok)
 
     def _ef_fill(self, *_):
         q = self.ef_filter.text().strip().lower()
@@ -564,21 +564,21 @@ class EspToolsPanel(Card):
         lay.setContentsMargins(0, 8, 0, 0)
         row = QHBoxLayout()
         self.core_elf = LineEdit()
-        self.core_elf.setPlaceholderText("ELF прошивки (build/*.elf або .pio/build/<env>/firmware.elf) — "
-                                         "для назв функцій і рядків")
+        self.core_elf.setPlaceholderText(_T("ELF прошивки (build/*.elf або .pio/build/<env>/firmware.elf) — "
+                                         "для назв функцій і рядків"))
         self.core_elf.setText(settings.get("esp_core_elf") or "")
         self.core_elf.textChanged.connect(lambda t: settings.put(esp_core_elf=t))
         row.addWidget(self.core_elf, 1)
-        row.addWidget(self._btn("📂", self._core_pick_elf, tip="Обрати ELF"))
+        row.addWidget(self._btn("📂", self._core_pick_elf, tip=_T("Обрати ELF")))
         lay.addLayout(row)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn("📥 Прочитати з плати", self.core_read, True, True,
-                                "Прочитати розділ coredump (потрібен CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH)"))
-        bar.addWidget(self._btn("📂 Файл дампа…", self.core_open))
-        bar.addWidget(self._btn("📋 Вставити з логу UART…", self.core_paste,
-                                tip="Блок між CORE DUMP START і CORE DUMP END (режим ESP_COREDUMP_ENABLE_TO_UART)"))
+        bar.addWidget(self._btn(_T("📥 Прочитати з плати"), self.core_read, True, True,
+                                _T("Прочитати розділ coredump (потрібен CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH)")))
+        bar.addWidget(self._btn(_T("📂 Файл дампа…"), self.core_open))
+        bar.addWidget(self._btn(_T("📋 Вставити з логу UART…"), self.core_paste,
+                                tip=_T("Блок між CORE DUMP START і CORE DUMP END (режим ESP_COREDUMP_ENABLE_TO_UART)")))
         bar.addStretch(1)
-        bar.addWidget(self._btn("🧽 Стерти розділ coredump", self.core_erase, device=True))
+        bar.addWidget(self._btn(_T("🧽 Стерти розділ coredump"), self.core_erase, device=True))
         lay.addLayout(bar)
         self.core_chips = QHBoxLayout()
         self.core_chips.setSpacing(6)
@@ -587,20 +587,20 @@ class EspToolsPanel(Card):
         self.core_panic.setWordWrap(True)
         self.core_panic.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.core_panic)
-        self.core_tbl = _tbl(["", "Задача", "PC → функція", "Повернення → функція", "SP"], stretch=2)
+        self.core_tbl = _tbl(["", _T("Задача"), _T("PC → функція"), _T("Повернення → функція"), "SP"], stretch=2)
         self.core_tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.core_tbl.setWordWrap(True)
         lay.addWidget(self.core_tbl, 1)
-        self.core_hint = QLabel("Без gdb показуються PC і адреса повернення кожної задачі. Повний backtrace — "
-                                "`idf.py coredump-info` з ESP-IDF.")
+        self.core_hint = QLabel(_T("Без gdb показуються PC і адреса повернення кожної задачі. Повний backtrace — "
+                                "`idf.py coredump-info` з ESP-IDF."))
         self.core_hint.setStyleSheet("color: gray;")
         self.core_hint.setWordWrap(True)
         lay.addWidget(self.core_hint)
         return w
 
     def _core_pick_elf(self):
-        path, _ = QFileDialog.getOpenFileName(self, "ELF прошивки", os.path.dirname(self.core_elf.text()),
-                                              "ELF (*.elf);;Усі (*)")
+        path, _ = QFileDialog.getOpenFileName(self, _T("ELF прошивки"), os.path.dirname(self.core_elf.text()),
+                                              _T("ELF (*.elf);;Усі (*)"))
         if path:
             self.core_elf.setText(path)
 
@@ -612,11 +612,11 @@ class EspToolsPanel(Card):
         def got_pt(parts):
             p = x.find(parts, 0x01, 0x03)
             if not p:
-                self.page.log.log("У таблиці розділів немає розділу coredump — увімкніть у menuconfig "
-                                  "Core dump → Flash і додайте розділ (data, coredump, 64K)", "warn")
+                self.page.log.log(_T("У таблиці розділів немає розділу coredump — увімкніть у menuconfig "
+                                  "Core dump → Flash і додайте розділ (data, coredump, 64K)"), "warn")
                 return
             self._core_part = p
-            self._read_region("Читання core dump", p.offset, p.size, lambda d: self._core_show(d, "з плати"),
+            self._read_region(_T("Читання core dump"), p.offset, p.size, lambda d: self._core_show(d, _T("з плати")),
                               "coredump.bin")
         if self.parts:
             got_pt(self.parts)
@@ -624,7 +624,7 @@ class EspToolsPanel(Card):
             self.pt_read(then=got_pt)
 
     def core_open(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Core dump", "", "Дамп (*.bin *.b64 *.txt *.log);;Усі (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "Core dump", "", _T("Дамп (*.bin *.b64 *.txt *.log);;Усі (*)"))
         if not path:
             return
         with open(path, "rb") as f:
@@ -635,9 +635,9 @@ class EspToolsPanel(Card):
 
     def core_paste(self):
         dlg = QDialog(self)
-        dlg.setWindowTitle("Core dump з логу UART")
+        dlg.setWindowTitle(_T("Core dump з логу UART"))
         lay = QVBoxLayout(dlg)
-        lay.addWidget(QLabel("Вставте лог разом з рядками «CORE DUMP START» і «CORE DUMP END»:"))
+        lay.addWidget(QLabel(_T("Вставте лог разом з рядками «CORE DUMP START» і «CORE DUMP END»:")))
         ed = QPlainTextEdit()
         ed.setFont(mono_font(9))
         ed.setMinimumSize(640, 360)
@@ -650,9 +650,9 @@ class EspToolsPanel(Card):
             return
         data = x.extract_b64_from_log(ed.toPlainText())
         if not data:
-            QMessageBox.warning(self, "Core dump", "Не знайдено блок CORE DUMP START … CORE DUMP END.")
+            QMessageBox.warning(self, "Core dump", _T("Не знайдено блок CORE DUMP START … CORE DUMP END."))
             return
-        self._core_show(data, "з логу UART")
+        self._core_show(data, _T("з логу UART"))
 
     def _core_show(self, data, src):
         _clear(self.core_chips)
@@ -661,17 +661,17 @@ class EspToolsPanel(Card):
         try:
             info = x.decode_coredump(data, self._elf())
         except Exception as e:
-            kind = "info" if "порожній" in str(e) else "err"
+            kind = "info" if x.is_empty_flash(data) else "err"
             self.core_chips.addWidget(Chip(str(e), kind))
             self.core_chips.addStretch(1)
             return
-        self.core_chips.addWidget(Chip(f"Дамп {src} · формат {info.version} · {info.arch}", "info"))
+        self.core_chips.addWidget(Chip(_TF('Дамп {0} · формат {1} · {2}', src, info.version, info.arch), "info"))
         if info.cause:
-            self.core_chips.addWidget(Chip(f"Причина: {info.cause}", "err"))
+            self.core_chips.addWidget(Chip(_TF('Причина: {0}', info.cause), "err"))
         if info.excvaddr:
-            self.core_chips.addWidget(Chip(f"Адреса збою 0x{info.excvaddr:08X}", "warn"))
+            self.core_chips.addWidget(Chip(_TF('Адреса збою 0x{0:08X}', info.excvaddr), "warn"))
         if info.sha_mismatch:
-            self.core_chips.addWidget(Chip("⚠ ELF не від цієї прошивки — назви функцій можуть бути хибні", "warn"))
+            self.core_chips.addWidget(Chip(_T("⚠ ELF не від цієї прошивки — назви функцій можуть бути хибні"), "warn"))
         self.core_chips.addStretch(1)
         self.core_panic.setText(info.panic)
         sym = None
@@ -681,7 +681,7 @@ class EspToolsPanel(Card):
                 from serial_tools.crash import Symbolizer
                 sym = Symbolizer(elf)
             except Exception as e:
-                self.page.log.log(f"ELF не прочитано: {e}", "warn")
+                self.page.log.log(_TF('ELF не прочитано: {0}', e), "warn")
         res = sym.lookup_many([a for t in info.tasks for a in (t.pc, t.ret) if a]) if sym else {}
 
         def where(a):
@@ -705,10 +705,9 @@ class EspToolsPanel(Card):
     def core_erase(self):
         p = getattr(self, "_core_part", None) or (x.find(self.parts, 0x01, 0x03) if self.parts else None)
         if not p:
-            QMessageBox.information(self, "Core dump", "Спершу прочитайте таблицю розділів або дамп з плати.")
+            QMessageBox.information(self, "Core dump", _T("Спершу прочитайте таблицю розділів або дамп з плати."))
             return
-        if QMessageBox.question(self, "Стерти core dump?", f"Стерти розділ «{p.name}» (0x{p.offset:X}, "
-                                                           f"{x.fmt_size(p.size)})?") != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, _T("Стерти core dump?"), _TF('Стерти розділ «{0}» (0x{1:X}, {2})?', p.name, p.offset, x.fmt_size(p.size))) != QMessageBox.StandardButton.Yes:
             return
         port = self._port()
         args = self.page._base_args(port) + ["erase-region", hex(p.offset), hex(p.size)]
@@ -716,4 +715,4 @@ class EspToolsPanel(Card):
         def work(job):
             from .esp32 import run_esptool
             run_esptool(job, args)
-        self.page._start("Стирання core dump", work, port)
+        self.page._start(_T("Стирання core dump"), work, port)

@@ -1,5 +1,6 @@
 """Сповіщення: системні (іконка в треї — Windows / macOS / Linux) + вбудовані «тости» як запасний варіант
 (наприклад, у GNOME без трею або коли вікно активне)."""
+from core.i18n import _T
 from PyQt6.QtCore import Qt, QObject, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QAction
 from PyQt6.QtWidgets import QApplication, QFrame, QLabel, QMenu, QSystemTrayIcon, QVBoxLayout, QWidget
@@ -83,9 +84,9 @@ class Notifier(QObject):
                 self.tray = QSystemTrayIcon(make_icon(settings.get("accent")), window)
                 self.tray.setToolTip("SSH & SFTP manager")
                 menu = QMenu()
-                a_open = QAction("Відкрити", menu)
+                a_open = QAction(_T("Відкрити"), menu)
                 a_open.triggered.connect(self.open_requested.emit)
-                a_quit = QAction("Вийти", menu)
+                a_quit = QAction(_T("Вийти"), menu)
                 a_quit.triggered.connect(window.close)
                 menu.addAction(a_open)
                 menu.addSeparator()

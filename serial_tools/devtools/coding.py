@@ -1,4 +1,5 @@
 """Логіка без GUI: C-структури (розбір/пакування), кодування кадрів (COBS, SLIP, HDLC…), printf, генератор таблиць."""
+from core.i18n import _T, _TF
 import base64
 import math
 import re
@@ -30,14 +31,14 @@ def parse_struct(text):
         decl = re.sub(r"\b(const|volatile|static)\b", "", decl).strip()
         dm = re.match(r"^(.+?)\s+([A-Za-z_]\w*)\s*(?:\[\s*(\d+)\s*\])?\s*(?::\s*\d+)?$", decl)
         if not dm:
-            raise ValueError(f"Не розібрано: «{decl}»")
+            raise ValueError(_TF('Не розібрано: «{0}»', decl))
         ctype, name, cnt = dm.group(1).strip(), dm.group(2), int(dm.group(3) or 1)
         ctype = " ".join(ctype.split())
         if ctype not in CTYPES:
-            raise ValueError(f"Невідомий тип «{ctype}» (поле {name})")
+            raise ValueError(_TF('Невідомий тип «{0}» (поле {1})', ctype, name))
         fields.append((name, ctype, cnt))
     if not fields:
-        raise ValueError("Поля не знайдено")
+        raise ValueError(_T("Поля не знайдено"))
     return fields
 
 
@@ -68,7 +69,7 @@ def layout(fields, packed=True, endian="<"):
 def unpack(fields, data, packed=True, endian="<"):
     rows, total, _ = layout(fields, packed, endian)
     if len(data) < total:
-        raise ValueError(f"Даних {len(data)} Б, а структура займає {total} Б")
+        raise ValueError(_TF('Даних {0} Б, а структура займає {1} Б', len(data), total))
     out = []
     for name, ctype, cnt, off, size in rows:
         code, sz = CTYPES[ctype]
@@ -100,7 +101,7 @@ def pack(fields, values, packed=True, endian="<"):
             if code in "fd":
                 vals.append(float(p))
             elif code == "?":
-                vals.append(p.lower() in ("1", "true", "так", "on"))
+                vals.append(p.lower() in ("1", "true", _T("так"), "on"))
             else:
                 vals.append(int(p, 0))
         buf[off:off + size] = struct.pack(endian + code * cnt, *vals)
@@ -134,7 +135,7 @@ def cobs_decode(data):
     while i < len(data):
         code = data[i]
         if code == 0:
-            raise ValueError(f"Нуль усередині COBS-кадру (позиція {i})")
+            raise ValueError(_TF('Нуль усередині COBS-кадру (позиція {0})', i))
         i += 1
         out += data[i:i + code - 1]
         i += code - 1
@@ -224,7 +225,7 @@ def c_escape(data):
 
 
 CODECS = [  # (ключ, назва, кодувати(bytes)→bytes|str, декодувати(bytes|str)→bytes, вхід декодування текстовий?)
-    ("cobs", "COBS (нуль — роздільник кадрів)", cobs_encode, cobs_decode, False),
+    ("cobs", _T("COBS (нуль — роздільник кадрів)"), cobs_encode, cobs_decode, False),
     ("slip", "SLIP (RFC 1055, 0xC0)", slip_encode, slip_decode, False),
     ("hdlc", "HDLC / PPP byte-stuffing (0x7E, 0x7D^0x20)", hdlc_encode, hdlc_decode, False),
     ("b64", "Base64", lambda d: base64.b64encode(d).decode(), lambda s: base64.b64decode("".join(s.split())), True),
@@ -232,16 +233,16 @@ CODECS = [  # (ключ, назва, кодувати(bytes)→bytes|str, дек
      lambda s: base64.urlsafe_b64decode("".join(s.split()) + "=" * (-len("".join(s.split())) % 4)), True),
     ("b32", "Base32", lambda d: base64.b32encode(d).decode(), lambda s: base64.b32decode("".join(s.split())), True),
     ("a85", "Ascii85", lambda d: base64.a85encode(d).decode(), lambda s: base64.a85decode(s.strip()), True),
-    ("url", "URL-кодування (%XX)", lambda d: urllib.parse.quote_from_bytes(d), lambda s: urllib.parse.unquote_to_bytes(s.strip()), True),
-    ("cstr", "C-рядок з escape (\\x..)", c_escape, None, True),
-    ("bitrev", "Розвернути біти в кожному байті", bitrev, bitrev, False),
-    ("nibble", "Поміняти тетради (0xAB → 0xBA)", lambda d: bytes(((b & 0xF) << 4) | (b >> 4) for b in d),
+    ("url", _T("URL-кодування (%XX)"), lambda d: urllib.parse.quote_from_bytes(d), lambda s: urllib.parse.unquote_to_bytes(s.strip()), True),
+    ("cstr", _T("C-рядок з escape (\\x..)"), c_escape, None, True),
+    ("bitrev", _T("Розвернути біти в кожному байті"), bitrev, bitrev, False),
+    ("nibble", _T("Поміняти тетради (0xAB → 0xBA)"), lambda d: bytes(((b & 0xF) << 4) | (b >> 4) for b in d),
      lambda d: bytes(((b & 0xF) << 4) | (b >> 4) for b in d), False),
-    ("swap16", "Поміняти байти в словах 16 біт", lambda d: b"".join(d[i:i + 2][::-1] for i in range(0, len(d), 2)),
+    ("swap16", _T("Поміняти байти в словах 16 біт"), lambda d: b"".join(d[i:i + 2][::-1] for i in range(0, len(d), 2)),
      lambda d: b"".join(d[i:i + 2][::-1] for i in range(0, len(d), 2)), False),
-    ("swap32", "Поміняти порядок у словах 32 біт", lambda d: b"".join(d[i:i + 4][::-1] for i in range(0, len(d), 4)),
+    ("swap32", _T("Поміняти порядок у словах 32 біт"), lambda d: b"".join(d[i:i + 4][::-1] for i in range(0, len(d), 4)),
      lambda d: b"".join(d[i:i + 4][::-1] for i in range(0, len(d), 4)), False),
-    ("invert", "Інвертувати (NOT)", lambda d: bytes(b ^ 0xFF for b in d), lambda d: bytes(b ^ 0xFF for b in d), False),
+    ("invert", _T("Інвертувати (NOT)"), lambda d: bytes(b ^ 0xFF for b in d), lambda d: bytes(b ^ 0xFF for b in d), False),
 ]
 
 
@@ -258,10 +259,10 @@ PRINTF_TYPES = {
     ("ll", "d"): "long long", ("", "u"): "unsigned int", ("l", "u"): "unsigned long", ("ll", "u"): "unsigned long long",
     ("h", "u"): "unsigned short", ("hh", "u"): "unsigned char", ("z", "u"): "size_t", ("z", "d"): "ssize_t",
     ("", "x"): "unsigned int", ("l", "x"): "unsigned long", ("ll", "x"): "unsigned long long", ("", "X"): "unsigned int",
-    ("", "o"): "unsigned int", ("", "f"): "double (float підвищується)", ("", "e"): "double", ("", "g"): "double",
-    ("L", "f"): "long double", ("", "c"): "int (символ)", ("", "s"): "char *", ("", "p"): "void *",
+    ("", "o"): "unsigned int", ("", "f"): _T("double (float підвищується)"), ("", "e"): "double", ("", "g"): "double",
+    ("L", "f"): "long double", ("", "c"): _T("int (символ)"), ("", "s"): "char *", ("", "p"): "void *",
 }
-INTTYPES = {"PRIu32": "lu / u (залежить від платформи: ARM newlib — «lu», ESP-IDF — «lu»)", "PRId32": "ld",
+INTTYPES = {"PRIu32": _T("lu / u (залежить від платформи: ARM newlib — «lu», ESP-IDF — «lu»)"), "PRId32": "ld",
             "PRIu8": "u", "PRIu16": "u", "PRIu64": "llu", "PRIx32": "lx"}
 
 
@@ -301,15 +302,15 @@ def c_printf(fmt, args):
         else:
             vals.append(a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a)
     if len(vals) < len(specs):
-        raise ValueError(f"Аргументів {len(vals)}, а специфікаторів {len(specs)}")
+        raise ValueError(_TF('Аргументів {0}, а специфікаторів {1}', len(vals), len(specs)))
     return pyfmt % tuple(vals)
 
 
 # ============================== генератор таблиць ==============================
 TABLES = [
-    ("sine", "Синус (повний період)"), ("sine_q", "Синус (чверть періоду)"), ("triangle", "Трикутник"),
-    ("saw", "Пила"), ("gamma", "Гамма-корекція (LED/ШІМ)"), ("ntc", "NTC: відлік АЦП → температура ×10"),
-    ("log", "Логарифмічна (яскравість/гучність)"), ("expr", "Своя формула f(i, x)"),
+    ("sine", _T("Синус (повний період)")), ("sine_q", _T("Синус (чверть періоду)")), ("triangle", _T("Трикутник")),
+    ("saw", _T("Пила")), ("gamma", _T("Гамма-корекція (LED/ШІМ)")), ("ntc", _T("NTC: відлік АЦП → температура ×10")),
+    ("log", _T("Логарифмічна (яскравість/гучність)")), ("expr", _T("Своя формула f(i, x)")),
 ]
 
 

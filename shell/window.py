@@ -2,6 +2,7 @@
 
 SSH-середовище створюється одразу при запуску й живе весь час, тож моніторинг груп і збір метрик
 працюють незалежно від того, який розділ відкрито."""
+from core.i18n import _T, _TF
 from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
@@ -121,11 +122,11 @@ class ShellWindow(QMainWindow):
         rl.addWidget(self.status_box)
         rl.addSpacing(4)
         from qfluentwidgets import FluentIcon as FIF
-        self.btn_settings = NavButton("settings", "Налаштування", FIF.SETTING)
+        self.btn_settings = NavButton("settings", _T("Налаштування"), FIF.SETTING)
         self.btn_settings.setCheckable(False)
         self.btn_settings.clicked.connect(self.open_settings)
         rl.addWidget(self.btn_settings)
-        self.btn_collapse = NavButton("collapse", "Згорнути панель", FIF.LEFT_ARROW)
+        self.btn_collapse = NavButton("collapse", _T("Згорнути панель"), FIF.LEFT_ARROW)
         self.btn_collapse.setCheckable(False)
         self.btn_collapse.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
         rl.addWidget(self.btn_collapse)
@@ -277,7 +278,7 @@ class ShellWindow(QMainWindow):
         self._upd = UpdateChecker(self)
         self._upd.found.connect(lambda *a, m=manual: self._on_update(*a, manual=m))
         if manual:
-            self._upd.checked.connect(lambda msg: self.notifier.show_message("Оновлення", msg, "info"))
+            self._upd.checked.connect(lambda msg: self.notifier.show_message(_T("Оновлення"), msg, "info"))
         self._upd.start()
 
     def _on_update(self, version, page, fname, url, notes, manual=False):
@@ -287,19 +288,19 @@ class ShellWindow(QMainWindow):
         from PyQt6.QtGui import QDesktopServices
         from qfluentwidgets import InfoBar, InfoBarIcon, InfoBarPosition, PushButton
         from core.version import VERSION
-        bar = InfoBar(InfoBarIcon.INFORMATION, f"Доступна версія {version}", f"у вас {VERSION}",
+        bar = InfoBar(InfoBarIcon.INFORMATION, _TF('Доступна версія {0}', version), _TF('у вас {0}', VERSION),
                       orient=Qt.Orientation.Horizontal, isClosable=True, duration=-1,
                       position=InfoBarPosition.BOTTOM_RIGHT, parent=self)
         if fname:
             bar.setToolTip(fname)
-        b = PushButton("Завантажити" if url else "Відкрити реліз")
+        b = PushButton(_T("Завантажити") if url else _T("Відкрити реліз"))
         b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url or page)))
         bar.addWidget(b)
         if url:
-            n = PushButton("Що нового")
+            n = PushButton(_T("Що нового"))
             n.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(page)))
             bar.addWidget(n)
-        s = PushButton("Пропустити версію")
+        s = PushButton(_T("Пропустити версію"))
         s.clicked.connect(lambda: (settings.put(skipped_version=version), bar.close()))
         bar.addWidget(s)
         bar.show()
@@ -337,34 +338,34 @@ class ShellWindow(QMainWindow):
         ser = ""
         if self.serial.is_connected():
             w = self.serial.worker
-            ser = f"Підключено: {w.describe()}"
+            ser = _TF('Підключено: {0}', w.describe())
         return {"ssh": ssh, "serial": ser, "esp32_busy": self.esp.busy(), "stm32_busy": self.stm32.busy()}
 
     def _update_rail(self):
         st = self._status()
         ssh = st.get("ssh")
         if ssh:
-            mon = "моніторинг увімк." if ssh.get("monitor") else "моніторинг вимк."
+            mon = _T("моніторинг увімк.") if ssh.get("monitor") else _T("моніторинг вимк.")
             ok, bad = kind_color("ok"), kind_color("err")
             self.lbl_ssh.setText(f"SSH  <span style='color:{ok}'>●</span> {ssh['online']}  "
                                  f"<span style='color:{bad}'>●</span> {ssh['offline']}  · {mon}")
-        self.lbl_serial.setText("Serial  " + (st["serial"].replace("Підключено: ", "") if st["serial"] else "—"))
+        self.lbl_serial.setText("Serial  " + (st["serial"].replace(_T("Підключено: "), "") if st["serial"] else "—"))
         n = len(self.watcher.ports) + len(self.watcher.usb)
-        self.lbl_usb.setText(f"Пристрої  {n}" if n else "Пристрої  немає")
-        self.nav["serial"].label = "Serial-монітор  ●" if self.serial.is_connected() else "Serial-монітор"
+        self.lbl_usb.setText(_TF('Пристрої  {0}', n) if n else _T("Пристрої  немає"))
+        self.nav["serial"].label = _T("Serial-монітор  ●") if self.serial.is_connected() else _T("Serial-монітор")
         self.nav["serial"].set_collapsed(self._collapsed)
 
     def _usb_added(self, p):
         if settings.get("notify_usb"):
             where = p.device if not p.device.startswith("usb:") else "USB"
-            self.notifier.show_message(f"{FAMILY_ICON.get(p.family, '🔌')} Підключено пристрій",
+            self.notifier.show_message(_TF('{0} Підключено пристрій', FAMILY_ICON.get(p.family, '🔌')),
                                        f"{p.chip or p.product or p.description or 'Serial'} — {where}", "info")
         self._update_rail()
 
     def _usb_removed(self, p):
         if settings.get("notify_usb"):
             where = p.device if not p.device.startswith("usb:") else "USB"
-            self.notifier.show_message("Пристрій відключено", f"{p.chip or p.description or 'Serial'} — {where}", "alert")
+            self.notifier.show_message(_T("Пристрій відключено"), f"{p.chip or p.description or 'Serial'} — {where}", "alert")
         self._update_rail()
 
     def _restyle(self):
@@ -401,10 +402,9 @@ class ShellWindow(QMainWindow):
             pass
 
     def closeEvent(self, event):
-        busy = [n for n, p in (("ESP32", self.esp), ("STM32", self.stm32), ("Інші МК", self.mcu), ("Шини", self.buses),
-                                         ("Збірка", self.build)) if p.busy()]
-        if busy and QMessageBox.question(self, "Вихід", f"Зараз іде операція ({', '.join(busy)}). "
-                                         "Перервати й вийти? Прошивка може залишитись неповною.") \
+        busy = [n for n, p in (("ESP32", self.esp), ("STM32", self.stm32), (_T("Інші МК"), self.mcu), (_T("Шини"), self.buses),
+                                         (_T("Збірка"), self.build)) if p.busy()]
+        if busy and QMessageBox.question(self, _T("Вихід"), _TF('Зараз іде операція ({0}). Перервати й вийти? Прошивка може залишитись неповною.', ', '.join(busy))) \
                 != QMessageBox.StandardButton.Yes:
             event.ignore()
             return

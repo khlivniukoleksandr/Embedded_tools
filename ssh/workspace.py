@@ -1,3 +1,4 @@
+from core.i18n import _T, _TF
 import sys
 import os
 import time
@@ -69,7 +70,7 @@ def _resolve_sessions_file():
 
 SESSIONS_FILE = _resolve_sessions_file()
 DEFAULT_GROUPS = []
-NO_GROUP_LABEL = "Без групи"
+NO_GROUP_LABEL = _T("Без групи")
 
 
 class SSHFileManager(QMainWindow):
@@ -99,7 +100,7 @@ class SSHFileManager(QMainWindow):
         self.ansi_console = None
         self._terminal_cwd = None
         self._terminal_busy = False
-        self._tab_title = "Нове підключення"
+        self._tab_title = _T("Нове підключення")
         self._sudo_pw_cache = None
         self._conn_profile_name = ""
         self._conn_profile = None
@@ -171,13 +172,13 @@ class SSHFileManager(QMainWindow):
     def remote_join(self, *parts: str) -> str:
         return posixpath.normpath(posixpath.join(*(p.replace("\\", "/") for p in parts)))
 
-    def _guard_remote_path(self, path: str, action_desc: str = "виконати операцію") -> bool:
+    def _guard_remote_path(self, path: str, action_desc: str = _T("виконати операцію")) -> bool:
         if not self.validate_path_safety(path):
             QMessageBox.critical(
-                self, "Помилка безпеки",
-                f"Неможливо {action_desc} — шлях є системним або небезпечним:\n{path}"
+                self, _T("Помилка безпеки"),
+                _TF('Неможливо {0} — шлях є системним або небезпечним:\n{1}', action_desc, path)
             )
-            self.log(f"[БЕЗПЕКА] Заблоковано спробу {action_desc} за шляхом: {path}")
+            self.log(_TF('[БЕЗПЕКА] Заблоковано спробу {0} за шляхом: {1}', action_desc, path))
             return False
         return True
 
@@ -211,10 +212,10 @@ class SSHFileManager(QMainWindow):
         # ===================== ЛІВА КОЛОНКА: ПРОФІЛІ =====================
         left = QVBoxLayout()
         left.setSpacing(10)
-        left.addWidget(self._section_title("ПРОФІЛІ"))
+        left.addWidget(self._section_title(_T("ПРОФІЛІ")))
 
         self.session_search_input = LineEdit()
-        self.session_search_input.setPlaceholderText("Назва, host або група…")
+        self.session_search_input.setPlaceholderText(_T("Назва, host або група…"))
         self.session_search_input.setClearButtonEnabled(True)
         self.session_search_input.textChanged.connect(self.update_session_combo)
 
@@ -223,17 +224,17 @@ class SSHFileManager(QMainWindow):
 
         r1 = QHBoxLayout()
         r1.setSpacing(10)
-        r1.addLayout(self._field("🔎 Пошук", self.session_search_input), 3)
-        r1.addLayout(self._field("Фільтр за групою", self.group_filter_combo), 2)
+        r1.addLayout(self._field(_T("🔎 Пошук"), self.session_search_input), 3)
+        r1.addLayout(self._field(_T("Фільтр за групою"), self.group_filter_combo), 2)
         left.addLayout(r1)
 
         self.session_combo = ComboBox()
         self.session_combo.currentIndexChanged.connect(self.on_session_selected)
-        self.btn_del_session = PushButton("🗑️ Видалити")
+        self.btn_del_session = PushButton(_T("🗑️ Видалити"))
         self.btn_del_session.clicked.connect(self.delete_current_session)
         r2 = QHBoxLayout()
         r2.setSpacing(10)
-        r2.addLayout(self._field("Збережений профіль", self.session_combo), 1)
+        r2.addLayout(self._field(_T("Збережений профіль"), self.session_combo), 1)
         r2_btn = QVBoxLayout()
         r2_btn.addStretch()
         r2_btn.addWidget(self.btn_del_session)
@@ -246,14 +247,14 @@ class SSHFileManager(QMainWindow):
         left.addWidget(sep)
 
         self.session_name_input = LineEdit()
-        self.session_name_input.setPlaceholderText("Напр. Raspberry Pi #1")
+        self.session_name_input.setPlaceholderText(_T("Напр. Raspberry Pi #1"))
         self.session_group_combo = ComboBox()
         self.session_group_combo.setMinimumWidth(130)
         self.btn_new_group = PushButton("➕")
         self.btn_new_group.setFixedWidth(36)
-        self.btn_new_group.setToolTip("Створити нову групу профілів (напр. boxes, control)")
+        self.btn_new_group.setToolTip(_T("Створити нову групу профілів (напр. boxes, control)"))
         self.btn_new_group.clicked.connect(self.create_new_group)
-        self.btn_save_session = PushButton("💾 Зберегти")
+        self.btn_save_session = PushButton(_T("💾 Зберегти"))
         self.btn_save_session.clicked.connect(self.save_current_session)
 
         grp_row = QHBoxLayout()
@@ -262,8 +263,8 @@ class SSHFileManager(QMainWindow):
         grp_row.addWidget(self.btn_new_group)
         r3 = QHBoxLayout()
         r3.setSpacing(10)
-        r3.addLayout(self._field("Зберегти як", self.session_name_input), 3)
-        r3.addLayout(self._field("Група профілю", grp_row), 2)
+        r3.addLayout(self._field(_T("Зберегти як"), self.session_name_input), 3)
+        r3.addLayout(self._field(_T("Група профілю"), grp_row), 2)
         r3_btn = QVBoxLayout()
         r3_btn.addStretch()
         r3_btn.addWidget(self.btn_save_session)
@@ -278,14 +279,14 @@ class SSHFileManager(QMainWindow):
         right = QVBoxLayout()
         right.setSpacing(10)
         head = QHBoxLayout()
-        head.addWidget(self._section_title("ПІДКЛЮЧЕННЯ"))
+        head.addWidget(self._section_title(_T("ПІДКЛЮЧЕННЯ")))
         head.addSpacing(10)
         self.profile_badge = BodyLabel("")
         head.addWidget(self.profile_badge, 1)
-        self.btn_edit_profile = PushButton("✏️ Профіль…")
-        self.btn_edit_profile.setToolTip("Редагувати профіль (група, теги, колір, jump-хост, стартова папка…)")
+        self.btn_edit_profile = PushButton(_T("✏️ Профіль…"))
+        self.btn_edit_profile.setToolTip(_T("Редагувати профіль (група, теги, колір, jump-хост, стартова папка…)"))
         self.btn_edit_profile.clicked.connect(self.edit_current_profile)
-        self.btn_save_profile = PushButton("💾 Зберегти як профіль…")
+        self.btn_save_profile = PushButton(_T("💾 Зберегти як профіль…"))
         self.btn_save_profile.clicked.connect(self.save_as_profile)
         head.addWidget(self.btn_edit_profile)
         head.addWidget(self.btn_save_profile)
@@ -302,13 +303,13 @@ class SSHFileManager(QMainWindow):
         c_row = QHBoxLayout()
         c_row.setSpacing(10)
         c_row.addLayout(self._field("Host / IP", self.host_input), 3)
-        c_row.addLayout(self._field("Порт", self.port_input))
-        c_row.addLayout(self._field("Користувач", self.user_input), 2)
+        c_row.addLayout(self._field(_T("Порт"), self.port_input))
+        c_row.addLayout(self._field(_T("Користувач"), self.user_input), 2)
         right.addLayout(c_row)
 
         self.auth_bg = QButtonGroup(self)
-        self.radio_pass = RadioButton("Пароль")
-        self.radio_key = RadioButton("SSH-ключ")
+        self.radio_pass = RadioButton(_T("Пароль"))
+        self.radio_key = RadioButton(_T("SSH-ключ"))
         self.radio_pass.setChecked(True)
         self.auth_bg.addButton(self.radio_pass)
         self.auth_bg.addButton(self.radio_key)
@@ -323,9 +324,9 @@ class SSHFileManager(QMainWindow):
         radios_box.setFixedHeight(33)
 
         self.pass_input = PasswordLineEdit()
-        self.pass_input.setPlaceholderText("Пароль")
+        self.pass_input.setPlaceholderText(_T("Пароль"))
         self.key_path_input = LineEdit()
-        self.key_path_input.setPlaceholderText("Шлях до ключа…")
+        self.key_path_input.setPlaceholderText(_T("Шлях до ключа…"))
         self.key_path_input.hide()
         self.btn_browse_key = PushButton("📂")
         self.btn_browse_key.setFixedWidth(40)
@@ -339,11 +340,11 @@ class SSHFileManager(QMainWindow):
 
         a_row = QHBoxLayout()
         a_row.setSpacing(10)
-        a_row.addLayout(self._field("Авторизація", radios_box))
-        a_row.addLayout(self._field("Пароль / ключ", secret), 1)
+        a_row.addLayout(self._field(_T("Авторизація"), radios_box))
+        a_row.addLayout(self._field(_T("Пароль / ключ"), secret), 1)
         right.addLayout(a_row)
 
-        self.btn_connect = PrimaryPushButton("🔌  Підключитись")
+        self.btn_connect = PrimaryPushButton(_T("🔌  Підключитись"))
         self.btn_connect.setMinimumHeight(38)
         self.btn_connect.clicked.connect(self.connect_ssh)
         right.addSpacing(4)
@@ -371,10 +372,10 @@ class SSHFileManager(QMainWindow):
     def _refresh_group_combos(self):
         groups = self._known_groups()
 
-        current_filter = self.group_filter_combo.currentText() if self.group_filter_combo.count() else "Усі групи"
+        current_filter = self.group_filter_combo.currentText() if self.group_filter_combo.count() else _T("Усі групи")
         self.group_filter_combo.blockSignals(True)
         self.group_filter_combo.clear()
-        self.group_filter_combo.addItem("Усі групи")
+        self.group_filter_combo.addItem(_T("Усі групи"))
         self.group_filter_combo.addItems(groups)
         idx = self.group_filter_combo.findText(current_filter)
         self.group_filter_combo.setCurrentIndex(idx if idx >= 0 else 0)
@@ -391,8 +392,8 @@ class SSHFileManager(QMainWindow):
 
     def create_new_group(self):
         name, ok = QInputDialog.getText(
-            self, "Нова група профілів",
-            "Назва групи (напр. lab, drones, servers):"
+            self, _T("Нова група профілів"),
+            _T("Назва групи (напр. lab, drones, servers):")
         )
         name = (name or "").strip()
         if not ok or not name:
@@ -404,7 +405,7 @@ class SSHFileManager(QMainWindow):
             self.session_group_combo.addItem(name)
             idx = self.session_group_combo.count() - 1
         self.session_group_combo.setCurrentIndex(idx)
-        self.log(f"[СИСТЕМА] Створено групу профілів: {name}")
+        self.log(_TF('[СИСТЕМА] Створено групу профілів: {0}', name))
 
     def _build_active_connection_panel(self) -> CardWidget:
         self.active_conn_panel = CardWidget()
@@ -443,10 +444,10 @@ class SSHFileManager(QMainWindow):
         self.tab_widget = QTabWidget()
 
         self.work_dir_widget = self._build_files_section()
-        self.tab_widget.addTab(self.work_dir_widget, "📁 Робоча директорія")
+        self.tab_widget.addTab(self.work_dir_widget, _T("📁 Робоча директорія"))
 
         self.services_widget = self._build_services_section()
-        self.tab_widget.addTab(self._scroll_wrap(self.services_widget), "⚙️ Сервіси")
+        self.tab_widget.addTab(self._scroll_wrap(self.services_widget), _T("⚙️ Сервіси"))
 
         self.gpio_panel = GpioPanel(self)
         self.tab_widget.addTab(self._scroll_wrap(self.gpio_panel), "🔌 GPIO")
@@ -488,14 +489,14 @@ class SSHFileManager(QMainWindow):
 
     def _on_failed_services(self, n):
         try:
-            self.tab_widget.setTabText(1, "⚙️ Сервіси" + (f"  ({n} ✖)" if n else ""))
+            self.tab_widget.setTabText(1, _T("⚙️ Сервіси") + (f"  ({n} ✖)" if n else ""))
         except Exception:
             pass
 
     def go_to_working_dir(self):
         """Повертає файловий менеджер до початкової робочої директорії"""
         if not self.sftp_client:
-            QMessageBox.warning(self, "Увага", "Спочатку підключіться до сервера!")
+            QMessageBox.warning(self, _T("Увага"), _T("Спочатку підключіться до сервера!"))
             return
         self.load_remote_files(self.initial_home_dir)
         self.tab_widget.setCurrentIndex(0)
@@ -503,7 +504,7 @@ class SSHFileManager(QMainWindow):
     def go_to_services_dir(self):
         """Переходить до папки системних сервісів"""
         if not self.sftp_client:
-            QMessageBox.warning(self, "Увага", "Спочатку підключіться до сервера!")
+            QMessageBox.warning(self, _T("Увага"), _T("Спочатку підключіться до сервера!"))
             return
         self.load_remote_files("/etc/systemd/system")
         self.tab_widget.setCurrentIndex(0)
@@ -528,13 +529,13 @@ class SSHFileManager(QMainWindow):
         self.btn_path_services.clicked.connect(self.go_to_services_dir)
 
         self.path_edit = LineEdit()
-        self.path_edit.setPlaceholderText("Перейти до шляху… (Enter)")
+        self.path_edit.setPlaceholderText(_T("Перейти до шляху… (Enter)"))
         self.path_edit.setClearButtonEnabled(True)
         self.path_edit.setMinimumWidth(220)
         self.path_edit.returnPressed.connect(lambda: self.load_remote_files(
             self.path_edit.text().strip() or "/", sync_terminal=True))
         self.btn_path_up = PushButton("⬆")
-        self.btn_path_up.setToolTip("На рівень вище")
+        self.btn_path_up.setToolTip(_T("На рівень вище"))
         self.btn_path_up.setFixedWidth(40)
         self.btn_path_up.clicked.connect(lambda: self.load_remote_files(
             posixpath.dirname(self.current_remote_dir.rstrip("/")) or "/", sync_terminal=True))
@@ -550,7 +551,7 @@ class SSHFileManager(QMainWindow):
 
         self.remote_tree = RemoteTreeWidget()
         self.remote_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.remote_tree.setHeaderLabels(["Назва", "Розмір", "Права", "Дата зміни"])
+        self.remote_tree.setHeaderLabels([_T("Назва"), _T("Розмір"), _T("Права"), _T("Дата зміни")])
 
         self.remote_tree.setSortingEnabled(True)
         self.remote_tree.sortByColumn(0, Qt.SortOrder.AscendingOrder)
@@ -620,49 +621,49 @@ class SSHFileManager(QMainWindow):
             return b
 
         # ---------------- ФАЙЛИ ----------------
-        section("ФАЙЛИ")
-        self.btn_upload = PushButton("⬆️ Завантажити ▾")
-        self.btn_upload.setToolTip("Завантажити файл або папку на сервер")
+        section(_T("ФАЙЛИ"))
+        self.btn_upload = PushButton(_T("⬆️ Завантажити ▾"))
+        self.btn_upload.setToolTip(_T("Завантажити файл або папку на сервер"))
         upload_menu = QMenu(self)
-        action_up_file = QAction("📄 Файл", self)
+        action_up_file = QAction(_T("📄 Файл"), self)
         action_up_file.triggered.connect(lambda: self.upload_file())
-        action_up_dir = QAction("📁 Папку", self)
+        action_up_dir = QAction(_T("📁 Папку"), self)
         action_up_dir.triggered.connect(lambda: self.upload_folder())
         upload_menu.addAction(action_up_file)
         upload_menu.addAction(action_up_dir)
         self.btn_upload.setMenu(upload_menu)
-        self.btn_download = mk("⬇️ Скачати", "Скачати вибраний файл або папку", self.download_file)
-        self.btn_new_file = mk("📄 Новий файл", "Створити порожній файл у поточній папці", self.ctx_create_file)
-        self.btn_new_dir = mk("📁 Нова папка", "Створити папку", self.ctx_create_dir)
-        self.btn_rename = mk("✏️ Перейменувати", "Перейменувати вибране (F2)", self.act_rename)
-        self.btn_chmod = mk("🔐 Права…", "Змінити права доступу (chmod)", self.act_chmod)
-        self.btn_copy_path = mk("📋 Копіювати шлях", "Скопіювати повний шлях у буфер обміну", self.act_copy_path)
-        self.btn_delete = mk("🗑️ Видалити", "Видалити вибране (Delete)", self.delete_remote_item)
-        self.btn_bookmarks = PushButton("⭐ Закладки ▾")
-        self.btn_bookmarks.setToolTip("Швидкі переходи до улюблених папок цього пристрою")
+        self.btn_download = mk(_T("⬇️ Скачати"), _T("Скачати вибраний файл або папку"), self.download_file)
+        self.btn_new_file = mk(_T("📄 Новий файл"), _T("Створити порожній файл у поточній папці"), self.ctx_create_file)
+        self.btn_new_dir = mk(_T("📁 Нова папка"), _T("Створити папку"), self.ctx_create_dir)
+        self.btn_rename = mk(_T("✏️ Перейменувати"), _T("Перейменувати вибране (F2)"), self.act_rename)
+        self.btn_chmod = mk(_T("🔐 Права…"), _T("Змінити права доступу (chmod)"), self.act_chmod)
+        self.btn_copy_path = mk(_T("📋 Копіювати шлях"), _T("Скопіювати повний шлях у буфер обміну"), self.act_copy_path)
+        self.btn_delete = mk(_T("🗑️ Видалити"), _T("Видалити вибране (Delete)"), self.delete_remote_item)
+        self.btn_bookmarks = PushButton(_T("⭐ Закладки ▾"))
+        self.btn_bookmarks.setToolTip(_T("Швидкі переходи до улюблених папок цього пристрою"))
         self.bookmarks_menu = QMenu(self)
         self.bookmarks_menu.aboutToShow.connect(self._build_bookmarks_menu)
         self.btn_bookmarks.setMenu(self.bookmarks_menu)
-        self.btn_search = mk("🔎 Пошук…", "Пошук файлів за назвою або тексту в файлах", self.act_search)
-        self.btn_refresh = mk("🔄 Оновити", "Перечитати вміст папки", lambda: self.load_remote_files(self.current_remote_dir))
-        self.btn_term_here = mk("💻 Термінал тут", "Перейти в термінал у цій папці", self.act_terminal_here)
+        self.btn_search = mk(_T("🔎 Пошук…"), _T("Пошук файлів за назвою або тексту в файлах"), self.act_search)
+        self.btn_refresh = mk(_T("🔄 Оновити"), _T("Перечитати вміст папки"), lambda: self.load_remote_files(self.current_remote_dir))
+        self.btn_term_here = mk(_T("💻 Термінал тут"), _T("Перейти в термінал у цій папці"), self.act_terminal_here)
         grid_of([(self.btn_upload, 1), (self.btn_download, 1), (self.btn_new_file, 1), (self.btn_new_dir, 1),
                  (self.btn_rename, 1), (self.btn_chmod, 1), (self.btn_copy_path, 1), (self.btn_delete, 1),
                  (self.btn_bookmarks, 1), (self.btn_search, 1), (self.btn_refresh, 1), (self.btn_term_here, 1)])
 
         # ---------------- ВИКОНАННЯ ----------------
-        section("ВИКОНАННЯ")
-        self.btn_run_sh = mk("🚀 Запустити .sh", "Виконати вибраний .sh скрипт із показом виводу", self.run_remote_sh, primary=True)
+        section(_T("ВИКОНАННЯ"))
+        self.btn_run_sh = mk(_T("🚀 Запустити .sh"), _T("Виконати вибраний .sh скрипт із показом виводу"), self.run_remote_sh, primary=True)
         actions_layout.addWidget(self.btn_run_sh)
 
         # ---------------- СИСТЕМА ----------------
-        section("СИСТЕМА")
-        self.btn_create_service = mk("⚙️ Створити сервіс", "Майстер створення systemd-сервісу з усіма параметрами",
+        section(_T("СИСТЕМА"))
+        self.btn_create_service = mk(_T("⚙️ Створити сервіс"), _T("Майстер створення systemd-сервісу з усіма параметрами"),
                                      self.create_systemd_service, primary=True)
         actions_layout.addWidget(self.btn_create_service)
-        self.btn_gpio = mk("🔌 GPIO", "Стан пінів Raspberry Pi", self.open_gpio_tab)
-        self.btn_metrics = mk("📈 Метрики", "Графіки та живлення цього пристрою", self.act_metrics)
-        self.btn_services = mk("🧩 Сервіси", "Менеджер сервісів", lambda: self.tab_widget.setCurrentIndex(1))
+        self.btn_gpio = mk("🔌 GPIO", _T("Стан пінів Raspberry Pi"), self.open_gpio_tab)
+        self.btn_metrics = mk(_T("📈 Метрики"), _T("Графіки та живлення цього пристрою"), self.act_metrics)
+        self.btn_services = mk(_T("🧩 Сервіси"), _T("Менеджер сервісів"), lambda: self.tab_widget.setCurrentIndex(1))
         self.btn_reload = mk("♻️ daemon-reload", "sudo systemctl daemon-reload", lambda: self.execute_macro_command("sudo systemctl daemon-reload"))
         grid_of([(self.btn_gpio, 1), (self.btn_metrics, 1), (self.btn_services, 1), (self.btn_reload, 1)])
 
@@ -703,7 +704,7 @@ class SSHFileManager(QMainWindow):
         self.terminal_view = TerminalView()
         self.terminal_view.send_bytes.connect(self._on_term_keys)
         self.terminal_view.resized.connect(self._on_term_resized)
-        self.term_tabs.addTab(self.terminal_view, "🖥️ Термінал")
+        self.term_tabs.addTab(self.terminal_view, _T("🖥️ Термінал"))
 
         self.console = TextEdit()
         self.console.setReadOnly(True)
@@ -711,7 +712,7 @@ class SSHFileManager(QMainWindow):
         self.console.setStyleSheet(TERMINAL_STYLE)
         self.console.setAcceptRichText(False)
         self.console.setLineWrapMode(TextEdit.LineWrapMode.WidgetWidth)
-        self.term_tabs.addTab(self.console, "📋 Журнал")
+        self.term_tabs.addTab(self.console, _T("📋 Журнал"))
         self.term_tabs.currentChanged.connect(self._on_term_tab_changed)
         layout.addWidget(self.term_tabs, stretch=1)
         self.ansi_console = AnsiConsole(self.console)
@@ -743,7 +744,7 @@ class SSHFileManager(QMainWindow):
             self.sessions = profiles_io.load_profiles(force=True)
             self.update_session_combo()
         except Exception as e:
-            self.log(f"[ПОМИЛКА] Помилка зчитування профілів: {e}")
+            self.log(_TF('[ПОМИЛКА] Помилка зчитування профілів: {0}', e))
 
     def _reload_sessions_dict(self):
         """Підтягує актуальні профілі (їх могла змінити інша вкладка або бічна панель)."""
@@ -775,9 +776,9 @@ class SSHFileManager(QMainWindow):
             self.profile_badge.setText(f"🏷 <span style='color:{col};font-weight:700'>{n}</span>")
             self.profile_badge.setStyleSheet("")
         else:
-            self.profile_badge.setText("незбережене підключення")
+            self.profile_badge.setText(_T("незбережене підключення"))
             self.profile_badge.setStyleSheet("color:#7d8590;")
-        self.btn_save_profile.setText("💾 Зберегти як новий…" if n else "💾 Зберегти як профіль…")
+        self.btn_save_profile.setText(_T("💾 Зберегти як новий…") if n else _T("💾 Зберегти як профіль…"))
 
     def _groups_and_names(self):
         profs = profiles_io.load_profiles()
@@ -795,7 +796,7 @@ class SSHFileManager(QMainWindow):
             self._conn_profile = profiles_io.get_profile(name)
             self._update_badge()
             self.sessions_changed.emit()
-            self.log(f"[УСПІХ] Профіль «{name}» збережено")
+            self.log(_TF('[УСПІХ] Профіль «{0}» збережено', name))
 
     def edit_current_profile(self):
         name = self._conn_profile_name
@@ -832,7 +833,7 @@ class SSHFileManager(QMainWindow):
         """Заповнити форму з профілю й одразу підключитись (бічна панель, Dashboard, Ctrl+K)."""
         p = profiles_io.get_profile(name)
         if not p:
-            self.log(f"[ПОМИЛКА] Профіль «{name}» не знайдено")
+            self.log(_TF('[ПОМИЛКА] Профіль «{0}» не знайдено', name))
             return
         self._conn_profile_name = name
         self._conn_profile = p
@@ -845,26 +846,26 @@ class SSHFileManager(QMainWindow):
             profiles_io.save_profiles(self.sessions)
             self.sessions_changed.emit()
         except Exception as e:
-            self.log(f"[ПОМИЛКА] Не вдалося зберегти профілі: {e}")
+            self.log(_TF('[ПОМИЛКА] Не вдалося зберегти профілі: {0}', e))
 
     def update_session_combo(self):
         """Перебудовує список профілів з урахуванням фільтра за групою
         та тексту пошуку (за назвою / host / групою)."""
         self._refresh_group_combos()
 
-        group_filter = self.group_filter_combo.currentText() if self.group_filter_combo.count() else "Усі групи"
+        group_filter = self.group_filter_combo.currentText() if self.group_filter_combo.count() else _T("Усі групи")
         query = self.session_search_input.text().strip().lower() if hasattr(self, "session_search_input") else ""
 
         prev_selected = self.session_combo.currentText() if self.session_combo.count() else None
 
         self.session_combo.blockSignals(True)
         self.session_combo.clear()
-        self.session_combo.addItem("-- Нове підключення --")
+        self.session_combo.addItem(_T("-- Нове підключення --"))
 
         for name, s in self.sessions.items():
             group = (s.get("group") or NO_GROUP_LABEL).strip() or NO_GROUP_LABEL
 
-            if group_filter and group_filter != "Усі групи" and group != group_filter:
+            if group_filter and group_filter != _T("Усі групи") and group != group_filter:
                 continue
 
             if query:
@@ -920,11 +921,11 @@ class SSHFileManager(QMainWindow):
         try:
             port = int(raw)
         except ValueError:
-            QMessageBox.warning(self, "Помилка", f"Некоректний порт: '{raw}'. Введіть число (напр. 22).")
+            QMessageBox.warning(self, _T("Помилка"), _TF("Некоректний порт: '{0}'. Введіть число (напр. 22).", raw))
             return None
 
         if not (1 <= port <= 65535):
-            QMessageBox.warning(self, "Помилка", f"Порт має бути в діапазоні 1-65535 (отримано {port}).")
+            QMessageBox.warning(self, _T("Помилка"), _TF('Порт має бути в діапазоні 1-65535 (отримано {0}).', port))
             return None
 
         return port
@@ -932,7 +933,7 @@ class SSHFileManager(QMainWindow):
     def save_current_session(self):
         name = self.session_name_input.text().strip()
         if not name:
-            QMessageBox.warning(self, "Увага", "Введіть назву профілю!")
+            QMessageBox.warning(self, _T("Увага"), _T("Введіть назву профілю!"))
             return
 
         port = self._parse_port()
@@ -958,7 +959,7 @@ class SSHFileManager(QMainWindow):
         idx = self.session_combo.findData(name)
         if idx >= 0:
             self.session_combo.setCurrentIndex(idx)
-        QMessageBox.information(self, "Успіх", f"Профіль '{name}' збережено!")
+        QMessageBox.information(self, _T("Успіх"), _TF("Профіль '{0}' збережено!", name))
 
     def delete_current_session(self):
         index = self.session_combo.currentIndex()
@@ -978,7 +979,7 @@ class SSHFileManager(QMainWindow):
 
     def browse_key_file(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Оберіть SSH Ключ", "", "SSH Keys (*.pem *.id_rsa *);;All Files (*)"
+            self, _T("Оберіть SSH Ключ"), "", "SSH Keys (*.pem *.id_rsa *);;All Files (*)"
         )
         if path:
             self.key_path_input.setText(path)
@@ -988,7 +989,7 @@ class SSHFileManager(QMainWindow):
         user = self.user_input.text().strip()
 
         if not host or not user:
-            QMessageBox.warning(self, "Помилка", "Вкажіть Host та Username!")
+            QMessageBox.warning(self, _T("Помилка"), _T("Вкажіть Host та Username!"))
             return
 
         port = self._parse_port()
@@ -1006,7 +1007,7 @@ class SSHFileManager(QMainWindow):
             self._update_badge()
         jump = profiles_io.resolve_jump(prof) if prof else None
         if prof and prof.get("jump") and jump is None:
-            QMessageBox.warning(self, "Jump host", f"Проміжний профіль «{prof['jump']}» не знайдено.")
+            QMessageBox.warning(self, "Jump host", _TF('Проміжний профіль «{0}» не знайдено.', prof['jump']))
             return
         self.connection_credentials = {
             "host": host, "port": port, "user": user,
@@ -1014,7 +1015,7 @@ class SSHFileManager(QMainWindow):
         }
 
         if auth_type == "key" and not os.path.exists(key_path):
-            QMessageBox.warning(self, "Помилка", "Вказаного файла ключа не існує!")
+            QMessageBox.warning(self, _T("Помилка"), _T("Вказаного файла ключа не існує!"))
             return
 
         status_dialog = ConnectionStatusDialog(self, host, port, user)
@@ -1025,7 +1026,7 @@ class SSHFileManager(QMainWindow):
             self.sftp_client = sftp
             self.connected_user = user
             status_dialog.set_success()
-            self.log(f"[СИСТЕМА] Успішно підключено до {user}@{host}:{port}")
+            self.log(_TF('[СИСТЕМА] Успішно підключено до {0}@{1}:{2}', user, host, port))
 
             self.conn_panel.hide()
             self.active_info_label.setText(f"🟢 Connected to: {user}@{host}:{port}")
@@ -1047,7 +1048,7 @@ class SSHFileManager(QMainWindow):
                     self.sftp_client.stat(start_dir)
                     home_dir = start_dir
                 except Exception:
-                    self.log(f"[СИСТЕМА] Стартова папка «{start_dir}» недоступна — відкриваю домашню.")
+                    self.log(_TF('[СИСТЕМА] Стартова папка «{0}» недоступна — відкриваю домашню.', start_dir))
             self._post_cmd = (prof or {}).get("post_cmd", "")
 
             self.initial_home_dir = home_dir
@@ -1060,7 +1061,7 @@ class SSHFileManager(QMainWindow):
 
         def on_failed(error_msg):
             status_dialog.set_error(error_msg)
-            self.log(f"[ПОМИЛКА] {error_msg}")
+            self.log(_TF('[ПОМИЛКА] {0}', error_msg))
 
         self.conn_thread.success.connect(on_success)
         self.conn_thread.failed.connect(on_failed)
@@ -1101,7 +1102,7 @@ class SSHFileManager(QMainWindow):
 
     def _on_term_tab_changed(self, idx):
         if idx == 1:
-            self.term_tabs.setTabText(1, "📋 Журнал")
+            self.term_tabs.setTabText(1, _T("📋 Журнал"))
         elif idx == 0:
             self.terminal_view.setFocus()
 
@@ -1112,7 +1113,7 @@ class SSHFileManager(QMainWindow):
         try:
             tr = self.ssh_client.get_transport()
             if tr and tr.is_active():
-                self.log("[СИСТЕМА] Сесію bash завершено — запускаю нову.")
+                self.log(_T("[СИСТЕМА] Сесію bash завершено — запускаю нову."))
                 QTimer.singleShot(300, lambda: self._start_terminal_session(self.current_remote_dir))
         except Exception:
             pass
@@ -1180,7 +1181,7 @@ class SSHFileManager(QMainWindow):
         if self._connection_loss_handled:
             return
         if state == "unstable":
-            self.connection_state_label.setText("⟳ ЗВ'ЯЗОК ВТРАЧЕНО — ОЧІКУЙТЕ…")
+            self.connection_state_label.setText(_T("⟳ ЗВ'ЯЗОК ВТРАЧЕНО — ОЧІКУЙТЕ…"))
             self.connection_state_label.setStyleSheet("color: #facc15; font-weight: 700;")
             self.connection_loader.show()
             self.active_info_label.setStyleSheet("color: #facc15;")
@@ -1198,7 +1199,7 @@ class SSHFileManager(QMainWindow):
         try:
             tr = self.ssh_client.get_transport() if self.ssh_client else None
             if not force and tr is not None and tr.is_active():
-                self.log(f"[СИСТЕМА] Ігнорую хибний сигнал обриву (зв'язок живий): {message}")
+                self.log(_TF("[СИСТЕМА] Ігнорую хибний сигнал обриву (зв'язок живий): {0}", message))
                 return
         except Exception:
             pass
@@ -1229,7 +1230,7 @@ class SSHFileManager(QMainWindow):
             return
         self.reconnect_in_progress = True
         c = self.connection_credentials
-        self.log("[СИСТЕМА] Спроба відновити SSH-з'єднання…")
+        self.log(_T("[СИСТЕМА] Спроба відновити SSH-з'єднання…"))
 
         thread = ConnectionThread(
             c["host"], c["port"], c["user"], c["auth_type"],
@@ -1280,11 +1281,11 @@ class SSHFileManager(QMainWindow):
             self.load_remote_files(self.current_remote_dir)
             self._start_terminal_session(self.current_remote_dir)
             self.service_panel.on_reconnected()
-            self.log("[СИСТЕМА] SSH-з'єднання відновлено.")
+            self.log(_T("[СИСТЕМА] SSH-з'єднання відновлено."))
 
         def failed(error):
             self.reconnect_in_progress = False
-            self.log(f"[RECONNECT] Не вдалося: {error}. Наступна спроба через 3 с.")
+            self.log(_TF('[RECONNECT] Не вдалося: {0}. Наступна спроба через 3 с.', error))
 
         thread.success.connect(success)
         thread.failed.connect(failed)
@@ -1343,11 +1344,11 @@ class SSHFileManager(QMainWindow):
         self.connected_user = None
         self.remote_tree.clear()
         self.path_label.setText("📂 Remote Path: /")
-        self.log("[СИСТЕМА] Відключено від сервера.")
+        self.log(_T("[СИСТЕМА] Відключено від сервера."))
 
         self.active_conn_panel.hide()
         self.conn_panel.show()
-        self._tab_title = "Нове підключення"
+        self._tab_title = _T("Нове підключення")
         self._sudo_pw_cache = None
         self.service_panel.on_disconnected()
         self.gpio_panel.on_disconnected()
@@ -1360,7 +1361,7 @@ class SSHFileManager(QMainWindow):
         if not t or not t.isRunning() or path == self._terminal_cwd:
             return
         if self._terminal_busy or self.terminal_view.screen.alt_active:
-            self.log("[СИСТЕМА] Термінал зараз виконує команду — `cd` не виконано (перервіть її Ctrl+C).")
+            self.log(_T("[СИСТЕМА] Термінал зараз виконує команду — `cd` не виконано (перервіть її Ctrl+C)."))
             return
         self._terminal_busy = True
         # Ctrl+U очищає недодруковане в рядку, щоб `cd` не склеївся з чужим текстом
@@ -1370,7 +1371,7 @@ class SSHFileManager(QMainWindow):
         if not self.sftp_client:
             return
         if remote_path.startswith(("/proc/", "/sys/", "/dev/")):
-            QMessageBox.warning(self, "Увага", "Редагування системних псевдо-файлів заборонено.")
+            QMessageBox.warning(self, _T("Увага"), _T("Редагування системних псевдо-файлів заборонено."))
             return
         editor = NanoEditorDialog(self, self.sftp_client, remote_path,
                                   sudo_runner=self.run_sudo_command, ssh_client=self.ssh_client)
@@ -1407,7 +1408,7 @@ class SSHFileManager(QMainWindow):
         """Виконати fn(sftp, ssh) у фоновому потоці; результат — у головному потоці через on_ok/on_err."""
         if not self._fs:
             if on_err:
-                on_err("Немає активного SSH-з'єднання")
+                on_err(_T("Немає активного SSH-з'єднання"))
             return
         self._fs_token += 1
         self._fs_cbs[self._fs_token] = (on_ok, on_err)
@@ -1421,9 +1422,9 @@ class SSHFileManager(QMainWindow):
             elif not ok and on_err:
                 on_err(err)
             elif not ok:
-                self.log(f"[ПОМИЛКА] {err}")
+                self.log(_TF('[ПОМИЛКА] {0}', err))
         except Exception as e:
-            self.log(f"[ПОМИЛКА] {e}")
+            self.log(_TF('[ПОМИЛКА] {0}', e))
 
     def sudo_async(self, cmd, done):
         """sudo-команда у фоні (пароль — з профілю/кешу/діалогу). done(code, output)."""
@@ -1465,9 +1466,9 @@ class SSHFileManager(QMainWindow):
             return                                         # застаріла відповідь (користувач уже пішов далі)
         if entries is None:
             self.path_label.setText(f"📂 Remote Path: {self.current_remote_dir}")
-            self.log(f"[ПОМИЛКА читання папки] {path}: {err}")
+            self.log(_TF('[ПОМИЛКА читання папки] {0}: {1}', path, err))
             if "ermission" in (err or ""):
-                QMessageBox.warning(self, "Немає доступу", f"Не вдалося відкрити «{path}»:\n{err}")
+                QMessageBox.warning(self, _T("Немає доступу"), _TF('Не вдалося відкрити «{0}»:\n{1}', path, err))
             return
         self._dir_cache[path] = (time.time(), entries)
         if len(self._dir_cache) > 60:
@@ -1502,7 +1503,7 @@ class SSHFileManager(QMainWindow):
 
         items = []
         if path != "/":
-            up = QTreeWidgetItem(["📁 .. (нагору ⬆)", "", "", ""])
+            up = QTreeWidgetItem([_T("📁 .. (нагору ⬆)"), "", "", ""])
             up.setData(0, Qt.ItemDataRole.UserRole, "DIR")
             up.setData(1, Qt.ItemDataRole.UserRole, "..")
             items.append(up)
@@ -1519,7 +1520,7 @@ class SSHFileManager(QMainWindow):
             item.setData(0, Qt.ItemDataRole.UserRole, "DIR" if is_dir else "FILE")
             item.setData(1, Qt.ItemDataRole.UserRole, e["name"])
             if e["is_link"] and e["target"]:
-                item.setToolTip(0, f"Символічне посилання → {e['target']}")
+                item.setToolTip(0, _TF('Символічне посилання → {0}', e['target']))
             items.append(item)
         tree.addTopLevelItems(items)
         tree.setSortingEnabled(True)
@@ -1566,7 +1567,7 @@ class SSHFileManager(QMainWindow):
 
     def ctx_chmod(self, name, is_dir=False, perm="0644"):
         path = self.remote_join(self.current_remote_dir, name)
-        if not self._guard_remote_path(path, "змінити права для"):
+        if not self._guard_remote_path(path, _T("змінити права для")):
             return
         dlg = ChmodDialog(self, name, perm, is_dir)
         if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.mode():
@@ -1578,20 +1579,20 @@ class SSHFileManager(QMainWindow):
                 i, o, e = ssh.exec_command(f"chmod -R {mode} {shlex.quote(path)}")
                 err = e.read().decode("utf-8", errors="replace").strip()
                 if o.channel.recv_exit_status() != 0:
-                    raise RuntimeError(err or "chmod завершився з помилкою")
+                    raise RuntimeError(err or _T("chmod завершився з помилкою"))
             else:
                 sftp.chmod(path, int(mode, 8))
 
         def err(e):
             if ("ermission" in e or "not permitted" in e) and QMessageBox.question(
-                    self, "Немає прав", "Недостатньо прав змінити права. Спробувати через sudo?",
+                    self, _T("Немає прав"), _T("Недостатньо прав змінити права. Спробувати через sudo?"),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
                 cmd = f"chmod {'-R ' if recursive else ''}{mode} {shlex.quote(path)}"
                 self.sudo_async(cmd, lambda c, o: (self.load_remote_files(self.current_remote_dir),
-                                                   None if c == 0 else self.log(f"[ПОМИЛКА] {o.strip()}")))
+                                                   None if c == 0 else self.log(_TF('[ПОМИЛКА] {0}', o.strip()))))
             else:
-                QMessageBox.critical(self, "Помилка", e)
-        self.fs_submit(work, on_ok=lambda _: (self.log(f"[УСПІХ] Права {name}: {mode}"),
+                QMessageBox.critical(self, _T("Помилка"), e)
+        self.fs_submit(work, on_ok=lambda _: (self.log(_TF('[УСПІХ] Права {0}: {1}', name, mode)),
                                               self.load_remote_files(self.current_remote_dir)), on_err=err)
 
     def act_search(self):
@@ -1631,8 +1632,8 @@ class SSHFileManager(QMainWindow):
     def act_metrics(self):
         name = self._conn_profile_name
         if not name:
-            QMessageBox.information(self, "Метрики", "Збережіть підключення як профіль («💾 Зберегти як профіль…»), "
-                                                     "щоб збирати й дивитись метрики пристрою.")
+            QMessageBox.information(self, _T("Метрики"), _T("Збережіть підключення як профіль («💾 Зберегти як профіль…»), "
+                                                     "щоб збирати й дивитись метрики пристрою."))
             return
         self.show_metrics_requested.emit(name)
 
@@ -1646,7 +1647,7 @@ class SSHFileManager(QMainWindow):
         key = self._bookmark_key()
         marks = list((settings.get("bookmarks") or {}).get(key, []))
         cur = self.current_remote_dir
-        a_add = QAction(f"➕ Додати поточну папку ({cur})", menu)
+        a_add = QAction(_TF('➕ Додати поточну папку ({0})', cur), menu)
         a_add.setEnabled(cur not in marks)
         a_add.triggered.connect(lambda: self._add_bookmark(cur))
         menu.addAction(a_add)
@@ -1658,7 +1659,7 @@ class SSHFileManager(QMainWindow):
             menu.addAction(a)
         if marks:
             menu.addSeparator()
-            rm = menu.addMenu("🗑 Видалити закладку")
+            rm = menu.addMenu(_T("🗑 Видалити закладку"))
             for p in marks:
                 ra = QAction(p, rm)
                 ra.triggered.connect(lambda _=False, path=p: self._remove_bookmark(path))
@@ -1669,7 +1670,7 @@ class SSHFileManager(QMainWindow):
         key = self._bookmark_key()
         data[key] = list(data.get(key, [])) + [path]
         settings.put(bookmarks=data)
-        self.log(f"[УСПІХ] Закладку додано: {path}")
+        self.log(_TF('[УСПІХ] Закладку додано: {0}', path))
 
     def _remove_bookmark(self, path):
         data = dict(settings.get("bookmarks") or {})
@@ -1699,8 +1700,8 @@ class SSHFileManager(QMainWindow):
         item = self.remote_tree.itemAt(position)
         menu = QMenu(self)
 
-        action_new_file = QAction("📄 Новий файл", self)
-        action_new_dir = QAction("📁 Нова папка", self)
+        action_new_file = QAction(_T("📄 Новий файл"), self)
+        action_new_dir = QAction(_T("📁 Нова папка"), self)
         action_new_file.triggered.connect(self.ctx_create_file)
         action_new_dir.triggered.connect(self.ctx_create_dir)
 
@@ -1715,27 +1716,27 @@ class SSHFileManager(QMainWindow):
                 menu.addSeparator()
 
                 if file_type == "DIR":
-                    action_dl_dir = QAction("⬇️ Скачати папку", self)
+                    action_dl_dir = QAction(_T("⬇️ Скачати папку"), self)
                     action_dl_dir.triggered.connect(lambda: self.download_folder(raw_name))
                     menu.addAction(action_dl_dir)
                     menu.addSeparator()
 
                 if file_type == "FILE":
-                    action_dl_file = QAction("⬇️ Скачати файл", self)
+                    action_dl_file = QAction(_T("⬇️ Скачати файл"), self)
                     action_dl_file.triggered.connect(self.download_file)
                     menu.addAction(action_dl_file)
-                    action_edit = QAction("📝 Редагувати (nano-редактор, запис через sudo при потребі)", self)
+                    action_edit = QAction(_T("📝 Редагувати (nano-редактор, запис через sudo при потребі)"), self)
                     action_edit.triggered.connect(lambda: self.open_file_sudo_nano(raw_name))
                     menu.addAction(action_edit)
-                    action_sudo_nano = QAction("⌨️ Відкрити в терміналі: sudo nano", self)
+                    action_sudo_nano = QAction(_T("⌨️ Відкрити в терміналі: sudo nano"), self)
                     action_sudo_nano.triggered.connect(lambda: self.open_interactive_terminal(
                         "sudo nano " + shlex.quote(self.remote_join(self.current_remote_dir, raw_name))))
                     menu.addAction(action_sudo_nano)
                     menu.addSeparator()
 
-                action_rename = QAction("✏️ Перейменувати", self)
-                action_copy_path = QAction("📋 Скопіювати шлях", self)
-                action_delete = QAction("🗑️ Видалити", self)
+                action_rename = QAction(_T("✏️ Перейменувати"), self)
+                action_copy_path = QAction(_T("📋 Скопіювати шлях"), self)
+                action_delete = QAction(_T("🗑️ Видалити"), self)
 
                 action_rename.triggered.connect(lambda: self.ctx_rename(raw_name))
                 action_copy_path.triggered.connect(lambda: self.ctx_copy_path(raw_name))
@@ -1743,7 +1744,7 @@ class SSHFileManager(QMainWindow):
 
                 menu.addAction(action_rename)
                 menu.addAction(action_copy_path)
-                action_chmod = QAction("🔐 Права доступу…", self)
+                action_chmod = QAction(_T("🔐 Права доступу…"), self)
                 action_chmod.triggered.connect(lambda: self.ctx_chmod(raw_name, file_type == "DIR", item.text(2) or "0644"))
                 menu.addAction(action_chmod)
                 menu.addAction(action_delete)
@@ -1752,7 +1753,7 @@ class SSHFileManager(QMainWindow):
 
     def open_file_sudo_nano(self, filename):
         if not self.sftp_client:
-            QMessageBox.warning(self, "Увага", "Спочатку підключіться до сервера!")
+            QMessageBox.warning(self, _T("Увага"), _T("Спочатку підключіться до сервера!"))
             return
 
         remote_path = self.remote_join(self.current_remote_dir, filename)
@@ -1761,14 +1762,14 @@ class SSHFileManager(QMainWindow):
             self.open_editor(remote_path)
             self.load_remote_files(self.current_remote_dir)
         except Exception as e:
-            QMessageBox.critical(self, "Помилка", f"Не вдалося відкрити файл: {e}")
+            QMessageBox.critical(self, _T("Помилка"), _TF('Не вдалося відкрити файл: {0}', e))
 
     def ctx_create_file(self):
-        name, ok = QInputDialog.getText(self, "Новий файл", "Назва файлу:")
+        name, ok = QInputDialog.getText(self, _T("Новий файл"), _T("Назва файлу:"))
         if not (ok and name.strip()):
             return
         path = self.remote_join(self.current_remote_dir, name.strip())
-        if not self._guard_remote_path(path, "створити файл за шляхом"):
+        if not self._guard_remote_path(path, _T("створити файл за шляхом")):
             return
 
         def work(sftp, ssh):
@@ -1780,15 +1781,15 @@ class SSHFileManager(QMainWindow):
             q = shlex.quote(path)
             self.sudo_async(f"sh -c {shlex.quote('touch ' + q + ' && chmod 644 ' + q)}",
                             lambda c, o: (self.load_remote_files(self.current_remote_dir),
-                                          None if c == 0 else QMessageBox.critical(self, "Помилка", o.strip())))
+                                          None if c == 0 else QMessageBox.critical(self, _T("Помилка"), o.strip())))
         self.fs_submit(work, on_ok=lambda _: self.load_remote_files(self.current_remote_dir), on_err=err)
 
     def ctx_create_dir(self):
-        name, ok = QInputDialog.getText(self, "Нова папка", "Назва папки:")
+        name, ok = QInputDialog.getText(self, _T("Нова папка"), _T("Назва папки:"))
         if not (ok and name.strip()):
             return
         path = self.remote_join(self.current_remote_dir, name.strip())
-        if not self._guard_remote_path(path, "створити папку за шляхом"):
+        if not self._guard_remote_path(path, _T("створити папку за шляхом")):
             return
 
         def work(sftp, ssh):
@@ -1797,36 +1798,36 @@ class SSHFileManager(QMainWindow):
 
         def err(e):
             if "ermission" in e and QMessageBox.question(
-                    self, "Немає прав", "Недостатньо прав створити папку тут. Спробувати через sudo?",
+                    self, _T("Немає прав"), _T("Недостатньо прав створити папку тут. Спробувати через sudo?"),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
                 self.sudo_async(f"mkdir -p {shlex.quote(path)}",
                                 lambda c, o: (self.load_remote_files(self.current_remote_dir),
-                                              None if c == 0 else self.log(f"[ПОМИЛКА] {o.strip()}")))
+                                              None if c == 0 else self.log(_TF('[ПОМИЛКА] {0}', o.strip()))))
             else:
-                QMessageBox.critical(self, "Помилка", e)
+                QMessageBox.critical(self, _T("Помилка"), e)
         self.fs_submit(work, on_ok=lambda _: self.load_remote_files(self.current_remote_dir), on_err=err)
 
     def ctx_rename(self, old_name):
-        new_name, ok = QInputDialog.getText(self, "Перейменування", "Нова назва:", text=old_name)
+        new_name, ok = QInputDialog.getText(self, _T("Перейменування"), _T("Нова назва:"), text=old_name)
         if not (ok and new_name.strip() and new_name != old_name):
             return
         old_path = self.remote_join(self.current_remote_dir, old_name)
         new_path = self.remote_join(self.current_remote_dir, new_name.strip())
-        if not self._guard_remote_path(old_path, "перейменувати") or not self._guard_remote_path(new_path, "перейменувати у"):
+        if not self._guard_remote_path(old_path, _T("перейменувати")) or not self._guard_remote_path(new_path, _T("перейменувати у")):
             return
         self.fs_submit(lambda sftp, ssh: sftp.rename(old_path, new_path),
                        on_ok=lambda _: self.load_remote_files(self.current_remote_dir),
-                       on_err=lambda e: QMessageBox.critical(self, "Помилка", e))
+                       on_err=lambda e: QMessageBox.critical(self, _T("Помилка"), e))
 
     def ctx_copy_path(self, name):
         path = self.remote_join(self.current_remote_dir, name)
         QApplication.clipboard().setText(path)
-        self.log(f"[СИСТЕМА] Скопійовано: {path}")
+        self.log(_TF('[СИСТЕМА] Скопійовано: {0}', path))
 
     def terminal_send_line(self, cmd):
         """Виконати команду в терміналі так, ніби її надруковано (швидкі команди, меню)."""
         if not self.ssh_client or not self.terminal_thread or not self.terminal_thread.isRunning():
-            self.log("[ПОМИЛКА] Немає активної SSH-сесії. Спочатку підключіться до сервера!")
+            self.log(_T("[ПОМИЛКА] Немає активної SSH-сесії. Спочатку підключіться до сервера!"))
             return
         self.term_tabs.setCurrentWidget(self.terminal_view)
         self._terminal_busy = True
@@ -1870,7 +1871,7 @@ class SSHFileManager(QMainWindow):
 
         sudo_pass = self._get_sudo_password()
         if sudo_pass is None:
-            raise RuntimeError("Введення sudo-пароля скасовано")
+            raise RuntimeError(_T("Введення sudo-пароля скасовано"))
 
         full_cmd = f"printf '%s\\n' {shlex.quote(sudo_pass)} | sudo -S -p '' {cmd}"
         stdin, stdout, stderr = self.ssh_client.exec_command(full_cmd, get_pty=True)
@@ -1880,26 +1881,22 @@ class SSHFileManager(QMainWindow):
         return exit_code, out, err
 
     def grant_remote_permissions(self, remote_dir):
-        if not self._guard_remote_path(remote_dir, "рекурсивно змінити права для"):
+        if not self._guard_remote_path(remote_dir, _T("рекурсивно змінити права для")):
             return False
 
         user = self.connected_user
         if not user:
             QMessageBox.critical(
-                self, "Помилка безпеки",
-                "Не вдалося визначити користувача активного SSH-з'єднання. "
-                "Зміну власника скасовано, щоб не призначити його помилково."
+                self, _T("Помилка безпеки"),
+                _T("Не вдалося визначити користувача активного SSH-з'єднання. "
+                "Зміну власника скасовано, щоб не призначити його помилково.")
             )
             return False
 
         reply = QMessageBox.question(
             self,
             "Permission Denied",
-            f"Немає прав на запис у: {remote_dir}\n\n"
-            f"Буде виконано (тільки в межах цієї папки, без переходу на інші змонтовані диски):\n"
-            f"  • власник → {user}:{user}\n"
-            f"  • папки → 755, файли → 644 (окрім .sh/.py/.exe/.bat → 755)\n\n"
-            f"Продовжити через sudo?",
+            _TF('Немає прав на запис у: {0}\n\nБуде виконано (тільки в межах цієї папки, без переходу на інші змонтовані диски):\n  • власник → {1}:{2}\n  • папки → 755, файли → 644 (окрім .sh/.py/.exe/.bat → 755)\n\nПродовжити через sudo?', remote_dir, user, user),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
         if reply != QMessageBox.StandardButton.Yes:
@@ -1924,15 +1921,15 @@ class SSHFileManager(QMainWindow):
         full_cmd = f"{chown_cmd} && {chmod_dirs_cmd} && {chmod_scripts_cmd} && {chmod_other_files_cmd}"
         code, out, err = self.run_sudo_command(full_cmd)
         if code == 0:
-            self.log(f"[СИСТЕМА] Права успішно надано на {remote_dir}")
+            self.log(_TF('[СИСТЕМА] Права успішно надано на {0}', remote_dir))
             return True
 
-        QMessageBox.critical(self, "Помилка", err)
+        QMessageBox.critical(self, _T("Помилка"), err)
         return False
 
     def create_systemd_service(self):
         if not self.ssh_client:
-            QMessageBox.warning(self, "Увага", "Спочатку підключіться до сервера!")
+            QMessageBox.warning(self, _T("Увага"), _T("Спочатку підключіться до сервера!"))
             return
         from .service_wizard import ServiceWizardDialog
         dlg = ServiceWizardDialog(self, self.current_remote_dir, self.user_input.text().strip())
@@ -1945,7 +1942,7 @@ class SSHFileManager(QMainWindow):
         self.transfer_status.show()
         self.transfer_progress.setValue(0)
         self.transfer_progress.show()
-        self.transfer_speed_label.setText("Підготовка…")
+        self.transfer_speed_label.setText(_T("Підготовка…"))
         self.transfer_speed_label.show()
 
     def _finish_transfer(self, thread, success, message):
@@ -1953,7 +1950,7 @@ class SSHFileManager(QMainWindow):
             self.transfer_threads.remove(thread)
         self.transfer_status.setText(message)
         self.transfer_progress.setValue(100 if success else self.transfer_progress.value())
-        self.transfer_speed_label.setText("Готово" if success else "Передачу перервано")
+        self.transfer_speed_label.setText(_T("Готово") if success else _T("Передачу перервано"))
         QTimer.singleShot(2500, self._hide_transfer)
         if success:
             self.load_remote_files(self.current_remote_dir)
@@ -1976,7 +1973,7 @@ class SSHFileManager(QMainWindow):
             )
         else:
             self.transfer_status.setText(filename)
-        self.transfer_speed_label.setText(f"{self._format_bytes(speed)}/с")
+        self.transfer_speed_label.setText(_TF('{0}/с', self._format_bytes(speed)))
 
     @staticmethod
     def _format_bytes(value):
@@ -1990,7 +1987,7 @@ class SSHFileManager(QMainWindow):
 
     def _start_transfer(self, mode, local_path, remote_path, label):
         if not self.ssh_client or not self.sftp_client:
-            QMessageBox.warning(self, "Увага", "Немає активного SSH/SFTP з'єднання!")
+            QMessageBox.warning(self, _T("Увага"), _T("Немає активного SSH/SFTP з'єднання!"))
             return
 
         self._show_transfer(label)
@@ -2014,19 +2011,19 @@ class SSHFileManager(QMainWindow):
             return
 
         if not local_path:
-            local_path, _ = QFileDialog.getOpenFileName(self, "Оберіть файл для завантаження")
+            local_path, _ = QFileDialog.getOpenFileName(self, _T("Оберіть файл для завантаження"))
         if not local_path:
             return
 
         filename = os.path.basename(local_path)
         remote_path = self.remote_join(self.current_remote_dir, filename)
 
-        if not self._guard_remote_path(remote_path, "завантажити файл у"):
+        if not self._guard_remote_path(remote_path, _T("завантажити файл у")):
             return
 
         self._start_transfer(
             "upload", local_path, remote_path,
-            f"⬆️ Завантаження: {filename}"
+            _TF('⬆️ Завантаження: {0}', filename)
         )
 
     def upload_folder(self, local_folder=None):
@@ -2034,17 +2031,17 @@ class SSHFileManager(QMainWindow):
             return
 
         if not local_folder:
-            local_folder = QFileDialog.getExistingDirectory(self, "Оберіть папку для завантаження")
+            local_folder = QFileDialog.getExistingDirectory(self, _T("Оберіть папку для завантаження"))
         if not local_folder:
             return
 
         folder_name = os.path.basename(local_folder)
         remote_target_dir = self.remote_join(self.current_remote_dir, folder_name)
 
-        if not self._guard_remote_path(remote_target_dir, "завантажити папку у"):
+        if not self._guard_remote_path(remote_target_dir, _T("завантажити папку у")):
             return
 
-        self._show_transfer(f"⬆️ Завантаження папки: {folder_name}")
+        self._show_transfer(_TF('⬆️ Завантаження папки: {0}', folder_name))
         thread = TransferThread(
             self.ssh_client, "upload_dir", local_folder, remote_target_dir
         )
@@ -2061,7 +2058,7 @@ class SSHFileManager(QMainWindow):
         selected = [i for i in self.remote_tree.selectedItems()
                     if i.data(1, Qt.ItemDataRole.UserRole) != ".."]
         if not selected:
-            QMessageBox.warning(self, "Увага", "Оберіть файл або папку для скачування!")
+            QMessageBox.warning(self, _T("Увага"), _T("Оберіть файл або папку для скачування!"))
             return
 
         item = selected[0]
@@ -2073,27 +2070,27 @@ class SSHFileManager(QMainWindow):
             self.download_folder(name)
             return
 
-        local_path, _ = QFileDialog.getSaveFileName(self, "Зберегти файл як...", name)
+        local_path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти файл як..."), name)
         if local_path:
-            self._start_transfer("download", local_path, remote_path, f"⬇️ Скачування: {name}")
+            self._start_transfer("download", local_path, remote_path, _TF('⬇️ Скачування: {0}', name))
 
     def download_folder(self, folder_name):
         """Скачує цілу папку (рекурсивно) з сервера з загальним прогресом."""
         if not self.ssh_client:
             return
-        dest_parent = QFileDialog.getExistingDirectory(self, f"Куди скачати папку «{folder_name}»?")
+        dest_parent = QFileDialog.getExistingDirectory(self, _TF('Куди скачати папку «{0}»?', folder_name))
         if not dest_parent:
             return
         local_dir = os.path.join(dest_parent, folder_name)
         if os.path.exists(local_dir):
             r = QMessageBox.question(
-                self, "Папка вже існує",
-                f"«{local_dir}» вже існує.\nПродовжити та перезаписати файли з однаковими іменами?",
+                self, _T("Папка вже існує"),
+                _TF('«{0}» вже існує.\nПродовжити та перезаписати файли з однаковими іменами?', local_dir),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if r != QMessageBox.StandardButton.Yes:
                 return
         remote_dir = self.remote_join(self.current_remote_dir, folder_name)
-        self._start_transfer("download_dir", local_dir, remote_dir, f"⬇️ Скачування папки: {folder_name}")
+        self._start_transfer("download_dir", local_dir, remote_dir, _TF('⬇️ Скачування папки: {0}', folder_name))
 
     # ---------------- Перенесення файлів/папок (drag & drop) ----------------
     def apply_settings(self):
@@ -2134,15 +2131,15 @@ class SSHFileManager(QMainWindow):
             if src == dst:
                 continue
             if target_dir == src or target_dir.startswith(src.rstrip("/") + "/"):
-                self.log(f"[ПОМИЛКА] Не можна перемістити «{n}» саму в себе.")
+                self.log(_TF('[ПОМИЛКА] Не можна перемістити «{0}» саму в себе.', n))
                 continue
-            if not self._guard_remote_path(src, "перемістити") or not self._guard_remote_path(dst, "перемістити в"):
+            if not self._guard_remote_path(src, _T("перемістити")) or not self._guard_remote_path(dst, _T("перемістити в")):
                 return
             pairs.append((src, dst))
         if not pairs:
             return
 
-        self.log(f"[СИСТЕМА] Переміщення {len(pairs)} елемент(ів) → {target_dir}")
+        self.log(_TF('[СИСТЕМА] Переміщення {0} елемент(ів) → {1}', len(pairs), target_dir))
         thread = RemoteMoveThread(self.ssh_client, pairs)
         self._move_thread = thread
         thread.connection_lost.connect(lambda msg: self.handle_connection_loss(msg))
@@ -2154,15 +2151,15 @@ class SSHFileManager(QMainWindow):
         perm = [r for r in results if r[2] == "perm"]
         bad = [r for r in results if r[2] in ("exists", "error")]
         for src, dst, st, msg in bad:
-            self.log(f"[ПОМИЛКА] {posixpath.basename(src)}: {msg}")
+            self.log(_TF('[ПОМИЛКА] {0}: {1}', posixpath.basename(src), msg))
         if ok:
-            self.log(f"[УСПІХ] Переміщено: {len(ok)}")
+            self.log(_TF('[УСПІХ] Переміщено: {0}', len(ok)))
 
         if perm:
             names = ", ".join(posixpath.basename(r[0]) for r in perm[:5])
             r = QMessageBox.question(
-                self, "Немає прав",
-                f"Недостатньо прав, щоб перемістити: {names}.\nСпробувати через sudo?",
+                self, _T("Немає прав"),
+                _TF('Недостатньо прав, щоб перемістити: {0}.\nСпробувати через sudo?', names),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if r == QMessageBox.StandardButton.Yes:
                 for src, dst, _, _ in perm:
@@ -2170,16 +2167,16 @@ class SSHFileManager(QMainWindow):
                         code, out, err = self.run_sudo_command(
                             f"mv -n -- {shlex.quote(src)} {shlex.quote(dst)}")
                         if code == 0:
-                            self.log(f"[УСПІХ] (sudo) Переміщено: {posixpath.basename(src)}")
+                            self.log(_TF('[УСПІХ] (sudo) Переміщено: {0}', posixpath.basename(src)))
                         else:
-                            self.log(f"[ПОМИЛКА] sudo mv {posixpath.basename(src)}: {err or out}")
+                            self.log(_TF('[ПОМИЛКА] sudo mv {0}: {1}', posixpath.basename(src), err or out))
                     except Exception as e:
-                        self.log(f"[ПОМИЛКА] sudo mv: {e}")
+                        self.log(_TF('[ПОМИЛКА] sudo mv: {0}', e))
         self.load_remote_files(self.current_remote_dir)
 
     def run_remote_sh(self):
         if not self.ssh_client:
-            QMessageBox.warning(self, "Увага", "Спочатку підключіться до сервера!")
+            QMessageBox.warning(self, _T("Увага"), _T("Спочатку підключіться до сервера!"))
             return
 
         script_name = None
@@ -2196,10 +2193,10 @@ class SSHFileManager(QMainWindow):
                 if not str(f.st_mode).startswith('d') and f.filename.endswith('.sh')
             ]
             if not sh_files:
-                QMessageBox.warning(self, "Увага", "В поточній папці немає .sh файлів!")
+                QMessageBox.warning(self, _T("Увага"), _T("В поточній папці немає .sh файлів!"))
                 return
 
-            item, ok = QInputDialog.getItem(self, "Вибір .sh скрипта", "Скрипт:", sh_files, 0, False)
+            item, ok = QInputDialog.getItem(self, _T("Вибір .sh скрипта"), _T("Скрипт:"), sh_files, 0, False)
             if ok and item:
                 script_name = item
             else:
@@ -2223,10 +2220,10 @@ class SSHFileManager(QMainWindow):
             return
 
         if len(items_to_delete) == 1:
-            msg = f"Видалити '{items_to_delete[0].data(1, Qt.ItemDataRole.UserRole)}'?"
+            msg = _TF("Видалити '{0}'?", items_to_delete[0].data(1, Qt.ItemDataRole.UserRole))
         else:
-            msg = f"Видалити обрані елементи ({len(items_to_delete)} шт.)?"
-        if QMessageBox.question(self, "Видалення", msg,
+            msg = _TF('Видалити обрані елементи ({0} шт.)?', len(items_to_delete))
+        if QMessageBox.question(self, _T("Видалення"), msg,
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
 
@@ -2235,7 +2232,7 @@ class SSHFileManager(QMainWindow):
             name = item.data(1, Qt.ItemDataRole.UserRole)
             kind = item.data(0, Qt.ItemDataRole.UserRole)
             path = self.remote_join(self.current_remote_dir, name)
-            if self._guard_remote_path(path, "видалити"):
+            if self._guard_remote_path(path, _T("видалити")):
                 targets.append((name, kind, path))
         if not targets:
             return
@@ -2248,34 +2245,34 @@ class SSHFileManager(QMainWindow):
                         i, o, e = ssh.exec_command(f"rm -rf {shlex.quote(path)}")
                         err = e.read().decode("utf-8", errors="replace").strip()
                         if o.channel.recv_exit_status() != 0:
-                            raise RuntimeError(err or "rm завершився з помилкою")
+                            raise RuntimeError(err or _T("rm завершився з помилкою"))
                     else:
                         sftp.remove(path)
                 except Exception as ex:
                     failed.append((name, kind, path, str(ex)))
             return failed
 
-        self.log(f"[СИСТЕМА] Видалення {len(targets)} елемент(ів)…")
+        self.log(_TF('[СИСТЕМА] Видалення {0} елемент(ів)…', len(targets)))
         self.fs_submit(work, on_ok=lambda failed, n=len(targets): self._after_delete(failed, n),
-                       on_err=lambda e: self.log(f"[ПОМИЛКА] Видалення: {e}"))
+                       on_err=lambda e: self.log(_TF('[ПОМИЛКА] Видалення: {0}', e)))
 
     def _after_delete(self, failed, total):
         perm = [f for f in failed if "ermission" in f[3]]
         other = [f for f in failed if "ermission" not in f[3]]
         for name, _, _, err in other:
-            self.log(f"[ПОМИЛКА] {name}: {err}")
+            self.log(_TF('[ПОМИЛКА] {0}: {1}', name, err))
         ok = total - len(failed)
         if ok:
-            self.log(f"[УСПІХ] Видалено: {ok}")
+            self.log(_TF('[УСПІХ] Видалено: {0}', ok))
         self.load_remote_files(self.current_remote_dir)
         if perm:
             names = ", ".join(f[0] for f in perm[:5])
-            if QMessageBox.question(self, "Немає прав", f"Недостатньо прав, щоб видалити: {names}.\nСпробувати через sudo?",
+            if QMessageBox.question(self, _T("Немає прав"), _TF('Недостатньо прав, щоб видалити: {0}.\nСпробувати через sudo?', names),
                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
                 cmd = "rm -rf " + " ".join(shlex.quote(f[2]) for f in perm)
 
                 def done(code, out):
-                    self.log("[УСПІХ] (sudo) Видалено" if code == 0 else f"[ПОМИЛКА] sudo rm: {out.strip()}")
+                    self.log(_T("[УСПІХ] (sudo) Видалено") if code == 0 else _TF('[ПОМИЛКА] sudo rm: {0}', out.strip()))
                     self.load_remote_files(self.current_remote_dir)
                 self.sudo_async(cmd, done)
 
@@ -2287,11 +2284,11 @@ class SSHFileManager(QMainWindow):
 
         color = "#7d8590"
         low = text.lower()
-        if text.startswith("[ПОМИЛКА") or "connection lost" in low or "[безпека]" in low:
+        if text.startswith(_T("[ПОМИЛКА")) or "connection lost" in low or _T("[безпека]") in low:
             color = "#f87171"
-        elif text.startswith("[УСПІХ") or "відновлено" in low or "підключено" in low:
+        elif text.startswith(_T("[УСПІХ")) or _T("відновлено") in low or _T("підключено") in low:
             color = "#4ade80"
-        elif text.startswith("[СИСТЕМА"):
+        elif text.startswith(_T("[СИСТЕМА")):
             color = "#38bdf8"
         elif text.startswith("[RECONNECT"):
             color = "#facc15"
@@ -2304,7 +2301,7 @@ class SSHFileManager(QMainWindow):
         # Помилки не губимо: якщо відкрито вкладку "Термінал" — позначаємо "Журнал".
         try:
             if color == "#f87171" and self.term_tabs.currentWidget() is not self.console:
-                self.term_tabs.setTabText(1, "📋 Журнал ❗")
+                self.term_tabs.setTabText(1, _T("📋 Журнал ❗"))
         except Exception:
             pass
 
@@ -2343,7 +2340,7 @@ class SshWorkspace(QMainWindow):
                                          if self.sidebar.isVisible() else None)
         self.setCentralWidget(self.split)
 
-        corner = QPushButton("➕ Нове підключення")
+        corner = QPushButton(_T("➕ Нове підключення"))
         corner.clicked.connect(lambda: self.new_connection_tab())
         self.tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
 
@@ -2366,11 +2363,11 @@ class SshWorkspace(QMainWindow):
         self.dashboard.notify.connect(self.notifier.show_message)
         self.dashboard.notify.connect(self._badge_dashboard)
         self.dashboard.status_changed.connect(self.sidebar.set_status)
-        self.tabs.addTab(self.dashboard, "📊 Стан груп")
+        self.tabs.addTab(self.dashboard, _T("📊 Стан груп"))
 
         self.metrics = MetricsPanel(self.store, SESSIONS_FILE)
         self.dashboard.sample_added.connect(self.metrics.on_sample)
-        self.tabs.addTab(self.metrics, "📈 Метрики")
+        self.tabs.addTab(self.metrics, _T("📈 Метрики"))
         self.tabs.currentChanged.connect(self._on_top_tab)
 
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_switcher)
@@ -2379,7 +2376,7 @@ class SshWorkspace(QMainWindow):
         QShortcut(QKeySequence("Ctrl+W"), self, activated=lambda: self.close_tab(self.tabs.currentIndex()))
 
         self.settings_panel = SettingsPanel()
-        self.tabs.addTab(self.settings_panel, "⚙️ Налаштування")
+        self.tabs.addTab(self.settings_panel, _T("⚙️ Налаштування"))
         for i in (0, 1, 2):
             self.tabs.tabBar().setTabButton(i, self.tabs.tabBar().ButtonPosition.RightSide, None)
             self.tabs.tabBar().setTabButton(i, self.tabs.tabBar().ButtonPosition.LeftSide, None)
@@ -2411,8 +2408,8 @@ class SshWorkspace(QMainWindow):
             n = profiles_io.migrate_plaintext_passwords()
             if n:
                 self.notifier.show_message(
-                    "🔐 Паролі захищено",
-                    f"{n} паролів перенесено з файлу в системне сховище ({secrets_store.backend_name()}).", "info")
+                    _T("🔐 Паролі захищено"),
+                    _TF('{0} паролів перенесено з файлу в системне сховище ({1}).', n, secrets_store.backend_name()), "info")
         except Exception:
             pass
 
@@ -2429,7 +2426,7 @@ class SshWorkspace(QMainWindow):
     def _update_sidebar_button(self):
         vis = not self.sidebar.isHidden()
         self.btn_sidebar.setText("🗂 ◀" if vis else "🗂 ▶")
-        self.btn_sidebar.setToolTip(("Сховати" if vis else "Показати") + " панель профілів (Ctrl+B)")
+        self.btn_sidebar.setToolTip((_T("Сховати") if vis else _T("Показати")) + _T(" панель профілів (Ctrl+B)"))
 
     def _current_page(self):
         w = self.tabs.currentWidget()
@@ -2481,35 +2478,35 @@ class SshWorkspace(QMainWindow):
             entries.append(Entry(n, detail, kw, lambda n=n: self.open_profile_in_new_tab(n),
                                  icon=("⭐" if p.get("favorite") else dot.get(st.get(n, "unknown"), "⚪"))))
         entries += [
-            Entry("Новий профіль", "", "новий створити додати profile new", lambda: self.sidebar.new_profile(), icon="➕"),
-            Entry("Стан груп", "панель моніторингу", "стан груп dashboard монітор", lambda: self.tabs.setCurrentIndex(0), icon="📊"),
-            Entry("Метрики", "графіки і живлення", "метрики графіки живлення temperature", lambda: self.tabs.setCurrentIndex(1), icon="📈"),
-            Entry("Налаштування", "", "налаштування тема кольори settings", lambda: self.tabs.setCurrentIndex(2), icon="⚙️"),
-            Entry("Показати / сховати бічну панель", "Ctrl+B", "бічна панель профілі sidebar", self.toggle_sidebar, icon="🗂"),
+            Entry(_T("Новий профіль"), "", _T("новий створити додати profile new"), lambda: self.sidebar.new_profile(), icon="➕"),
+            Entry(_T("Стан груп"), _T("панель моніторингу"), _T("стан груп dashboard монітор"), lambda: self.tabs.setCurrentIndex(0), icon="📊"),
+            Entry(_T("Метрики"), _T("графіки і живлення"), _T("метрики графіки живлення temperature"), lambda: self.tabs.setCurrentIndex(1), icon="📈"),
+            Entry(_T("Налаштування"), "", _T("налаштування тема кольори settings"), lambda: self.tabs.setCurrentIndex(2), icon="⚙️"),
+            Entry(_T("Показати / сховати бічну панель"), "Ctrl+B", _T("бічна панель профілі sidebar"), self.toggle_sidebar, icon="🗂"),
         ]
         for n in order:
             p = profs[n]
-            entries.append(Entry(f"Метрики: {n}", "графіки температури, RAM, живлення", "метрики графіки температура живлення metrics",
+            entries.append(Entry(_TF('Метрики: {0}', n), _T("графіки температури, RAM, живлення"), _T("метрики графіки температура живлення metrics"),
                                  lambda n=n: self.show_metrics_for(n), icon="📈", hidden_until_match=True))
-            entries.append(Entry(f"Редагувати: {n}", "", "редагувати змінити профіль edit",
+            entries.append(Entry(_TF('Редагувати: {0}', n), "", _T("редагувати змінити профіль edit"),
                                  lambda n=n: self.sidebar.edit_profile(n), icon="✏️", hidden_until_match=True))
             fav = p.get("favorite")
-            entries.append(Entry(("Прибрати з обраних: " if fav else "Додати в обрані: ") + n, "", "обрані обране зірка favorite",
+            entries.append(Entry((_T("Прибрати з обраних: ") if fav else _T("Додати в обрані: ")) + n, "", _T("обрані обране зірка favorite"),
                                  lambda n=n: self.sidebar.toggle_favorite([n]), icon="⭐", hidden_until_match=True))
         page = self._current_page()
         if page and page.ssh_client is not None:
             tab = self.tabs.tabText(self.tabs.currentIndex())
-            entries.append(Entry("Відключити поточну вкладку", tab, "відключити disconnect вийти", page.disconnect_ssh, icon="🔌",
+            entries.append(Entry(_T("Відключити поточну вкладку"), tab, _T("відключити disconnect вийти"), page.disconnect_ssh, icon="🔌",
                                  hidden_until_match=True))
             for unit in sorted(page.service_panel.units):
                 kw = unit.lower()
-                for label, act, words, ic in (("Перезапустити", "restart", "перезапустити перезапуск рестарт restart", "🔄"),
-                                              ("Зупинити", "stop", "зупинити стоп stop", "⏹️"),
-                                              ("Запустити", "start", "запустити старт start", "▶️")):
-                    entries.append(Entry(f"{label} {unit}", tab, f"{words} {kw} сервіс service",
+                for label, act, words, ic in ((_T("Перезапустити"), "restart", _T("перезапустити перезапуск рестарт restart"), "🔄"),
+                                              (_T("Зупинити"), "stop", _T("зупинити стоп stop"), "⏹️"),
+                                              (_T("Запустити"), "start", _T("запустити старт start"), "▶️")):
+                    entries.append(Entry(f"{label} {unit}", tab, _TF('{0} {1} сервіс service', words, kw),
                                          lambda a=act, u=unit, pg=page: pg.service_panel.do_action(a, name=u),
                                          icon=ic, hidden_until_match=True))
-                entries.append(Entry(f"Логи {unit}", tab, f"логи журнал logs journal {kw} сервіс service",
+                entries.append(Entry(_TF('Логи {0}', unit), tab, _TF('логи журнал logs journal {0} сервіс service', kw),
                                      lambda u=unit, pg=page: self._show_service_logs(pg, u), icon="📜", hidden_until_match=True))
         return entries
 
@@ -2524,11 +2521,11 @@ class SshWorkspace(QMainWindow):
 
     def _badge_dashboard(self, *_):
         if self.tabs.currentIndex() != 0:
-            self.tabs.setTabText(0, "📊 Стан груп ●")
+            self.tabs.setTabText(0, _T("📊 Стан груп ●"))
 
     def _on_top_tab(self, idx):
         if idx == 0:
-            self.tabs.setTabText(0, "📊 Стан груп")
+            self.tabs.setTabText(0, _T("📊 Стан груп"))
         elif idx == 1:
             self.metrics.reload_devices()
 
@@ -2588,7 +2585,7 @@ class SshWorkspace(QMainWindow):
     def new_connection_tab(self):
         page = SSHFileManager()
         page.setWindowFlags(Qt.WindowType.Widget)
-        idx = self.tabs.addTab(page, "Нове підключення")
+        idx = self.tabs.addTab(page, _T("Нове підключення"))
         page.apply_settings()
         page.profile_used.connect(self._on_profile_used)
         page.show_metrics_requested.connect(self.show_metrics_for)
@@ -2634,7 +2631,7 @@ class SshWorkspace(QMainWindow):
             return
         if w.ssh_client is not None:
             r = QMessageBox.question(
-                self, "Закрити вкладку", f"Закрити активне підключення «{self.tabs.tabText(index)}»?",
+                self, _T("Закрити вкладку"), _TF('Закрити активне підключення «{0}»?', self.tabs.tabText(index)),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if r != QMessageBox.StandardButton.Yes:
                 return

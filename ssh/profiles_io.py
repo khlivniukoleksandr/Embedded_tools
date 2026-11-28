@@ -1,5 +1,6 @@
 """Єдине місце роботи з профілями: читання/запис JSON (атомарно, з резервною копією), нові поля профілю,
 паролі — у системному сховищі (secrets_store), якщо воно доступне та ввімкнене."""
+from core.i18n import _T, _TF
 import copy
 import json
 import os
@@ -70,7 +71,7 @@ def load_profiles(force=False):
                 with open(path, "r", encoding="utf-8") as f:
                     raw = json.load(f)
                 if not isinstance(raw, dict):
-                    raise ValueError("очікувався об'єкт JSON")
+                    raise ValueError(_T("очікувався об'єкт JSON"))
             except Exception:
                 raw = _recover(path)
         data = {}
@@ -223,7 +224,7 @@ def duplicate(name):
     profs = load_profiles()
     if name not in profs:
         return None
-    base = f"{name} (копія)"
+    base = _TF('{0} (копія)', name)
     new = base
     i = 2
     while new in profs:

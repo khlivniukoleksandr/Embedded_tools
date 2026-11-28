@@ -1,4 +1,5 @@
 """Модель проєкту плати: екземпляри компонентів, дроти, мережі, перевірки підключень, генерація pins.h / розпіновки."""
+from core.i18n import _T, _TF
 import copy
 import json
 import re
@@ -10,7 +11,7 @@ from . import library, power
 VERSION = 1
 
 
-def new_project(name="Новий проєкт"):
+def new_project(name=_T("Новий проєкт")):
     return {"version": VERSION, "name": name, "notes": "", "created": time.time(), "parts": {}, "instances": [],
             "wires": [], "notes_items": []}
 
@@ -46,7 +47,7 @@ def save(project, path):
 
 
 def next_ref(project, part):
-    prefix = "U" if library.is_mcu(part) else {"Пасивні": "D", "Живлення": "PS", "Виконавчі": "K", "Дисплеї": "DS"}.get(
+    prefix = "U" if library.is_mcu(part) else {_T("Пасивні"): "D", _T("Живлення"): "PS", _T("Виконавчі"): "K", _T("Дисплеї"): "DS"}.get(
         part.get("category"), "M")
     if part.get("id") == "led":
         prefix = "LED"
@@ -189,50 +190,49 @@ def check(project):
         names = ", ".join(pin_title(project, r) for r in refs)
         volts = {p.get("volt") for *_, p in infos if p["kind"] == "power" and p.get("volt")}
         if "gnd" in kinds and "power" in kinds:
-            out.append(("err", f"КОРОТКЕ ЗАМИКАННЯ: живлення з'єднане з GND ({names})", refs))
+            out.append(("err", _TF("КОРОТКЕ ЗАМИКАННЯ: живлення з'єднане з GND ({0})", names), refs))
         if "power" in kinds and any(k in ("io", "in", "out") for k in kinds) and "gnd" not in kinds:
             io = [r for r, inst, part, p in infos if p["kind"] in ("io", "in", "out") and library.is_mcu(part)]
             if io:
-                out.append(("err", f"Живлення подано на GPIO мікроконтролера: {', '.join(pin_title(project, r) for r in io)}", refs))
+                out.append(("err", _TF('Живлення подано на GPIO мікроконтролера: {0}', ', '.join(pin_title(project, r) for r in io)), refs))
         if "gnd" in kinds:
             io = [r for r, inst, part, p in infos if p["kind"] in ("io", "out") and library.is_mcu(part)]
             if io:
-                out.append(("warn", f"GPIO з'єднаний напряму з GND: {', '.join(pin_title(project, r) for r in io)} "
-                                    f"(якщо це кнопка — додайте компонент «Кнопка»)", refs))
+                out.append(("warn", _TF("GPIO з'єднаний напряму з GND: {0} (якщо це кнопка — додайте компонент «Кнопка»)", ', '.join(pin_title(project, r) for r in io)), refs))
         mcu_pins = [(r, inst, part, p) for r, inst, part, p in infos if library.is_mcu(part)]
         periph = [(r, inst, part, p) for r, inst, part, p in infos if not library.is_mcu(part)]
         roles = [p.get("role") for *_, p in periph if p.get("role")]
         # змішані ролі
         if "i2c_sda" in roles and "i2c_scl" in roles:
-            out.append(("err", f"SDA і SCL з'єднані разом: {names}", refs))
+            out.append(("err", _TF("SDA і SCL з'єднані разом: {0}", names), refs))
         if roles.count("uart_tx") > 1:
-            out.append(("warn", f"Кілька виходів TX в одній лінії: {names} — TX має йти на RX", refs))
+            out.append(("warn", _TF('Кілька виходів TX в одній лінії: {0} — TX має йти на RX', names), refs))
         if len(mcu_pins) > 1 and n["kind"] == "signal":
-            out.append(("warn", f"Два піни мікроконтролера з'єднані між собою: {names}", refs))
+            out.append(("warn", _TF("Два піни мікроконтролера з'єднані між собою: {0}", names), refs))
         for r, inst, part, p in mcu_pins:
             fam = part.get("family")
             flags = set(p.get("flags", []))
             title = pin_title(project, r)
             if "flash" in flags:
-                out.append(("err", f"{title}: пін SPI-флешу — використання зламає роботу плати", [r]))
+                out.append(("err", _TF('{0}: пін SPI-флешу — використання зламає роботу плати', title), [r]))
             if "input_only" in flags and any(pp["kind"] == "in" or pp.get("role") in ("uart_rx", "spi_cs", "spi_sck",
                                                                                        "spi_mosi", "i2c_scl", "pwm")
                                              for *_, pp in periph):
-                out.append(("err", f"{title}: лише вхід, а підключено вхід периферії (потрібен вихід МК)", [r]))
+                out.append(("err", _TF('{0}: лише вхід, а підключено вхід периферії (потрібен вихід МК)', title), [r]))
             if "input_only" in flags and any(pp.get("role") in ("i2c_sda", "1wire") for *_, pp in periph):
-                out.append(("err", f"{title}: лише вхід — не підходить для двонапрямленої лінії", [r]))
+                out.append(("err", _TF('{0}: лише вхід — не підходить для двонапрямленої лінії', title), [r]))
             if "strap" in flags and n["kind"] == "signal":
-                out.append(("warn", f"{title}: strapping-пін. {p.get('note') or 'Стан при старті впливає на завантаження.'}", [r]))
+                out.append(("warn", _TF('{0}: strapping-пін. {1}', title, p.get('note') or _T('Стан при старті впливає на завантаження.')), [r]))
             if "usb" in flags:
-                out.append(("warn", f"{title}: лінія USB — плата втратить USB/прошивку через USB", [r]))
+                out.append(("warn", _TF('{0}: лінія USB — плата втратить USB/прошивку через USB', title), [r]))
             if "swd" in flags and fam == "stm32":
-                out.append(("warn", f"{title}: пін SWD — якщо перепризначити, прошивка через ST-Link потребуватиме «connect under reset»", [r]))
+                out.append(("warn", _TF('{0}: пін SWD — якщо перепризначити, прошивка через ST-Link потребуватиме «connect under reset»', title), [r]))
             if "psram" in flags:
-                out.append(("info", f"{title}: {p.get('note') or 'може бути зайнятий PSRAM'}", [r]))
+                out.append(("info", f"{title}: {p.get('note') or _T('може бути зайнятий PSRAM')}", [r]))
             if "adc" in roles and "adc2" in flags:
-                out.append(("warn", f"{title}: ADC2 не працює, коли увімкнено Wi-Fi — краще ADC1", [r]))
+                out.append(("warn", _TF('{0}: ADC2 не працює, коли увімкнено Wi-Fi — краще ADC1', title), [r]))
             if "adc" in roles and fam in ("esp32", "esp32s3", "esp32c3", "stm32", "rp2040", "avr") and not _has(p.get("funcs"), "ADC"):
-                out.append(("err", f"{title}: немає АЦП на цьому піні", [r]))
+                out.append(("err", _TF('{0}: немає АЦП на цьому піні', title), [r]))
             # фіксовані апаратні функції (STM32 / RP2040 / AVR)
             if fam in ("stm32", "rp2040", "avr"):
                 need = {"i2c_sda": ("SDA",), "i2c_scl": ("SCL",), "spi_sck": ("SCK",), "spi_mosi": ("MOSI", "TX"),
@@ -240,15 +240,14 @@ def check(project):
                 for role in set(roles):
                     if role in need and not _has(p.get("funcs"), *need[role]):
                         what = {"uart_tx": "UART RX", "uart_rx": "UART TX"}.get(role, ROLE_NAME.get(role, role))
-                        out.append(("warn", f"{title}: на цьому піні немає апаратного {what} — лише програмна реалізація "
-                                            f"(або оберіть інший пін)", [r]))
+                        out.append(("warn", _TF('{0}: на цьому піні немає апаратного {1} — лише програмна реалізація (або оберіть інший пін)', title, what), [r]))
             # UART навхрест
             if any(pp.get("role") == "uart_tx" for *_, pp in periph) and _has(p.get("funcs"), "TX") and not _has(p.get("funcs"), "RX"):
-                out.append(("err", f"{title}: TX периферії підключено до TX мікроконтролера — потрібно навхрест (TX→RX)", [r]))
+                out.append(("err", _TF('{0}: TX периферії підключено до TX мікроконтролера — потрібно навхрест (TX→RX)', title), [r]))
             # рівні напруги
             for rr, ii, pt, pp in periph:
-                if fam != "avr" and "5 В вихід" in (pp.get("funcs") or "") and "ft" not in flags:
-                    out.append(("err", f"{pin_title(project, rr)} видає 5 В на {title} (логіка 3.3 В) — потрібен дільник/перетворювач рівня", [r, rr]))
+                if fam != "avr" and _T("5 В вихід") in (pp.get("funcs") or "") and "ft" not in flags:
+                    out.append(("err", _TF('{0} видає 5 В на {1} (логіка 3.3 В) — потрібен дільник/перетворювач рівня', pin_title(project, rr), title), [r, rr]))
     # живлення периферії
     for inst in project["instances"]:
         part = part_of(project, inst)
@@ -259,12 +258,12 @@ def check(project):
         gnd_idx = [i for i, p in enumerate(pins) if p["kind"] == "gnd"]
         connected = {i for i in range(len(pins)) if (inst["id"], i) in pin_net}
         if not connected:
-            out.append(("info", f"{inst['id']} ({part['name']}): ще нічого не підключено", [(inst["id"], 0)]))
+            out.append(("info", _TF('{0} ({1}): ще нічого не підключено', inst['id'], part['name']), [(inst["id"], 0)]))
             continue
         if gnd_idx and not any(i in connected for i in gnd_idx):
-            out.append(("warn", f"{inst['id']}: GND не підключено", [(inst["id"], gnd_idx[0])]))
-        if power_idx and not any(i in connected for i in power_idx) and part.get("category") not in ("Живлення",):
-            out.append(("warn", f"{inst['id']}: живлення не підключено", [(inst["id"], power_idx[0])]))
+            out.append(("warn", _TF('{0}: GND не підключено', inst['id']), [(inst["id"], gnd_idx[0])]))
+        if power_idx and not any(i in connected for i in power_idx) and part.get("category") not in (_T("Живлення"),):
+            out.append(("warn", _TF('{0}: живлення не підключено', inst['id']), [(inst["id"], power_idx[0])]))
         for i in power_idx:
             if i in connected and "src" not in pins[i].get("flags", []):
                 k = pa["pin_net"].get((inst["id"], i))
@@ -277,10 +276,10 @@ def check(project):
                 supplied = {v0} if (v0 is not None and has_src and not own_src) else set()
                 for v in supplied:
                     if rng and not (rng[0] <= v <= rng[1]):
-                        out.append(("err", f"{inst['id']}.{pins[i]['name']}: живлення {v:g} В поза межами {rng[0]:g}–{rng[1]:g} В", [(inst["id"], i)]))
+                        out.append(("err", _TF('{0}.{1}: живлення {2:g} В поза межами {3:g}–{4:g} В', inst['id'], pins[i]['name'], v, rng[0], rng[1]), [(inst["id"], i)]))
                     elif not rng and need and abs(v - need) > 0.5 and pins[i]["name"] not in ("VIN",):
                         out.append(("err" if v > need else "warn",
-                                    f"{inst['id']}.{pins[i]['name']}: потрібно {need:g} В, а подано {v:g} В", [(inst["id"], i)]))
+                                    _TF('{0}.{1}: потрібно {2:g} В, а подано {3:g} В', inst['id'], pins[i]['name'], need, v), [(inst["id"], i)]))
     # вхід живлення плат МК проти допустимого діапазону
     for iid, b in pa["boards"].items():
         if b == "USB":
@@ -292,7 +291,7 @@ def check(project):
                 v = pa["net_volt"].get(k)
                 rng = p.get("volt_range")
                 if v is not None and rng and not (rng[0] - 0.01 <= v <= rng[1] + 0.01):
-                    out.append(("err", f"{iid}.{b}: подано {v:g} В, допустимо {rng[0]:g}–{rng[1]:g} В", [(iid, i)]))
+                    out.append(("err", _TF('{0}.{1}: подано {2:g} В, допустимо {3:g}–{4:g} В', iid, b, v, rng[0], rng[1]), [(iid, i)]))
                 break
     # I2C: конфлікти адрес + карта адрес
     out += power.i2c_conflicts(project, sys.modules[__name__], ns)
@@ -337,7 +336,7 @@ def _ident(s):
 
 def pins_header(project):
     ns = nets(project)
-    lines = [f"// Розпіновка проєкту «{project['name']}» — згенеровано Embedded Dev Toolkit {time.strftime('%Y-%m-%d %H:%M')}",
+    lines = [_TF('// Розпіновка проєкту «{0}» — згенеровано Embedded Dev Toolkit {1}', project['name'], time.strftime('%Y-%m-%d %H:%M')),
              "#pragma once", ""]
     for inst in project["instances"]:
         part = part_of(project, inst)
@@ -383,19 +382,19 @@ def pinout_markdown(project):
     out = [f"# {project['name']}", ""]
     if project.get("notes"):
         out += [project["notes"], ""]
-    out += ["## Компоненти", "", "| Позн. | Компонент | Підпис |", "|---|---|---|"]
+    out += [_T("## Компоненти"), "", _T("| Позн. | Компонент | Підпис |"), "|---|---|---|"]
     for inst in project["instances"]:
         part = part_of(project, inst)
         out.append(f"| {inst['id']} | {part['name']} | {inst.get('label', '')} |")
-    out += ["", "## Розпіновка", "", "| МК | Пін | Функції | Мережа | Підключено до | Мітка |", "|---|---|---|---|---|---|"]
+    out += ["", _T("## Розпіновка"), "", _T("| МК | Пін | Функції | Мережа | Підключено до | Мітка |"), "|---|---|---|---|---|---|"]
     for r in rows:
         out.append(f"| {r['mcu']} | {r['pin']} | {r['funcs']} | {r['net']} | {r['to']} | {r['label']} |")
-    out += ["", "## Мережі", ""]
+    out += ["", _T("## Мережі"), ""]
     for n in nets(project):
         out.append(f"- **{n['name']}**: " + ", ".join(pin_title(project, r) for r in n["pins"]))
     issues = check(project)
     if issues:
-        out += ["", "## Перевірка", ""]
+        out += ["", _T("## Перевірка"), ""]
         icon = {"err": "❌", "warn": "⚠️", "info": "ℹ️"}
         for lvl, text, _ in issues:
             out.append(f"- {icon[lvl]} {text}")

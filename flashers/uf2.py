@@ -1,5 +1,6 @@
 """UF2: конвертація bin → uf2, розбір uf2, пошук дисків-завантажувачів (RPI-RP2, RP2350, nRF52 UF2, ESP32-S2/S3
 TinyUF2…), «1200-бод дотик» для перезапуску в завантажувач."""
+from core.i18n import _T, _TF
 import glob
 import os
 import shutil
@@ -35,19 +36,19 @@ def bin_to_uf2(data, base, family_id, payload=256):
 def parse_uf2(data):
     """→ dict(blocks, family, family_name, start, end, size) або ValueError."""
     if len(data) % 512 or not data:
-        raise ValueError("Розмір не кратний 512 — це не UF2")
+        raise ValueError(_T("Розмір не кратний 512 — це не UF2"))
     fam = None
     lo, hi, n = None, 0, 0
     for i in range(0, len(data), 512):
         m0, m1, flags, addr, size, _no, _tot, f = struct.unpack_from("<IIIIIIII", data, i)
         if m0 != MAGIC0 or m1 != MAGIC1 or struct.unpack_from("<I", data, i + 508)[0] != MAGIC_END:
-            raise ValueError(f"Пошкоджений блок #{i // 512}")
+            raise ValueError(_TF('Пошкоджений блок #{0}', i // 512))
         if flags & FLAG_FAMILY:
             fam = f
         lo = addr if lo is None else min(lo, addr)
         hi = max(hi, addr + size)
         n += 1
-    name = next((v[1] for v in FAMILIES.values() if v[0] == fam), f"0x{fam:08X}" if fam else "без family ID")
+    name = next((v[1] for v in FAMILIES.values() if v[0] == fam), f"0x{fam:08X}" if fam else _T("без family ID"))
     return {"blocks": n, "family": fam, "family_name": name, "start": lo or 0, "end": hi, "size": hi - (lo or 0)}
 
 

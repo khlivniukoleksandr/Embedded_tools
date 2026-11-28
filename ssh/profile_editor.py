@@ -1,4 +1,5 @@
 """Вікно редагування профілю (замість рядка полів) та вікно масового редагування кількох профілів."""
+from core.i18n import _T, _TF
 import copy
 import os
 
@@ -16,7 +17,7 @@ from . import profiles_io
 from . import ssh_connect
 
 COLORS = ["", "#ef4444", "#f97316", "#eab308", "#22c55e", "#06b6d4", "#3b82f6", "#a855f7", "#ec4899"]
-NO_JUMP = "— без проміжного сервера —"
+NO_JUMP = _T("— без проміжного сервера —")
 
 
 def _swatch_css(color, selected):
@@ -40,7 +41,7 @@ class _TestThread(QThread):
             c = ssh_connect.connect(self.target, self.jump, timeout=8)
             i, o, e = c.exec_command("hostname; uname -sr", timeout=8)
             out = o.read().decode("utf-8", errors="replace").strip().replace("\n", " • ")
-            self.done.emit(True, out or "підключено")
+            self.done.emit(True, out or _T("підключено"))
         except Exception as ex:
             self.done.emit(False, str(ex))
         finally:
@@ -55,7 +56,7 @@ class ProfileEditorDialog(QDialog):
     def __init__(self, parent, name="", profile=None, groups=(), other_profiles=(), title=None):
         super().__init__(parent)
         self.original_name = name
-        self.setWindowTitle(title or ("Редагування профілю" if name else "Новий профіль"))
+        self.setWindowTitle(title or (_T("Редагування профілю") if name else _T("Новий профіль")))
         self.resize(640, 600)
         p = copy.deepcopy(profiles_io.DEFAULT_PROFILE)
         p.update(profile or {})
@@ -74,19 +75,19 @@ class ProfileEditorDialog(QDialog):
         f1.setVerticalSpacing(10)
         self.name_in = LineEdit()
         self.name_in.setText(name)
-        self.name_in.setPlaceholderText("Напр. Raspberry Pi #1")
-        f1.addRow("Назва профілю *", self.name_in)
+        self.name_in.setPlaceholderText(_T("Напр. Raspberry Pi #1"))
+        f1.addRow(_T("Назва профілю *"), self.name_in)
 
         self.group_in = EditableComboBox()
         self.group_in.addItems([""] + [g for g in groups if g])
         self.group_in.setText(p.get("group", ""))
-        self.group_in.setPlaceholderText("Група (напр. Lab, Servers) — можна ввести нову")
-        f1.addRow("Група", self.group_in)
+        self.group_in.setPlaceholderText(_T("Група (напр. Lab, Servers) — можна ввести нову"))
+        f1.addRow(_T("Група"), self.group_in)
 
         self.tags_in = LineEdit()
         self.tags_in.setText(", ".join(p.get("tags", [])))
-        self.tags_in.setPlaceholderText("через кому: польовий, дрон, тест")
-        f1.addRow("Теги", self.tags_in)
+        self.tags_in.setPlaceholderText(_T("через кому: польовий, дрон, тест"))
+        f1.addRow(_T("Теги"), self.tags_in)
 
         sw = QHBoxLayout()
         sw.setSpacing(6)
@@ -101,21 +102,21 @@ class ProfileEditorDialog(QDialog):
         sw.addStretch()
         w = QWidget()
         w.setLayout(sw)
-        f1.addRow("Колір мітки", w)
+        f1.addRow(_T("Колір мітки"), w)
 
-        self.fav_in = QCheckBox("⭐ Додати в обрані")
+        self.fav_in = QCheckBox(_T("⭐ Додати в обрані"))
         self.fav_in.setChecked(bool(p.get("favorite")))
         f1.addRow("", self.fav_in)
 
         self.host_in = LineEdit()
         self.host_in.setText(p.get("host", ""))
-        self.host_in.setPlaceholderText("192.168.1.100 або example.com")
+        self.host_in.setPlaceholderText(_T("192.168.1.100 або example.com"))
         self.port_in = LineEdit()
         self.port_in.setText(str(p.get("port", 22)))
         self.port_in.setFixedWidth(90)
         hp = QHBoxLayout()
         hp.addWidget(self.host_in, 1)
-        hp.addWidget(BodyLabel("Порт"))
+        hp.addWidget(BodyLabel(_T("Порт")))
         hp.addWidget(self.port_in)
         w2 = QWidget()
         w2.setLayout(hp)
@@ -124,10 +125,10 @@ class ProfileEditorDialog(QDialog):
         self.user_in = LineEdit()
         self.user_in.setText(p.get("username", ""))
         self.user_in.setPlaceholderText("root")
-        f1.addRow("Користувач *", self.user_in)
+        f1.addRow(_T("Користувач *"), self.user_in)
 
-        self.r_pass = RadioButton("Пароль")
-        self.r_key = RadioButton("SSH-ключ")
+        self.r_pass = RadioButton(_T("Пароль"))
+        self.r_key = RadioButton(_T("SSH-ключ"))
         grp = QButtonGroup(self)
         grp.addButton(self.r_pass)
         grp.addButton(self.r_key)
@@ -138,16 +139,16 @@ class ProfileEditorDialog(QDialog):
         ar.addStretch()
         w3 = QWidget()
         w3.setLayout(ar)
-        f1.addRow("Авторизація", w3)
+        f1.addRow(_T("Авторизація"), w3)
 
         self.pass_in = PasswordLineEdit()
         self.pass_in.setText(p.get("password", ""))
-        self.pass_in.setPlaceholderText("Пароль (зберігається у системному сховищі)")
-        f1.addRow("Пароль", self.pass_in)
+        self.pass_in.setPlaceholderText(_T("Пароль (зберігається у системному сховищі)"))
+        f1.addRow(_T("Пароль"), self.pass_in)
 
         self.key_in = LineEdit()
         self.key_in.setText(p.get("key_path", ""))
-        self.key_in.setPlaceholderText("Шлях до приватного ключа")
+        self.key_in.setPlaceholderText(_T("Шлях до приватного ключа"))
         btn_key = PushButton("📂")
         btn_key.setFixedWidth(42)
         btn_key.clicked.connect(self._browse_key)
@@ -156,10 +157,10 @@ class ProfileEditorDialog(QDialog):
         kr.addWidget(btn_key)
         self.key_row = QWidget()
         self.key_row.setLayout(kr)
-        f1.addRow("Файл ключа", self.key_row)
+        f1.addRow(_T("Файл ключа"), self.key_row)
         self.r_pass.toggled.connect(self._toggle_auth)
         self._toggle_auth()
-        tabs.addTab(t1, "Основне")
+        tabs.addTab(t1, _T("Основне"))
 
         # ---------------- Додатково ----------------
         t2 = QWidget()
@@ -168,12 +169,12 @@ class ProfileEditorDialog(QDialog):
         f2.setVerticalSpacing(10)
         self.start_in = LineEdit()
         self.start_in.setText(p.get("start_dir", ""))
-        self.start_in.setPlaceholderText("/home/pi/projects (порожньо — домашня папка)")
-        f2.addRow("Стартова папка", self.start_in)
+        self.start_in.setPlaceholderText(_T("/home/pi/projects (порожньо — домашня папка)"))
+        f2.addRow(_T("Стартова папка"), self.start_in)
         self.post_in = LineEdit()
         self.post_in.setText(p.get("post_cmd", ""))
-        self.post_in.setPlaceholderText("напр.: source venv/bin/activate   або   sudo -v")
-        f2.addRow("Команда після входу", self.post_in)
+        self.post_in.setPlaceholderText(_T("напр.: source venv/bin/activate   або   sudo -v"))
+        f2.addRow(_T("Команда після входу"), self.post_in)
         self.jump_in = ComboBox()
         self.jump_in.addItem(NO_JUMP)
         for n in other_profiles:
@@ -182,13 +183,13 @@ class ProfileEditorDialog(QDialog):
         j = p.get("jump", "")
         i = self.jump_in.findText(j) if j else 0
         self.jump_in.setCurrentIndex(i if i >= 0 else 0)
-        f2.addRow("Проміжний сервер (jump host)", self.jump_in)
-        hint = BodyLabel("Jump host — інший збережений профіль, через який відкривається з'єднання "
-                         "(коли пристрій не видно з вашої мережі напряму).")
+        f2.addRow(_T("Проміжний сервер (jump host)"), self.jump_in)
+        hint = BodyLabel(_T("Jump host — інший збережений профіль, через який відкривається з'єднання "
+                         "(коли пристрій не видно з вашої мережі напряму)."))
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#7d8590;")
         f2.addRow("", hint)
-        tabs.addTab(t2, "Додатково")
+        tabs.addTab(t2, _T("Додатково"))
 
         # ---------------- Нотатки ----------------
         t3 = QWidget()
@@ -196,22 +197,22 @@ class ProfileEditorDialog(QDialog):
         l3.setContentsMargins(16, 16, 16, 12)
         self.notes_in = TextEdit()
         self.notes_in.setPlainText(p.get("notes", ""))
-        self.notes_in.setPlaceholderText("Нотатки: де стоїть пристрій, для чого, особливості…")
+        self.notes_in.setPlaceholderText(_T("Нотатки: де стоїть пристрій, для чого, особливості…"))
         l3.addWidget(self.notes_in)
-        tabs.addTab(t3, "Нотатки")
+        tabs.addTab(t3, _T("Нотатки"))
 
         # ---------------- кнопки ----------------
         self.test_lbl = BodyLabel("")
         self.test_lbl.setWordWrap(True)
         root.addWidget(self.test_lbl)
         row = QHBoxLayout()
-        self.btn_test = PushButton("🔍 Перевірити з'єднання")
+        self.btn_test = PushButton(_T("🔍 Перевірити з'єднання"))
         self.btn_test.clicked.connect(self._test)
         row.addWidget(self.btn_test)
         row.addStretch()
-        btn_cancel = PushButton("Скасувати")
+        btn_cancel = PushButton(_T("Скасувати"))
         btn_cancel.clicked.connect(self.reject)
-        btn_ok = PrimaryPushButton("💾 Зберегти")
+        btn_ok = PrimaryPushButton(_T("💾 Зберегти"))
         btn_ok.clicked.connect(self._accept)
         btn_ok.setDefault(True)
         row.addWidget(btn_cancel)
@@ -233,7 +234,7 @@ class ProfileEditorDialog(QDialog):
         self.key_row.setEnabled(key)
 
     def _browse_key(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Оберіть приватний ключ", os.path.expanduser("~/.ssh"))
+        path, _ = QFileDialog.getOpenFileName(self, _T("Оберіть приватний ключ"), os.path.expanduser("~/.ssh"))
         if path:
             self.key_in.setText(path)
 
@@ -271,23 +272,23 @@ class ProfileEditorDialog(QDialog):
     def _validate(self):
         name = self.result_name()
         if not name:
-            return "Вкажіть назву профілю."
+            return _T("Вкажіть назву профілю.")
         if name != self.original_name and name in self._existing:
-            return f"Профіль «{name}» вже існує."
+            return _TF('Профіль «{0}» вже існує.', name)
         if not self.host_in.text().strip():
-            return "Вкажіть Host / IP."
+            return _T("Вкажіть Host / IP.")
         if not self.user_in.text().strip():
-            return "Вкажіть користувача."
+            return _T("Вкажіть користувача.")
         if self._port() is None:
-            return "Порт має бути числом 1–65535."
+            return _T("Порт має бути числом 1–65535.")
         if self.r_key.isChecked() and not self.key_in.text().strip():
-            return "Вкажіть файл ключа."
+            return _T("Вкажіть файл ключа.")
         return None
 
     def _accept(self):
         err = self._validate()
         if err:
-            QMessageBox.warning(self, "Перевірте дані", err)
+            QMessageBox.warning(self, _T("Перевірте дані"), err)
             return
         self.accept()
 
@@ -296,13 +297,13 @@ class ProfileEditorDialog(QDialog):
         if self._test_thread and self._test_thread.isRunning():
             return
         if not self.host_in.text().strip() or not self.user_in.text().strip():
-            self.test_lbl.setText("⚠️ Вкажіть Host і користувача.")
+            self.test_lbl.setText(_T("⚠️ Вкажіть Host і користувача."))
             return
         prof = self.result_profile()
         jump = None
         if prof["jump"]:
             jump = profiles_io.resolve_jump(prof)
-        self.test_lbl.setText("⏳ Підключення…")
+        self.test_lbl.setText(_T("⏳ Підключення…"))
         self.test_lbl.setStyleSheet("")
         self.btn_test.setEnabled(False)
         self._test_thread = _TestThread(prof, jump)
@@ -311,7 +312,7 @@ class ProfileEditorDialog(QDialog):
 
     def _test_done(self, ok, msg):
         self.btn_test.setEnabled(True)
-        self.test_lbl.setText(("✅ Успішно: " if ok else "❌ Помилка: ") + msg)
+        self.test_lbl.setText((_T("✅ Успішно: ") if ok else _T("❌ Помилка: ")) + msg)
         self.test_lbl.setStyleSheet("color:#4ade80;" if ok else "color:#f87171;")
 
     def done(self, r):
@@ -328,10 +329,10 @@ class BulkEditDialog(QDialog):
 
     def __init__(self, parent, count, groups=()):
         super().__init__(parent)
-        self.setWindowTitle(f"Змінити {count} профілів")
+        self.setWindowTitle(_TF('Змінити {0} профілів', count))
         self.resize(480, 320)
         lay = QVBoxLayout(self)
-        lay.addWidget(BodyLabel(f"Буде змінено профілів: <b>{count}</b>. Позначте поля, які треба застосувати."))
+        lay.addWidget(BodyLabel(_TF('Буде змінено профілів: <b>{0}</b>. Позначте поля, які треба застосувати.', count)))
         form = QFormLayout()
         form.setVerticalSpacing(10)
 
@@ -352,19 +353,19 @@ class BulkEditDialog(QDialog):
         self.group = EditableComboBox()
         self.group.addItems([""] + [g for g in groups if g])
         self.add_tags = LineEdit()
-        self.add_tags.setPlaceholderText("через кому")
+        self.add_tags.setPlaceholderText(_T("через кому"))
         self.start = LineEdit()
-        self.cb_user, _ = row("Користувач", self.user)
-        self.cb_pw, _ = row("Пароль", self.pw)
-        self.cb_group, _ = row("Група", self.group)
-        self.cb_tags, _ = row("Додати теги", self.add_tags)
-        self.cb_start, _ = row("Стартова папка", self.start)
+        self.cb_user, _ = row(_T("Користувач"), self.user)
+        self.cb_pw, _ = row(_T("Пароль"), self.pw)
+        self.cb_group, _ = row(_T("Група"), self.group)
+        self.cb_tags, _ = row(_T("Додати теги"), self.add_tags)
+        self.cb_start, _ = row(_T("Стартова папка"), self.start)
         lay.addLayout(form)
         btns = QHBoxLayout()
         btns.addStretch()
-        c = PushButton("Скасувати")
+        c = PushButton(_T("Скасувати"))
         c.clicked.connect(self.reject)
-        ok = PrimaryPushButton("Застосувати")
+        ok = PrimaryPushButton(_T("Застосувати"))
         ok.clicked.connect(self.accept)
         btns.addWidget(c)
         btns.addWidget(ok)

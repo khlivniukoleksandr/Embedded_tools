@@ -1,6 +1,7 @@
 """Менеджер сервісів systemd: список unit-ів, дії Start/Stop/Restart/Enable/Disable,
 редагування unit-файлу, daemon-reload та живі логи `journalctl -f` з підсвіткою помилок.
 """
+from core.i18n import _T, _TF
 import re
 import base64
 import shlex
@@ -104,7 +105,7 @@ class JournalThread(QThread):
         try:
             tr = self.ssh_client.get_transport()
             if not tr or not tr.is_active():
-                raise ConnectionError("SSH-з'єднання неактивне")
+                raise ConnectionError(_T("SSH-з'єднання неактивне"))
             self.channel = tr.open_session(timeout=10)
             self.channel.get_pty(width=250, height=50)
             base = f"journalctl -u {shlex.quote(self.unit)} -n {int(self.lines)} -f --no-pager -o short-iso"
@@ -131,10 +132,10 @@ class JournalThread(QThread):
             if buf and not self._stop:
                 self.chunk.emit(buf)
             if not self._stop:
-                reason = "Потік журналу завершився."
+                reason = _T("Потік журналу завершився.")
         except Exception as e:
             if not self._stop:
-                reason = f"Потік журналу перервано: {e}"
+                reason = _TF('Потік журналу перервано: {0}', e)
         finally:
             try:
                 if self.channel and not self.channel.closed:
@@ -210,7 +211,7 @@ class StatusHighlighter(QSyntaxHighlighter):
 class ServiceManagerPanel(QWidget):
     failed_count = pyqtSignal(int)
 
-    COLS = ["Сервіс", "Стан", "Підстан", "Автозапуск", "Опис"]
+    COLS = [_T("Сервіс"), _T("Стан"), _T("Підстан"), _T("Автозапуск"), _T("Опис")]
 
     def __init__(self, host, parent=None):
         super().__init__(parent)
@@ -237,22 +238,22 @@ class ServiceManagerPanel(QWidget):
         top = QHBoxLayout()
         top.setSpacing(8)
         self.search = LineEdit()
-        self.search.setPlaceholderText("🔎 Пошук сервісу за назвою чи описом…")
+        self.search.setPlaceholderText(_T("🔎 Пошук сервісу за назвою чи описом…"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._apply_filter)
         top.addWidget(self.search, 3)
         self.state_filter = ComboBox()
-        self.state_filter.addItems(["Усі", "Працюють", "Збійні", "Неактивні", "З автозапуском"])
+        self.state_filter.addItems([_T("Усі"), _T("Працюють"), _T("Збійні"), _T("Неактивні"), _T("З автозапуском")])
         self.state_filter.currentIndexChanged.connect(self._apply_filter)
         top.addWidget(self.state_filter, 1)
-        self.btn_refresh = PrimaryPushButton("🔄 Оновити")
+        self.btn_refresh = PrimaryPushButton(_T("🔄 Оновити"))
         self.btn_refresh.clicked.connect(self.refresh)
         top.addWidget(self.btn_refresh)
-        self.chk_auto = QCheckBox("Автооновлення")
+        self.chk_auto = QCheckBox(_T("Автооновлення"))
         self.chk_auto.setChecked(True)
         top.addWidget(self.chk_auto)
-        self.chk_system = QCheckBox("Показати системні")
-        self.chk_system.setToolTip("За замовчуванням показуються лише створені вами сервіси (/etc/systemd/system)")
+        self.chk_system = QCheckBox(_T("Показати системні"))
+        self.chk_system.setToolTip(_T("За замовчуванням показуються лише створені вами сервіси (/etc/systemd/system)"))
         self.chk_system.toggled.connect(self._rebuild_view)
         top.addWidget(self.chk_system)
         self.summary = BodyLabel("")
@@ -288,18 +289,18 @@ class ServiceManagerPanel(QWidget):
         # ---------- кнопки дій
         act = QHBoxLayout()
         act.setSpacing(6)
-        self.sel_label = SubtitleLabel("Оберіть сервіс")
+        self.sel_label = SubtitleLabel(_T("Оберіть сервіс"))
         act.addWidget(self.sel_label, 1)
         self.btn_start = PrimaryPushButton("▶️ Start")
         self.btn_stop = PushButton("⏹️ Stop")
         self.btn_restart = PushButton("🔄 Restart")
         self.btn_enable = PushButton("✅ Enable")
         self.btn_disable = PushButton("🚫 Disable")
-        self.btn_edit = PushButton("📝 Unit-файл")
-        self.btn_more = PushButton("⋯ Ще")
+        self.btn_edit = PushButton(_T("📝 Unit-файл"))
+        self.btn_more = PushButton(_T("⋯ Ще"))
         self.btn_reload = PushButton("♻️ daemon-reload")
-        self.btn_new = PushButton("➕ Новий сервіс")
-        self.btn_wizard = PushButton("🧙 Майстер")
+        self.btn_new = PushButton(_T("➕ Новий сервіс"))
+        self.btn_wizard = PushButton(_T("🧙 Майстер"))
         self.action_buttons = [self.btn_start, self.btn_stop, self.btn_restart, self.btn_enable,
                                self.btn_disable, self.btn_edit, self.btn_wizard, self.btn_more]
         self.btn_start.clicked.connect(lambda: self.do_action("start"))
@@ -328,40 +329,40 @@ class ServiceManagerPanel(QWidget):
         ll.setSpacing(6)
         lt = QHBoxLayout()
         lt.setSpacing(8)
-        self.live_label = BodyLabel("○ зупинено")
+        self.live_label = BodyLabel(_T("○ зупинено"))
         self.live_label.setStyleSheet("color:#7d8590;font-weight:700;")
         lt.addWidget(self.live_label)
-        lt.addWidget(BodyLabel("Рядків:"))
+        lt.addWidget(BodyLabel(_T("Рядків:")))
         self.lines_combo = ComboBox()
         self.lines_combo.addItems(["100", "200", "500", "1000"])
         self.lines_combo.setCurrentIndex(1)
         self.lines_combo.currentIndexChanged.connect(lambda: self.restart_stream())
         lt.addWidget(self.lines_combo)
         self.log_filter = LineEdit()
-        self.log_filter.setPlaceholderText("Фільтр логів…")
+        self.log_filter.setPlaceholderText(_T("Фільтр логів…"))
         self.log_filter.setClearButtonEnabled(True)
         self.log_filter.textChanged.connect(self._rebuild_log)
         lt.addWidget(self.log_filter, 1)
-        self.chk_problems = QCheckBox("Лише помилки/попередження")
+        self.chk_problems = QCheckBox(_T("Лише помилки/попередження"))
         self.chk_problems.toggled.connect(self._rebuild_log)
         lt.addWidget(self.chk_problems)
-        self.chk_scroll = QCheckBox("Автопрокрутка")
+        self.chk_scroll = QCheckBox(_T("Автопрокрутка"))
         self.chk_scroll.setChecked(True)
         lt.addWidget(self.chk_scroll)
         self.btn_expand = PushButton("⤢")
-        self.btn_expand.setToolTip("Розгорнути логи (сховати список сервісів)")
+        self.btn_expand.setToolTip(_T("Розгорнути логи (сховати список сервісів)"))
         self.btn_expand.setCheckable(True)
         self.btn_expand.toggled.connect(lambda on: self.table.setVisible(not on))
         lt.addWidget(self.btn_expand)
-        self.btn_pause = PushButton("⏸ Пауза")
+        self.btn_pause = PushButton(_T("⏸ Пауза"))
         self.btn_pause.clicked.connect(self._toggle_pause)
         lt.addWidget(self.btn_pause)
         btn_clear = PushButton("🧹")
-        btn_clear.setToolTip("Очистити вікно логів")
+        btn_clear.setToolTip(_T("Очистити вікно логів"))
         btn_clear.clicked.connect(self._clear_logs)
         lt.addWidget(btn_clear)
         btn_save = PushButton("💾")
-        btn_save.setToolTip("Зберегти лог у файл")
+        btn_save.setToolTip(_T("Зберегти лог у файл"))
         btn_save.clicked.connect(self._save_logs)
         lt.addWidget(btn_save)
         ll.addLayout(lt)
@@ -375,18 +376,18 @@ class ServiceManagerPanel(QWidget):
         self.log_stats = BodyLabel("")
         self.log_stats.setStyleSheet("color:#7d8590;")
         ll.addWidget(self.log_stats)
-        self.detail_tabs.addTab(logs, "📜 Живі логи")
+        self.detail_tabs.addTab(logs, _T("📜 Живі логи"))
 
         self.status_view = QPlainTextEdit()
         self.status_view.setReadOnly(True)
         self.status_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.status_hl = StatusHighlighter(self.status_view.document())
-        self.detail_tabs.addTab(self.status_view, "ℹ️ Статус")
+        self.detail_tabs.addTab(self.status_view, _T("ℹ️ Статус"))
 
         self.unit_view = QPlainTextEdit()
         self.unit_view.setReadOnly(True)
         self.unit_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.detail_tabs.addTab(self.unit_view, "📄 Unit-файл")
+        self.detail_tabs.addTab(self.unit_view, _T("📄 Unit-файл"))
 
         split.addWidget(bottom)
         split.setStretchFactor(0, 0)
@@ -446,7 +447,7 @@ class ServiceManagerPanel(QWidget):
         self.user_names.clear()
         self.table.setRowCount(0)
         self.summary.setText("")
-        self.sel_label.setText("Оберіть сервіс")
+        self.sel_label.setText(_T("Оберіть сервіс"))
         self._selected = None
         self.failed_count.emit(0)
         self._update_buttons()
@@ -496,14 +497,14 @@ class ServiceManagerPanel(QWidget):
         self._list_thread = t
         if not silent:
             self.btn_refresh.setEnabled(False)
-            self.summary.setText("Оновлення…")
+            self.summary.setText(_T("Оновлення…"))
         t.start()
 
     def _on_list_done(self, code, out, tag):
         self.btn_refresh.setEnabled(True)
         try:
             if code != 0 and not out.strip():
-                self.summary.setText("Не вдалося отримати список сервісів")
+                self.summary.setText(_T("Не вдалося отримати список сервісів"))
                 return
             units_part, _, rest = out.partition("###FILES###")
             files_part, _, user_part = rest.partition("###USER###")
@@ -527,7 +528,7 @@ class ServiceManagerPanel(QWidget):
             self.all_units = units
             self._rebuild_view()
         except Exception as e:
-            self.summary.setText(f"Помилка розбору: {e}")
+            self.summary.setText(_TF('Помилка розбору: {0}', e))
 
     def _rebuild_view(self):
         """Показуємо лише власноруч створені сервіси (unit-файли в /etc/systemd/system),
@@ -569,7 +570,7 @@ class ServiceManagerPanel(QWidget):
                 self._select_by_name(sel)
             else:                                # сервіс зник зі списку
                 self._selected = None
-                self.sel_label.setText("Оберіть сервіс")
+                self.sel_label.setText(_T("Оберіть сервіс"))
                 self.stop_stream()
                 self._update_buttons()
         self.table.blockSignals(False)
@@ -598,9 +599,9 @@ class ServiceManagerPanel(QWidget):
         running = sum(1 for u in self.units.values() if u["active"] == "active")
         failed = sum(1 for u in self.units.values() if u["active"] == "failed")
         if not total and self.all_units and not self.chk_system.isChecked():
-            self.summary.setText("Власних сервісів не знайдено (створіть кнопкою «➕ Новий сервіс»)")
+            self.summary.setText(_T("Власних сервісів не знайдено (створіть кнопкою «➕ Новий сервіс»)"))
         else:
-            self.summary.setText(f"Показано {shown} з {total}  •  працює {running}  •  збійних {failed}")
+            self.summary.setText(_TF('Показано {0} з {1}  •  працює {2}  •  збійних {3}', shown, total, running, failed))
 
     def select_unit(self, name):
         """Вибрати сервіс у списку (запускає показ логів)."""
@@ -632,7 +633,7 @@ class ServiceManagerPanel(QWidget):
         if name == self._selected:
             return
         self._selected = name
-        self.sel_label.setText(name or "Оберіть сервіс")
+        self.sel_label.setText(name or _T("Оберіть сервіс"))
         self._update_buttons()
         self._select_timer.start()
 
@@ -685,10 +686,8 @@ class ServiceManagerPanel(QWidget):
     def _confirm_critical(self, name, action):
         if name.lower() in CRITICAL_UNITS and action in ("stop", "disable", "mask"):
             r = QMessageBox.warning(
-                self, "Небезпечна дія",
-                f"«{name}» може відповідати за мережу або SSH-доступ.\n"
-                f"Виконання «{action}» може обірвати зв'язок із пристроєм і ви не зможете підключитись знову.\n\n"
-                "Продовжити?",
+                self, _T("Небезпечна дія"),
+                _TF("«{0}» може відповідати за мережу або SSH-доступ.\nВиконання «{1}» може обірвати зв'язок із пристроєм і ви не зможете підключитись знову.\n\nПродовжити?", name, action),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
             return r == QMessageBox.StandardButton.Yes
         return True
@@ -704,8 +703,8 @@ class ServiceManagerPanel(QWidget):
             return
         self._busy = True
         self._update_buttons()
-        self.summary.setText(f"Виконується: {action} {name}…")
-        self.host.log(f"[СЕРВІС] sudo systemctl {action} {name}")
+        self.summary.setText(_TF('Виконується: {0} {1}…', action, name))
+        self.host.log(_TF('[СЕРВІС] sudo systemctl {0} {1}', action, name))
 
         def done(code, out, tag):
             self._busy = False
@@ -714,12 +713,12 @@ class ServiceManagerPanel(QWidget):
             low = out.lower()
             if "incorrect password" in low or "sorry, try again" in low:
                 self.host._sudo_pw_cache = None
-                QMessageBox.critical(self, "sudo", "Невірний пароль sudo.")
+                QMessageBox.critical(self, "sudo", _T("Невірний пароль sudo."))
             elif code != 0:
-                self.host.log(f"[ПОМИЛКА] systemctl {action} {name}: {out.strip()}")
-                QMessageBox.critical(self, f"{action} {name}", out.strip() or f"Код завершення {code}")
+                self.host.log(_TF('[ПОМИЛКА] systemctl {0} {1}: {2}', action, name, out.strip()))
+                QMessageBox.critical(self, f"{action} {name}", out.strip() or _TF('Код завершення {0}', code))
             else:
-                self.host.log(f"[УСПІХ] {action} {name}")
+                self.host.log(_TF('[УСПІХ] {0} {1}', action, name))
             QTimer.singleShot(400, lambda: (self.refresh(silent=True), self.load_details()))
             if action in ("start", "restart", "stop") and self._selected == name:
                 QTimer.singleShot(600, self.restart_stream)
@@ -734,17 +733,17 @@ class ServiceManagerPanel(QWidget):
             return
         self._busy = True
         self._update_buttons()
-        self.summary.setText("Виконується: daemon-reload…")
+        self.summary.setText(_T("Виконується: daemon-reload…"))
 
         def done(code, out, tag):
             self._busy = False
             self._update_buttons()
             self._apply_filter()
             if code == 0:
-                self.host.log("[УСПІХ] sudo systemctl daemon-reload")
+                self.host.log(_T("[УСПІХ] sudo systemctl daemon-reload"))
             else:
-                self.host.log(f"[ПОМИЛКА] daemon-reload: {out.strip()}")
-                QMessageBox.critical(self, "daemon-reload", out.strip() or f"Код {code}")
+                self.host.log(_TF('[ПОМИЛКА] daemon-reload: {0}', out.strip()))
+                QMessageBox.critical(self, "daemon-reload", out.strip() or _TF('Код {0}', code))
             self.refresh(silent=True)
 
         self._run("systemctl daemon-reload", "reload", pw, on_done=done)
@@ -753,8 +752,8 @@ class ServiceManagerPanel(QWidget):
         if not self._selected:
             return
         m = QMenu(self)
-        for label, act in (("↺ Reload (перечитати конфіг)", "reload"), ("🧯 Reset failed", "reset-failed"),
-                           ("⛔ Mask (заборонити запуск)", "mask"), ("✔️ Unmask", "unmask"),
+        for label, act in ((_T("↺ Reload (перечитати конфіг)"), "reload"), ("🧯 Reset failed", "reset-failed"),
+                           (_T("⛔ Mask (заборонити запуск)"), "mask"), ("✔️ Unmask", "unmask"),
                            ("✅ Enable --now", "enable --now"), ("🚫 Disable --now", "disable --now")):
             a = QAction(label, self)
             a.triggered.connect(lambda _=False, x=act: self.do_action(x))
@@ -771,8 +770,8 @@ class ServiceManagerPanel(QWidget):
                           ("🔄 Restart", lambda: self.do_action("restart")),
                           ("✅ Enable", lambda: self.do_action("enable")),
                           ("🚫 Disable", lambda: self.do_action("disable")),
-                          ("📝 Редагувати unit-файл", self.edit_unit_file),
-                          ("🧙 Редагувати в майстрі", self.edit_in_wizard)):
+                          (_T("📝 Редагувати unit-файл"), self.edit_unit_file),
+                          (_T("🧙 Редагувати в майстрі"), self.edit_in_wizard)):
             a = QAction(label, self)
             a.triggered.connect(lambda _=False, f=fn: f())
             m.addAction(a)
@@ -790,13 +789,13 @@ class ServiceManagerPanel(QWidget):
                 if line.startswith("FragmentPath="):
                     path = line.split("=", 1)[1].strip()
             if not path:
-                QMessageBox.information(self, "Unit-файл", f"Для «{name}» не знайдено файлу (динамічний або відсутній unit).")
+                QMessageBox.information(self, _T("Unit-файл"), _TF('Для «{0}» не знайдено файлу (динамічний або відсутній unit).', name))
                 return
             saved = self.host.open_editor(path)
             if saved:
                 r = QMessageBox.question(
-                    self, "Застосувати зміни",
-                    "Файл змінено. Виконати daemon-reload і перезапустити сервіс?",
+                    self, _T("Застосувати зміни"),
+                    _T("Файл змінено. Виконати daemon-reload і перезапустити сервіс?"),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
                 if r == QMessageBox.StandardButton.Yes:
                     self._reload_then_restart(name)
@@ -818,10 +817,10 @@ class ServiceManagerPanel(QWidget):
             self._update_buttons()
             self._apply_filter()
             if code != 0:
-                self.host.log(f"[ПОМИЛКА] {out.strip()}")
-                QMessageBox.critical(self, "Помилка", out.strip() or f"Код {code}")
+                self.host.log(_TF('[ПОМИЛКА] {0}', out.strip()))
+                QMessageBox.critical(self, _T("Помилка"), out.strip() or _TF('Код {0}', code))
             else:
-                self.host.log(f"[УСПІХ] daemon-reload + restart {name}")
+                self.host.log(_TF('[УСПІХ] daemon-reload + restart {0}', name))
             QTimer.singleShot(500, lambda: (self.refresh(silent=True), self.load_details(), self.restart_stream()))
 
         self._run(f"sh -c {shlex.quote('systemctl daemon-reload && systemctl restart ' + shlex.quote(name))}",
@@ -844,12 +843,12 @@ class ServiceManagerPanel(QWidget):
                 if line.startswith("FragmentPath="):
                     path = line.split("=", 1)[1].strip()
             if not path:
-                QMessageBox.information(self, "Майстер", f"Для «{name}» немає unit-файлу.")
+                QMessageBox.information(self, _T("Майстер"), _TF('Для «{0}» немає unit-файлу.', name))
                 return
 
             def got_text(c2, o2, t2):
                 if c2 != 0 or not o2.strip():
-                    QMessageBox.warning(self, "Майстер", "Не вдалося прочитати unit-файл.")
+                    QMessageBox.warning(self, _T("Майстер"), _T("Не вдалося прочитати unit-файл."))
                     return
                 from .service_wizard import ServiceWizardDialog
                 dlg = ServiceWizardDialog(self, "", "", existing_text=o2, name=base)
@@ -888,16 +887,16 @@ class ServiceManagerPanel(QWidget):
         script = " && ".join(parts)
         self._busy = True
         self._update_buttons()
-        self.summary.setText(f"Запис {name}.service…")
+        self.summary.setText(_TF('Запис {0}.service…', name))
 
         def done(code, out, tag):
             self._busy = False
             self._update_buttons()
             if code != 0:
-                self.host.log(f"[ПОМИЛКА] запис сервісу: {out.strip()}")
-                QMessageBox.critical(self, "Помилка створення сервісу", out.strip() or f"Код {code}")
+                self.host.log(_TF('[ПОМИЛКА] запис сервісу: {0}', out.strip()))
+                QMessageBox.critical(self, _T("Помилка створення сервісу"), out.strip() or _TF('Код {0}', code))
             else:
-                self.host.log(f"[УСПІХ] Сервіс {name} збережено")
+                self.host.log(_TF('[УСПІХ] Сервіс {0} збережено', name))
                 if data.get("verify"):
                     def vdone(c, o, t):
                         if o.strip():
@@ -914,10 +913,10 @@ class ServiceManagerPanel(QWidget):
             self.live_label.setText("● LIVE")
             self.live_label.setStyleSheet("color:#4ade80;font-weight:700;")
         elif state == "paused":
-            self.live_label.setText("⏸ пауза")
+            self.live_label.setText(_T("⏸ пауза"))
             self.live_label.setStyleSheet("color:#facc15;font-weight:700;")
         else:
-            self.live_label.setText("○ зупинено")
+            self.live_label.setText(_T("○ зупинено"))
             self.live_label.setStyleSheet("color:#7d8590;font-weight:700;")
 
     def stop_stream(self):
@@ -988,7 +987,7 @@ class ServiceManagerPanel(QWidget):
     def _update_stats(self):
         errs = sum(1 for l in self._lines if ERROR_RE.search(l))
         warns = sum(1 for l in self._lines if not ERROR_RE.search(l) and WARN_RE.search(l))
-        self.log_stats.setText(f"Рядків у буфері: {len(self._lines)}   •   ✖ помилок: {errs}   •   ⚠ попереджень: {warns}")
+        self.log_stats.setText(_TF('Рядків у буфері: {0}   •   ✖ помилок: {1}   •   ⚠ попереджень: {2}', len(self._lines), errs, warns))
 
     def _rebuild_log(self, *_):
         self.log_view.clear()
@@ -1005,7 +1004,7 @@ class ServiceManagerPanel(QWidget):
 
     def _toggle_pause(self):
         self._paused = not self._paused
-        self.btn_pause.setText("▶ Продовжити" if self._paused else "⏸ Пауза")
+        self.btn_pause.setText(_T("▶ Продовжити") if self._paused else _T("⏸ Пауза"))
         if self._journal and self._journal.isRunning():
             self._set_live("paused" if self._paused else "live")
 
@@ -1013,11 +1012,11 @@ class ServiceManagerPanel(QWidget):
         if not self._lines:
             return
         name = (self._selected or "service").replace(".service", "")
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти лог", f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.log")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти лог"), f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.log")
         if path:
             try:
                 with open(path, "w", encoding="utf-8") as f:
                     f.write("\n".join(self._lines))
-                self.host.log(f"[УСПІХ] Лог збережено: {path}")
+                self.host.log(_TF('[УСПІХ] Лог збережено: {0}', path))
             except Exception as e:
-                QMessageBox.critical(self, "Помилка", str(e))
+                QMessageBox.critical(self, _T("Помилка"), str(e))

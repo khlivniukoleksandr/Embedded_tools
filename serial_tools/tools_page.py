@@ -1,5 +1,6 @@
 """Інструменти розробника: CRC / контрольні суми (з пошуком алгоритму), конвертер чисел,
 перетворення даних (Text/HEX/Base64/C-масив), аналіз файлу (хеші, hex-дамп, C-масив)."""
+from core.i18n import _T, _TF
 import base64
 import binascii
 import hashlib
@@ -45,7 +46,7 @@ def hexdump(data, base=0, limit=64 * 1024):
         asc = "".join(chr(b) if 32 <= b < 127 else "." for b in row)
         out.append(f"{base + off:08X}  {hx:<49} |{asc}|")
     if len(data) > limit:
-        out.append(f"… показано {human_size(limit)} з {human_size(len(data))}")
+        out.append(_TF('… показано {0} з {1}', human_size(limit), human_size(len(data))))
     return "\n".join(out)
 
 
@@ -78,31 +79,31 @@ class CrcTab(QWidget):
         ll.setContentsMargins(0, 0, 8, 0)
         r = QHBoxLayout()
         self.mode = ComboBox()
-        for k, v in (("hex", "HEX-байти"), ("text", "Текст (UTF-8)"), ("escaped", "Текст з \\n \\xNN"), ("base64", "Base64")):
+        for k, v in (("hex", _T("HEX-байти")), ("text", _T("Текст (UTF-8)")), ("escaped", _T("Текст з \\n \\xNN")), ("base64", "Base64")):
             self.mode.addItem(v, userData=k)
         self.mode.currentIndexChanged.connect(self._schedule)
-        r.addLayout(field("Вхідні дані", self.mode))
-        b_file = PushButton("📄 Файл…")
+        r.addLayout(field(_T("Вхідні дані"), self.mode))
+        b_file = PushButton(_T("📄 Файл…"))
         b_file.clicked.connect(self._pick_file)
         r.addLayout(field(" ", b_file))
         r.addStretch(1)
         ll.addLayout(r)
         self.input = QPlainTextEdit()
         self.input.setFont(mono_font(10.5))
-        self.input.setPlaceholderText("Напр.: 01 03 00 00 00 0A   або текст 123456789")
+        self.input.setPlaceholderText(_T("Напр.: 01 03 00 00 00 0A   або текст 123456789"))
         self.input.textChanged.connect(self._on_text)
         ll.addWidget(self.input, 1)
         self.info = QLabel("")
         self.info.setStyleSheet("color: gray;")
         ll.addWidget(self.info)
 
-        rev = Card("🔎 Який це CRC?", "Вставте дані і значення CRC з пакета — знайду алгоритми, що дають саме його "
-                                     "(перевіряю обидва порядки байтів).")
+        rev = Card(_T("🔎 Який це CRC?"), _T("Вставте дані і значення CRC з пакета — знайду алгоритми, що дають саме його "
+                                     "(перевіряю обидва порядки байтів)."))
         rr = QHBoxLayout()
         self.expected = LineEdit()
-        self.expected.setPlaceholderText("напр. 0xC5CD або CD C5")
+        self.expected.setPlaceholderText(_T("напр. 0xC5CD або CD C5"))
         rr.addWidget(self.expected, 1)
-        b_find = PrimaryPushButton("Знайти")
+        b_find = PrimaryPushButton(_T("Знайти"))
         b_find.clicked.connect(self._reverse)
         rr.addWidget(b_find)
         rev.body.addLayout(rr)
@@ -112,7 +113,7 @@ class CrcTab(QWidget):
         rev.body.addWidget(self.rev_result)
         ll.addWidget(rev)
 
-        cust = Card("⚙ Власний CRC")
+        cust = Card(_T("⚙ Власний CRC"))
         g = QGridLayout()
         self.c_width = SpinBox()
         self.c_width.setRange(8, 64)
@@ -125,7 +126,7 @@ class CrcTab(QWidget):
         self.c_xor.setText("0x0000")
         self.c_refin = CheckBox("RefIn")
         self.c_refout = CheckBox("RefOut")
-        for i, (lbl, w) in enumerate((("Ширина", self.c_width), ("Поліном", self.c_poly), ("Init", self.c_init),
+        for i, (lbl, w) in enumerate(((_T("Ширина"), self.c_width), (_T("Поліном"), self.c_poly), ("Init", self.c_init),
                                       ("XorOut", self.c_xor))):
             g.addLayout(field(lbl, w), 0, i)
         g.addWidget(self.c_refin, 1, 0)
@@ -147,13 +148,13 @@ class CrcTab(QWidget):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(8, 0, 0, 0)
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Алгоритм", "Значення", "Байти LE", "Байти BE", "Примітка"])
+        self.table.setHorizontalHeaderLabels([_T("Алгоритм"), _T("Значення"), _T("Байти LE"), _T("Байти BE"), _T("Примітка")])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setFont(mono_font(10))
-        self.table.setToolTip("Подвійний клік — скопіювати значення клітинки")
+        self.table.setToolTip(_T("Подвійний клік — скопіювати значення клітинки"))
         self.table.cellDoubleClicked.connect(lambda r, c: copy_text(self.table.item(r, c).text()))
         rl.addWidget(self.table, 1)
         self.hashes = QLabel("")
@@ -180,13 +181,13 @@ class CrcTab(QWidget):
         self._timer.start()
 
     def _pick_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Файл для CRC")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Файл для CRC"))
         if not path:
             return
         with open(path, "rb") as f:
             data = f.read()
         self.input.blockSignals(True)
-        self.input.setPlainText(f"[файл] {path}")
+        self.input.setPlainText(_TF('[файл] {0}', path))
         self.input.blockSignals(False)
         self._file_data = data
         self.recompute()
@@ -204,10 +205,10 @@ class CrcTab(QWidget):
             self.info.setStyleSheet(f"color: {kind_color('err')};")
             return
         self.info.setStyleSheet("color: gray;")
-        self.info.setText(f"{len(data)} байт" + (f"  ·  {human_size(len(data))}" if len(data) > 1024 else ""))
+        self.info.setText(_TF('{0} байт', len(data)) + (f"  ·  {human_size(len(data))}" if len(data) > 1024 else ""))
         self._custom(data)
         if len(data) > 256 * 1024:
-            self.info.setText(self.info.text() + "  ·  рахую…")
+            self.info.setText(self.info.text() + _T("  ·  рахую…"))
             self._job = _Job(lambda d=data: (crcmod.all_results(d), [(h, crcmod.hash_hex(h, d)) for h in crcmod.HASHES]))
             self._job.done.connect(self._fill)
             self._job.start()
@@ -227,7 +228,7 @@ class CrcTab(QWidget):
             for c, v in enumerate(vals):
                 self.table.setItem(r, c, QTableWidgetItem(v))
         self.hashes.setText("<br>".join(f"<b>{h.upper()}</b>: {v}" for h, v in hashes))
-        self.info.setText(self.info.text().replace("  ·  рахую…", ""))
+        self.info.setText(self.info.text().replace(_T("  ·  рахую…"), ""))
 
     def _custom(self, data):
         try:
@@ -259,7 +260,7 @@ class CrcTab(QWidget):
                 cands.add(int.from_bytes(b, "big"))
                 cands.add(int.from_bytes(b, "little"))
         except Exception:
-            self.rev_result.setText("⚠ Введіть значення у HEX")
+            self.rev_result.setText(_T("⚠ Введіть значення у HEX"))
             return
         hits = []
         for name, width, value, note in crcmod.all_results(data):
@@ -272,10 +273,9 @@ class CrcTab(QWidget):
                     break
                 for name, width, value, note in crcmod.all_results(data[:-cut]):
                     if value in cands:
-                        hits.append(f"✅ <b>{name}</b> = {crcmod.fmt_value(value, width)} "
-                                    f"(по даних без останніх {cut} байт)")
-        self.rev_result.setText("<br>".join(hits) if hits else "Не знайдено серед відомих алгоритмів. "
-                                                               "Спробуйте інші межі даних або «Власний CRC».")
+                        hits.append(_TF('✅ <b>{0}</b> = {1} (по даних без останніх {2} байт)', name, crcmod.fmt_value(value, width), cut))
+        self.rev_result.setText("<br>".join(hits) if hits else _T("Не знайдено серед відомих алгоритмів. "
+                                                               "Спробуйте інші межі даних або «Власний CRC»."))
 
 
 # =========================== Конвертер чисел ===========================
@@ -287,29 +287,29 @@ class NumberTab(QWidget):
         r = QHBoxLayout()
         self.value = LineEdit()
         self.value.setFont(mono_font(12))
-        self.value.setPlaceholderText("255, 0xFF, 0b1010, -12, 3.14, 'A', або байти «DB 0F 49 40»")
+        self.value.setPlaceholderText(_T("255, 0xFF, 0b1010, -12, 3.14, 'A', або байти «DB 0F 49 40»"))
         self.value.textChanged.connect(self.update_all)
-        r.addLayout(field("Значення", self.value), 1)
+        r.addLayout(field(_T("Значення"), self.value), 1)
         self.kind = ComboBox()
-        for k, v in (("auto", "Автовизначення"), ("int", "Ціле"), ("float", "Float (IEEE754)"), ("bytes", "HEX-байти")):
+        for k, v in (("auto", _T("Автовизначення")), ("int", _T("Ціле")), ("float", "Float (IEEE754)"), ("bytes", _T("HEX-байти"))):
             self.kind.addItem(v, userData=k)
         self.kind.currentIndexChanged.connect(self.update_all)
-        r.addLayout(field("Як розуміти", self.kind))
+        r.addLayout(field(_T("Як розуміти"), self.kind))
         self.order = ComboBox()
         self.order.addItem("Little-endian (STM32/ESP32/x86)", userData="<")
-        self.order.addItem("Big-endian (мережевий)", userData=">")
+        self.order.addItem(_T("Big-endian (мережевий)"), userData=">")
         self.order.currentIndexChanged.connect(self.update_all)
-        r.addLayout(field("Порядок байтів", self.order))
+        r.addLayout(field(_T("Порядок байтів"), self.order))
         lay.addLayout(r)
         self.out = QTableWidget(0, 2)
-        self.out.setHorizontalHeaderLabels(["Подання", "Значення"])
+        self.out.setHorizontalHeaderLabels([_T("Подання"), _T("Значення")])
         self.out.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.out.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.out.verticalHeader().setVisible(False)
         self.out.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.out.setFont(mono_font(11))
         self.out.cellDoubleClicked.connect(lambda r, c: copy_text(self.out.item(r, 1).text()))
-        self.out.setToolTip("Подвійний клік — скопіювати")
+        self.out.setToolTip(_T("Подвійний клік — скопіювати"))
         lay.addWidget(self.out, 1)
         self.bits = QLabel("")
         self.bits.setFont(mono_font(11))
@@ -335,7 +335,7 @@ class NumberTab(QWidget):
         try:
             if kind == "bytes" or (kind == "auto" and " " in s and all(len(t) <= 4 for t in s.split())):
                 data = parse_hex_bytes(s)
-                rows.append(("Байти", data.hex(" ").upper()))
+                rows.append((_T("Байти"), data.hex(" ").upper()))
                 n = len(data)
                 for size, fmt_i, fmt_u, fname in ((1, "b", "B", None), (2, "h", "H", "e"), (4, "i", "I", "f"),
                                                   (8, "q", "Q", "d")):
@@ -356,15 +356,14 @@ class NumberTab(QWidget):
                 b32 = struct.pack(o + "f", f)
                 b64 = struct.pack(o + "d", f)
                 back = struct.unpack(o + "f", b32)[0]
-                rows += [("float32 байти", b32.hex(" ").upper()),
-                         ("float32 як uint32", f"0x{struct.unpack('<I', struct.pack('<f', f))[0]:08X}"),
-                         ("float32 точне значення", repr(back)),
-                         ("Похибка float32", f"{abs(back - f):.3e}" if math.isfinite(f) else "—"),
-                         ("float64 байти", b64.hex(" ").upper()),
-                         ("float64 як uint64", f"0x{struct.unpack('<Q', struct.pack('<d', f))[0]:016X}")]
+                rows += [(_T("float32 байти"), b32.hex(" ").upper()),
+                         (_T("float32 як uint32"), f"0x{struct.unpack('<I', struct.pack('<f', f))[0]:08X}"),
+                         (_T("float32 точне значення"), repr(back)),
+                         (_T("Похибка float32"), f"{abs(back - f):.3e}" if math.isfinite(f) else "—"),
+                         (_T("float64 байти"), b64.hex(" ").upper()),
+                         (_T("float64 як uint64"), f"0x{struct.unpack('<Q', struct.pack('<d', f))[0]:016X}")]
                 u = struct.unpack("<I", struct.pack("<f", f))[0]
-                self.bits.setText(f"float32: знак {u >> 31} | експонента {(u >> 23) & 0xFF:08b} "
-                                  f"({((u >> 23) & 0xFF) - 127:+d}) | мантиса {u & 0x7FFFFF:023b}")
+                self.bits.setText(_TF('float32: знак {0} | експонента {1:08b} ({2:+d}) | мантиса {3:023b}', u >> 31, (u >> 23) & 0xFF, ((u >> 23) & 0xFF) - 127, u & 0x7FFFFF))
                 self._rows(rows)
                 return
             if len(s) == 3 and s[0] == s[2] == "'":
@@ -379,30 +378,30 @@ class NumberTab(QWidget):
                     u = v & ((1 << bits) - 1)
                     sgn = u - (1 << bits) if u >= (1 << (bits - 1)) else u
                     b = u.to_bytes(bits // 8, "little" if o == "<" else "big")
-                    rows.append((f"{bits}-біт", f"uint {u}   int {sgn}   0x{u:0{bits // 4}X}   байти {b.hex(' ').upper()}"))
+                    rows.append((_TF('{0}-біт', bits), _TF("uint {0}   int {1}   0x{2}   байти {3}", u, sgn, f"{u:0{bits // 4}X}", b.hex(' ').upper())))
             if 0 <= v <= 0xFFFFFFFF:
-                rows.append(("uint32 як float32", repr(struct.unpack("<f", struct.pack("<I", v))[0])))
+                rows.append((_T("uint32 як float32"), repr(struct.unpack("<f", struct.pack("<I", v))[0])))
             if 0 <= v < 0x110000:
                 try:
                     ch = chr(v)
                     if ch.isprintable():
-                        rows.append(("Символ", ch))
+                        rows.append((_T("Символ"), ch))
                 except ValueError:
                     pass
             nbits = max(8, ((max(v, 0).bit_length() + 7) // 8) * 8) if v >= 0 else 32
             u = v & ((1 << nbits) - 1)
             groups = f"{u:0{nbits}b}"
-            self.bits.setText("Біти: " + " ".join(groups[i:i + 4] for i in range(0, len(groups), 4)) +
-                              f"   ({bin(u).count('1')} одиниць)")
+            self.bits.setText(_T("Біти: ") + " ".join(groups[i:i + 4] for i in range(0, len(groups), 4)) +
+                              _TF('   ({0} одиниць)', bin(u).count('1')))
             self._rows(rows)
         except Exception as e:
-            self._rows([("Помилка", str(e))])
+            self._rows([(_T("Помилка"), str(e))])
             self.bits.setText("")
 
 
 # =========================== Перетворення даних ===========================
-FORMATS = [("text", "Текст UTF-8"), ("escaped", "Текст з escape (\\n, \\xNN)"), ("hex", "HEX"),
-           ("hexc", "HEX 0x.., "), ("base64", "Base64"), ("carray", "C-масив"), ("python", "Python bytes")]
+FORMATS = [("text", _T("Текст UTF-8")), ("escaped", _T("Текст з escape (\\n, \\xNN)")), ("hex", "HEX"),
+           ("hexc", "HEX 0x.., "), ("base64", "Base64"), ("carray", _T("C-масив")), ("python", "Python bytes")]
 
 
 class ConvertTab(QWidget):
@@ -419,11 +418,11 @@ class ConvertTab(QWidget):
             self.dst.addItem(v, userData=k)
         self.src.setCurrentIndex(0)
         self.dst.setCurrentIndex(2)
-        r.addLayout(field("З формату", self.src))
+        r.addLayout(field(_T("З формату"), self.src))
         b_sw = PushButton("⇄")
         b_sw.clicked.connect(self._swap)
         r.addLayout(field(" ", b_sw))
-        r.addLayout(field("У формат", self.dst))
+        r.addLayout(field(_T("У формат"), self.dst))
         r.addStretch(1)
         self.lbl = QLabel("")
         self.lbl.setStyleSheet("color: gray;")
@@ -432,7 +431,7 @@ class ConvertTab(QWidget):
         split = QSplitter(Qt.Orientation.Vertical)
         self.a = QPlainTextEdit()
         self.a.setFont(mono_font(10.5))
-        self.a.setPlaceholderText("Вхідні дані…")
+        self.a.setPlaceholderText(_T("Вхідні дані…"))
         self.b = QPlainTextEdit()
         self.b.setFont(mono_font(10.5))
         self.b.setReadOnly(True)
@@ -475,7 +474,7 @@ class ConvertTab(QWidget):
         else:
             out = repr(data)
         self.b.setPlainText(out)
-        self.lbl.setText(f"{len(data)} байт")
+        self.lbl.setText(_TF('{0} байт', len(data)))
 
 
 # =============================== Файл ===============================
@@ -487,17 +486,17 @@ class FileTab(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         r = QHBoxLayout()
-        b = PrimaryPushButton("📂 Відкрити файл…")
+        b = PrimaryPushButton(_T("📂 Відкрити файл…"))
         b.clicked.connect(self.pick)
         r.addWidget(b)
-        self.lbl = QLabel("Перетягніть або оберіть бінарник / прошивку")
+        self.lbl = QLabel(_T("Перетягніть або оберіть бінарник / прошивку"))
         self.lbl.setStyleSheet("color: gray;")
         r.addWidget(self.lbl, 1)
         self.name = LineEdit()
         self.name.setText("firmware_bin")
         self.name.setFixedWidth(180)
-        r.addLayout(field("Ім'я C-масиву", self.name))
-        b2 = PushButton("💾 Зберегти .h")
+        r.addLayout(field(_T("Ім'я C-масиву"), self.name))
+        b2 = PushButton(_T("💾 Зберегти .h"))
         b2.clicked.connect(self.save_header)
         r.addLayout(field(" ", b2))
         lay.addLayout(r)
@@ -523,7 +522,7 @@ class FileTab(QWidget):
             self.load(urls[0].toLocalFile())
 
     def pick(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Файл", "", "Прошивки (*.bin *.hex *.elf *.uf2);;Усі (*)")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Файл"), "", _T("Прошивки (*.bin *.hex *.elf *.uf2);;Усі (*)"))
         if path:
             self.load(path)
 
@@ -533,30 +532,30 @@ class FileTab(QWidget):
         self.path = path
         d = self.data
         self.lbl.setText(path)
-        info = [f"Розмір: {len(d)} байт ({human_size(len(d))})",
+        info = [_TF('Розмір: {0} байт ({1})', len(d), human_size(len(d))),
                 f"CRC-32: 0x{crcmod.crc_compute(crcmod.BY_NAME['CRC-32 (ISO-HDLC, zlib)'], d):08X}   "
                 f"STM32 HW CRC: 0x{crcmod.stm32_hw_crc32(d):08X}",
                 f"MD5: {hashlib.md5(d).hexdigest()}",
                 f"SHA-256: {hashlib.sha256(d).hexdigest()}"]
-        info.append("Тип: " + guess_type(d))
+        info.append(_T("Тип: ") + guess_type(d))
         self.info.setText("\n".join(info))
         self.dump.setPlainText(hexdump(d))
 
     def save_header(self):
         if not self.data:
-            QMessageBox.information(self, "Файл", "Спочатку відкрийте файл.")
+            QMessageBox.information(self, _T("Файл"), _T("Спочатку відкрийте файл."))
             return
         name = self.name.text().strip() or "data"
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти C-заголовок", name + ".h", "C header (*.h)")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти C-заголовок"), name + ".h", "C header (*.h)")
         if path:
             with open(path, "w", encoding="utf-8") as f:
-                f.write(f"// Згенеровано з {os.path.basename(self.path)}\n#pragma once\n#include <stdint.h>\n#include <stddef.h>\n\n")
+                f.write(_TF('// Згенеровано з {0}\n#pragma once\n#include <stdint.h>\n#include <stddef.h>\n\n', os.path.basename(self.path)))
                 f.write(c_array(self.data, name))
 
 
 def guess_type(d):
     if d[:4] == b"\x7fELF":
-        return "ELF (потрібно конвертувати в .bin для прошивки)"
+        return _T("ELF (потрібно конвертувати в .bin для прошивки)")
     if d[:1] == b":" and all(c in b"0123456789ABCDEFabcdef:\r\n" for c in d[:200]):
         return "Intel HEX"
     if d[:4] == b"UF2\n":
@@ -565,12 +564,12 @@ def guess_type(d):
         chip_ids = {0: "ESP32", 2: "ESP32-S2", 5: "ESP32-C3", 9: "ESP32-S3", 12: "ESP32-C2", 13: "ESP32-C6",
                     16: "ESP32-H2", 18: "ESP32-P4", 23: "ESP32-C5", 20: "ESP32-C61"}
         cid = int.from_bytes(d[12:14], "little")
-        return f"Образ ESP (magic 0xE9), сегментів {d[1]}, chip_id {cid} → {chip_ids.get(cid, '?')}"
+        return _TF('Образ ESP (magic 0xE9), сегментів {0}, chip_id {1} → {2}', d[1], cid, chip_ids.get(cid, '?'))
     if len(d) >= 8:
         sp, rv = struct.unpack("<II", d[:8])
         if 0x20000000 <= sp <= 0x2010_0000 and (0x0800_0000 <= rv < 0x0820_0000 or rv < 0x0010_0000) and rv & 1:
-            return f"ARM Cortex-M бінарник (STM32): SP=0x{sp:08X}, Reset=0x{rv:08X}"
-    return "Невідомий / сирі дані"
+            return _TF('ARM Cortex-M бінарник (STM32): SP=0x{0:08X}, Reset=0x{1:08X}', sp, rv)
+    return _T("Невідомий / сирі дані")
 
 
 class ToolsPage(QWidget):
@@ -578,24 +577,24 @@ class ToolsPage(QWidget):
         super().__init__(parent)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
-        lay.addWidget(PageHeader("🧮", "Інструменти розробника",
-                                 "CRC, конвертер чисел, калькулятори схем, C-структури, кодування кадрів, regex/printf, таблиці, розмір прошивки"))
+        lay.addWidget(PageHeader("🧮", _T("Інструменти розробника"),
+                                 _T("CRC, конвертер чисел, калькулятори схем, C-структури, кодування кадрів, regex/printf, таблиці, розмір прошивки")))
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.crc = CrcTab()
-        self.tabs.addTab(self.crc, "🔢 CRC / контрольні суми")
-        self.tabs.addTab(NumberTab(), "🔁 Конвертер чисел")
-        self.tabs.addTab(ConvertTab(), "🔤 Перетворення даних")
+        self.tabs.addTab(self.crc, _T("🔢 CRC / контрольні суми"))
+        self.tabs.addTab(NumberTab(), _T("🔁 Конвертер чисел"))
+        self.tabs.addTab(ConvertTab(), _T("🔤 Перетворення даних"))
         self.file_tab = FileTab()
-        self.tabs.addTab(self.file_tab, "📄 Файл / C-масив")
+        self.tabs.addTab(self.file_tab, _T("📄 Файл / C-масив"))
         from .devtools.calc_tab import CalcTab
         from .devtools.elf_size import ElfSizeTab
         from .devtools.tabs import CodecTab, StructTab, TableGenTab, TextToolsTab
-        self.tabs.addTab(CalcTab(), "🧮 Калькулятори")
-        self.tabs.addTab(StructTab(), "🧱 C-структури")
-        self.tabs.addTab(CodecTab(), "📦 Кодування кадрів")
+        self.tabs.addTab(CalcTab(), _T("🧮 Калькулятори"))
+        self.tabs.addTab(StructTab(), _T("🧱 C-структури"))
+        self.tabs.addTab(CodecTab(), _T("📦 Кодування кадрів"))
         self.tabs.addTab(TextToolsTab(), "🔍 Regex / printf")
-        self.tabs.addTab(TableGenTab(), "📈 Генератор таблиць")
+        self.tabs.addTab(TableGenTab(), _T("📈 Генератор таблиць"))
         self.elf_tab = ElfSizeTab()
-        self.tabs.addTab(self.elf_tab, "📊 Розмір прошивки")
+        self.tabs.addTab(self.elf_tab, _T("📊 Розмір прошивки"))
         lay.addWidget(self.tabs, 1)

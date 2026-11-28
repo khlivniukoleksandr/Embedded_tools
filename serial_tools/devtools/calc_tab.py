@@ -1,4 +1,5 @@
 """Вкладка «Калькулятори»: список ліворуч, поля і результат праворуч (перерахунок під час введення)."""
+from core.i18n import _T, _TF
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QListWidget, QSplitter,
@@ -30,11 +31,11 @@ class CalcTab(QWidget):
         self.form = QFormLayout(self.form_box)
         self.form.setContentsMargins(0, 0, 0, 0)
         rl.addWidget(self.form_box)
-        hint = QLabel("Можна писати з префіксами: 4.7k, 4k7, 100n, 16M, 2.2u. Подвійний клік по результату — копіювати.")
+        hint = QLabel(_T("Можна писати з префіксами: 4.7k, 4k7, 100n, 16M, 2.2u. Подвійний клік по результату — копіювати."))
         hint.setStyleSheet("color: gray; font-size: 11px;")
         rl.addWidget(hint)
         self.out = QTableWidget(0, 2)
-        self.out.setHorizontalHeaderLabels(["Величина", "Результат"])
+        self.out.setHorizontalHeaderLabels([_T("Величина"), _T("Результат")])
         self.out.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.out.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.out.verticalHeader().setVisible(False)
@@ -94,7 +95,7 @@ class CalcTab(QWidget):
         try:
             rows, note = self.cur["fn"](self._vals())
         except (TypeError, ValueError, ZeroDivisionError, OverflowError) as e:
-            rows, note = [("Помилка", f"перевірте значення ({type(e).__name__})", "err")], ""
+            rows, note = [(_T("Помилка"), _TF('перевірте значення ({0})', type(e).__name__), "err")], ""
         self.out.setRowCount(len(rows))
         sw = []
         for i, r in enumerate(rows):

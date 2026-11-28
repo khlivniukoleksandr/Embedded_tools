@@ -2,6 +2,7 @@
 
 Формат: рядок «SERREC1\\n», рядок JSON з метаданими, далі записи: <d (час від початку, с) B (0=RX, 1=TX) I (довжина)> + байти.
 Відтворення подає дані в монітор як «віртуальний порт» — працюють протоколи, графік, розшифровка падінь."""
+from core.i18n import _T, _TF
 import json
 import struct
 import time
@@ -51,7 +52,7 @@ def read_session(path):
                     ln += b"\n"
                 if ln:
                     recs.append((i * 0.02, 0, ln))
-            return {"note": "файл без міток часу — рівномірно 50 рядків/с"}, recs
+            return {"note": _T("файл без міток часу — рівномірно 50 рядків/с")}, recs
         meta = json.loads(f.readline().decode("utf-8") or "{}")
         recs = []
         while True:
@@ -101,13 +102,13 @@ class ReplayWorker(QThread):
         try:
             self.meta, recs = read_session(self.path)
         except (OSError, ValueError) as e:
-            self.error.emit(f"Не вдалося прочитати запис: {e}")
+            self.error.emit(_TF('Не вдалося прочитати запис: {0}', e))
             self.closed.emit("error")
             return
         if not self.include_tx:
             recs = [r for r in recs if r[1] == 0]
         if not recs:
-            self.error.emit("У записі немає прийнятих даних")
+            self.error.emit(_T("У записі немає прийнятих даних"))
             self.closed.emit("error")
             return
         self.duration = recs[-1][0]
@@ -116,9 +117,7 @@ class ReplayWorker(QThread):
         self.ser = True
         self.opened.emit()
         if self.meta.get("port"):
-            self.note.emit(f"Запис з {self.meta.get('port')} @ {self.meta.get('baud', '?')}, "
-                           f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(self.meta.get('started', 0)))}, "
-                           f"{self.duration:.1f} с")
+            self.note.emit(_TF('Запис з {0} @ {1}, {2}, {3:.1f} с', self.meta.get('port'), self.meta.get('baud', '?'), time.strftime('%Y-%m-%d %H:%M', time.localtime(self.meta.get('started', 0))), self.duration))
         i = 0
         start = time.time()
         base = 0.0
@@ -138,7 +137,7 @@ class ReplayWorker(QThread):
             if i >= len(recs):
                 if self.loop:
                     i, base, start = 0, 0.0, time.time()
-                    self.note.emit("↺ Запис з початку")
+                    self.note.emit(_T("↺ Запис з початку"))
                     continue
                 break
             t, d, data = recs[i]

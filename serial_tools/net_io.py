@@ -5,6 +5,7 @@
 Типові випадки: ESP-Link / ser2net / WiFi-UART міст (TCP 23, 2323, 8880), MAVLink з SITL або телеметрії
 по Wi-Fi (UDP 14550), NMEA по мережі (UDP/TCP 10110), власні пристрої на сокетах.
 """
+from core.i18n import _T, _TF
 import select
 import socket
 import threading
@@ -13,8 +14,8 @@ import time
 from PyQt6.QtCore import QThread, pyqtSignal
 
 NET_MODES = {
-    "tcp": "TCP-клієнт",
-    "tcpserver": "TCP-сервер",
+    "tcp": _T("TCP-клієнт"),
+    "tcpserver": _T("TCP-сервер"),
     "udp": "UDP",
 }
 
@@ -49,7 +50,7 @@ class NetWorker(QThread):
             return f"tcp://{self.host}:{self.rport}"
         if self.mode == "tcpserver":
             return f"tcp-server://0.0.0.0:{self.local_port}"
-        tgt = f"{self.host}:{self.rport}" if self.host and self.rport else "останній відправник"
+        tgt = f"{self.host}:{self.rport}" if self.host and self.rport else _T("останній відправник")
         return f"udp://:{self.local_port} → {tgt}"
 
     @property
@@ -61,7 +62,7 @@ class NetWorker(QThread):
             return f"TCP {self.host}:{self.rport}"
         if self.mode == "tcpserver":
             peer = f" ← {self.client.getpeername()[0]}" if self.client else ""
-            return f"TCP-сервер :{self.local_port}{peer}"
+            return _TF('TCP-сервер :{0}{1}', self.local_port, peer)
         return f"UDP :{self.local_port}" + (f" → {self.host}:{self.rport}" if self.host and self.rport else "")
 
     # ------------------------------ потік ------------------------------
@@ -82,14 +83,14 @@ class NetWorker(QThread):
                 elif self.mode == "tcp":
                     if not self._read_stream(self.sock):
                         reason = "lost"
-                        self.error.emit("З'єднання закрито віддаленою стороною")
+                        self.error.emit(_T("З'єднання закрито віддаленою стороною"))
                         break
                 else:
                     self._serve()
         except Exception as e:
             if not self._stop:
                 reason = "lost"
-                self.error.emit(f"Мережеве з'єднання втрачено: {e}")
+                self.error.emit(_TF("Мережеве з'єднання втрачено: {0}", e))
         self._close_all()
         self.ser = None
         self.closed.emit(reason)
@@ -97,7 +98,7 @@ class NetWorker(QThread):
     def _open(self):
         if self.mode == "tcp":
             if not self.host or not self.rport:
-                raise ValueError("Вкажіть адресу і порт")
+                raise ValueError(_T("Вкажіть адресу і порт"))
             s = socket.create_connection((self.host, self.rport), timeout=5)
             s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
@@ -140,7 +141,7 @@ class NetWorker(QThread):
         chunk, addr = self.sock.recvfrom(65536)
         if not self.host or not self.rport:
             if addr != self.peer:
-                self.note.emit(f"UDP: дані від {addr[0]}:{addr[1]} — відповіді йтимуть туди")
+                self.note.emit(_TF('UDP: дані від {0}:{1} — відповіді йтимуть туди', addr[0], addr[1]))
             self.peer = addr
         self.rx_bytes += len(chunk)
         self.data.emit(chunk, time.time())
@@ -154,7 +155,7 @@ class NetWorker(QThread):
             c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with self._lock:
                 self.client = c
-            self.note.emit(f"Клієнт підключився: {addr[0]}:{addr[1]}")
+            self.note.emit(_TF('Клієнт підключився: {0}:{1}', addr[0], addr[1]))
             return
         ok = True
         try:
@@ -162,7 +163,7 @@ class NetWorker(QThread):
         except OSError:
             ok = False
         if not ok:
-            self.note.emit("Клієнт відключився — чекаю на наступного")
+            self.note.emit(_T("Клієнт відключився — чекаю на наступного"))
             with self._lock:
                 try:
                     self.client.close()
@@ -184,13 +185,13 @@ class NetWorker(QThread):
     def _hint(e):
         t = str(e)
         if isinstance(e, ConnectionRefusedError):
-            return t + "\n\nПорт закритий: на пристрої не запущено сервер або вказано не той порт."
+            return t + _T("\n\nПорт закритий: на пристрої не запущено сервер або вказано не той порт.")
         if isinstance(e, (socket.timeout, TimeoutError)):
-            return t + "\n\nПристрій не відповідає: перевірте IP, що ви в одній мережі, і брандмауер."
+            return t + _T("\n\nПристрій не відповідає: перевірте IP, що ви в одній мережі, і брандмауер.")
         if isinstance(e, socket.gaierror):
-            return t + "\n\nНе вдалося знайти адресу (DNS/mDNS). Спробуйте IP замість імені."
+            return t + _T("\n\nНе вдалося знайти адресу (DNS/mDNS). Спробуйте IP замість імені.")
         if "address already in use" in t.lower():
-            return t + "\n\nЛокальний порт зайнятий іншою програмою (наприклад, Mission Planner / QGC на 14550)."
+            return t + _T("\n\nЛокальний порт зайнятий іншою програмою (наприклад, Mission Planner / QGC на 14550).")
         return t
 
     # ------------------------------ запис ------------------------------
@@ -198,15 +199,15 @@ class NetWorker(QThread):
         with self._lock:
             if self.mode == "tcp":
                 if not self.sock:
-                    raise IOError("З'єднання не встановлено")
+                    raise IOError(_T("З'єднання не встановлено"))
                 self.sock.sendall(payload)
             elif self.mode == "tcpserver":
                 if not self.client:
-                    raise IOError("Немає підключеного клієнта")
+                    raise IOError(_T("Немає підключеного клієнта"))
                 self.client.sendall(payload)
             else:
                 if not self.peer:
-                    raise IOError("Невідомо, куди надсилати: вкажіть адресу або дочекайтесь даних від пристрою")
+                    raise IOError(_T("Невідомо, куди надсилати: вкажіть адресу або дочекайтесь даних від пристрою"))
                 self.sock.sendto(payload, self.peer)
         self.tx_bytes += len(payload)
         return len(payload)

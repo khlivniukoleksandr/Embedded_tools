@@ -5,6 +5,7 @@
   • decoder — ключ декодера Serial-монітора, який варто ввімкнути (автоматично).
 
 Числові параметри можна задавати виразами від часу: «22 + 3*sin(t/10)», «rand(10, 20)», «ramp(0, 100, 30)»."""
+from core.i18n import _T
 import math
 import random
 import re
@@ -90,15 +91,15 @@ class Gen:
 # ------------------------------ текст / key=value ------------------------------
 class KvGen(Gen):
     key = "kv"
-    name = "📈 Текст key=value (для графіка)"
-    descr = "Рядки «temp=23.4 hum=41» — як друкує типова прошивка з Serial.printf. Кожен рядок нижче — одна величина."
+    name = _T("📈 Текст key=value (для графіка)")
+    descr = _T("Рядки «temp=23.4 hum=41» — як друкує типова прошивка з Serial.printf. Кожен рядок нижче — одна величина.")
     rate = 5.0
-    PARAMS = [P("lines", "Величини (ім'я = вираз)", "text",
+    PARAMS = [P("lines", _T("Величини (ім'я = вираз)"), "text",
                 "temp = 22 + 3*sin(t/8) + noise(0.1)\nhum = 45 + 10*sin(t/20)\nvbat = 4.2 - (t % 600)/600*0.9\nrssi = int(-60 + noise(3))"),
-              P("fmt", "Формат рядка", "choice", "kv", [("kv", "key=value через пробіл"), ("csv", "CSV (числа через кому)"),
+              P("fmt", _T("Формат рядка"), "choice", "kv", [("kv", _T("key=value через пробіл")), ("csv", _T("CSV (числа через кому)")),
                                                      ("json", "JSON"), ("arduino", "Arduino Serial Plotter (key:value)")]),
-              P("prefix", "Префікс рядка", "str", ""),
-              P("decimals", "Знаків після коми", "int", 2)]
+              P("prefix", _T("Префікс рядка"), "str", ""),
+              P("decimals", _T("Знаків після коми"), "int", 2)]
 
     def tick(self, t):
         vals = []
@@ -127,13 +128,13 @@ class KvGen(Gen):
 
 class LogGen(Gen):
     key = "log"
-    name = "📜 Лог прошивки ESP-IDF / Arduino (+ падіння)"
-    descr = "Лог завантаження, періодичні повідомлення, WARN/ERROR і, за бажанням, падіння Guru Meditation з backtrace — для перевірки вкладки «Збої»."
+    name = _T("📜 Лог прошивки ESP-IDF / Arduino (+ падіння)")
+    descr = _T("Лог завантаження, періодичні повідомлення, WARN/ERROR і, за бажанням, падіння Guru Meditation з backtrace — для перевірки вкладки «Збої».")
     rate = 2.0
-    PARAMS = [P("chip", "Чип", "choice", "esp32", [("esp32", "ESP32"), ("stm32", "STM32 (HardFault)")]),
-              P("crash_every", "Падіння кожні, с (0 — ні)", "int", 30),
-              P("warn_pct", "Ймовірність WARN/ERROR, %", "int", 10),
-              P("lines", "Повідомлення", "text", "I ({ms}) app: loop {i}, heap {heap}\nI ({ms}) wifi: rssi {rssi} dBm")]
+    PARAMS = [P("chip", _T("Чип"), "choice", "esp32", [("esp32", "ESP32"), ("stm32", "STM32 (HardFault)")]),
+              P("crash_every", _T("Падіння кожні, с (0 — ні)"), "int", 30),
+              P("warn_pct", _T("Ймовірність WARN/ERROR, %"), "int", 10),
+              P("lines", _T("Повідомлення"), "text", "I ({ms}) app: loop {i}, heap {heap}\nI ({ms}) wifi: rssi {rssi} dBm")]
 
     BOOT = ["ets Jul 29 2019 12:21:46", "", "rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)",
             "configsip: 0, SPIWP:0xee", "mode:DIO, clock div:2", "load:0x3fff0030,len:1184", "entry 0x400805e4",
@@ -184,16 +185,16 @@ class LogGen(Gen):
 # ------------------------------ GNSS ------------------------------
 class NmeaGen(Gen):
     key = "nmea"
-    name = "🛰 GNSS NMEA (GPS-модуль)"
-    descr = "GGA, RMC, VTG, GSA, GSV — рух по колу навколо точки. Як u-blox NEO-6M/M8N."
+    name = _T("🛰 GNSS NMEA (GPS-модуль)")
+    descr = _T("GGA, RMC, VTG, GSA, GSV — рух по колу навколо точки. Як u-blox NEO-6M/M8N.")
     decoder = "gnss"
     baud = 9600
     rate = 1.0
-    PARAMS = [P("lat", "Широта центру", "float", 50.4501), P("lon", "Довгота центру", "float", 30.5234),
-              P("radius", "Радіус кола, м", "float", 150.0), P("speed", "Швидкість, км/год", "str", "18"),
-              P("alt", "Висота, м", "str", "180 + 5*sin(t/30)"), P("sats", "Супутників", "str", "int(9 + 3*sin(t/60))"),
-              P("fix", "Фікс", "choice", "1", [("1", "GPS"), ("2", "DGPS"), ("4", "RTK fixed"), ("0", "немає фіксу")]),
-              P("talker", "Talker", "choice", "GN", [("GN", "GN (мульти-GNSS)"), ("GP", "GP (лише GPS)")])]
+    PARAMS = [P("lat", _T("Широта центру"), "float", 50.4501), P("lon", _T("Довгота центру"), "float", 30.5234),
+              P("radius", _T("Радіус кола, м"), "float", 150.0), P("speed", _T("Швидкість, км/год"), "str", "18"),
+              P("alt", _T("Висота, м"), "str", "180 + 5*sin(t/30)"), P("sats", _T("Супутників"), "str", "int(9 + 3*sin(t/60))"),
+              P("fix", _T("Фікс"), "choice", "1", [("1", "GPS"), ("2", "DGPS"), ("4", "RTK fixed"), ("0", _T("немає фіксу"))]),
+              P("talker", "Talker", "choice", "GN", [("GN", _T("GN (мульти-GNSS)")), ("GP", _T("GP (лише GPS)"))])]
 
     def _pos(self, t):
         r = float(self.p["radius"])
@@ -270,16 +271,16 @@ def _pack11(us):
 
 class CrsfGen(Gen):
     key = "crsf"
-    name = "🎮 CRSF / ELRS (приймач + телеметрія)"
-    descr = "Канали RC (16×11 біт) + LINK_STATISTICS, BATTERY, GPS, ATTITUDE, FLIGHT_MODE — як ELRS-приймач або польотник."
+    name = _T("🎮 CRSF / ELRS (приймач + телеметрія)")
+    descr = _T("Канали RC (16×11 біт) + LINK_STATISTICS, BATTERY, GPS, ATTITUDE, FLIGHT_MODE — як ELRS-приймач або польотник.")
     decoder = "crsf"
     baud = 420000
     rate = 50.0
-    PARAMS = [P("sticks", "Стіки", "choice", "move", [("move", "рухаються (синус)"), ("center", "по центру"), ("idle", "газ 0")]),
-              P("telemetry", "Телеметрія", "bool", True),
-              P("vbat", "Напруга батареї, В", "str", "16.4 - (t % 300)/300*2.4"), P("curr", "Струм, А", "str", "8 + 6*sin(t/5)"),
+    PARAMS = [P("sticks", _T("Стіки"), "choice", "move", [("move", _T("рухаються (синус)")), ("center", _T("по центру")), ("idle", _T("газ 0"))]),
+              P("telemetry", _T("Телеметрія"), "bool", True),
+              P("vbat", _T("Напруга батареї, В"), "str", "16.4 - (t % 300)/300*2.4"), P("curr", _T("Струм, А"), "str", "8 + 6*sin(t/5)"),
               P("rssi", "RSSI, dBm", "str", "int(-60 + 10*sin(t/7))"), P("lq", "LQ, %", "str", "int(min(100, 95 + noise(4)))"),
-              P("mode", "Режим польоту", "str", "ANGL")]
+              P("mode", _T("Режим польоту"), "str", "ANGL")]
 
     def tick(self, t):
         self.i += 1
@@ -309,12 +310,12 @@ class CrsfGen(Gen):
 class SbusGen(Gen):
     key = "sbus"
     name = "🎮 SBUS (Futaba / FrSky)"
-    descr = "25-байтові кадри SBUS кожні 7–14 мс. Для реального порту потрібні 100000 бод 8E2 та інверсія."
+    descr = _T("25-байтові кадри SBUS кожні 7–14 мс. Для реального порту потрібні 100000 бод 8E2 та інверсія.")
     decoder = "sbus"
     baud = 100000
     rate = 70.0
-    PARAMS = [P("sticks", "Стіки", "choice", "move", [("move", "рухаються"), ("center", "по центру"), ("idle", "газ 0")]),
-              P("failsafe_every", "Failsafe кожні, с (0 — ні)", "int", 0)]
+    PARAMS = [P("sticks", _T("Стіки"), "choice", "move", [("move", _T("рухаються")), ("center", _T("по центру")), ("idle", _T("газ 0"))]),
+              P("failsafe_every", _T("Failsafe кожні, с (0 — ні)"), "int", 0)]
 
     def tick(self, t):
         fe = int(self.p.get("failsafe_every") or 0)
@@ -326,10 +327,10 @@ class SbusGen(Gen):
 class IbusGen(Gen):
     key = "ibus"
     name = "🎮 iBUS (FlySky)"
-    descr = "32-байтові кадри iBUS (14 каналів) кожні 7 мс."
+    descr = _T("32-байтові кадри iBUS (14 каналів) кожні 7 мс.")
     decoder = "ibus"
     rate = 140.0
-    PARAMS = [P("sticks", "Стіки", "choice", "move", [("move", "рухаються"), ("center", "по центру"), ("idle", "газ 0")])]
+    PARAMS = [P("sticks", _T("Стіки"), "choice", "move", [("move", _T("рухаються")), ("center", _T("по центру")), ("idle", _T("газ 0"))])]
 
     def tick(self, t):
         ch = _sticks(t, self.p["sticks"])[:14]
@@ -340,16 +341,16 @@ class IbusGen(Gen):
 # ------------------------------ MAVLink ------------------------------
 class MavlinkGen(Gen):
     key = "mavlink"
-    name = "✈ MAVLink (ArduPilot / PX4 дрон)"
-    descr = ("HEARTBEAT, SYS_STATUS, ATTITUDE, GLOBAL_POSITION_INT, GPS_RAW_INT, VFR_HUD, STATUSTEXT. Відповідає на "
-             "запит параметрів і PARAM_SET — можна перевірити вкладку «⚙ Параметри».")
+    name = _T("✈ MAVLink (ArduPilot / PX4 дрон)")
+    descr = (_T("HEARTBEAT, SYS_STATUS, ATTITUDE, GLOBAL_POSITION_INT, GPS_RAW_INT, VFR_HUD, STATUSTEXT. Відповідає на "
+             "запит параметрів і PARAM_SET — можна перевірити вкладку «⚙ Параметри»."))
     decoder = "mavlink"
     baud = 57600
     rate = 10.0
-    PARAMS = [P("vehicle", "Тип", "choice", "copter", [("copter", "Коптер (ArduCopter)"), ("plane", "Літак (ArduPlane)"),
-                                                     ("rover", "Ровер")]),
-              P("lat", "Широта", "float", 50.4501), P("lon", "Довгота", "float", 30.5234),
-              P("alt", "Висота, м", "str", "30 + 10*sin(t/20)"), P("vbat", "Батарея, В", "str", "16.6 - (t % 900)/900*2.6"),
+    PARAMS = [P("vehicle", _T("Тип"), "choice", "copter", [("copter", _T("Коптер (ArduCopter)")), ("plane", _T("Літак (ArduPlane)")),
+                                                     ("rover", _T("Ровер"))]),
+              P("lat", _T("Широта"), "float", 50.4501), P("lon", _T("Довгота"), "float", 30.5234),
+              P("alt", _T("Висота, м"), "str", "30 + 10*sin(t/20)"), P("vbat", _T("Батарея, В"), "str", "16.6 - (t % 900)/900*2.6"),
               P("armed", "ARMED", "bool", True), P("v2", "MAVLink 2", "bool", True)]
     PARAMS_LIST = [("SYSID_THISMAV", 1.0, 9), ("ARMING_CHECK", 1.0, 9), ("BATT_CAPACITY", 5200.0, 9),
                    ("BATT_MONITOR", 4.0, 2), ("FS_THR_ENABLE", 1.0, 2), ("WPNAV_SPEED", 1000.0, 9),
@@ -395,9 +396,9 @@ class MavlinkGen(Gen):
                                            "onboard_control_sensors_present": 0x3FFF, "onboard_control_sensors_enabled": 0x3FFF,
                                            "onboard_control_sensors_health": 0x3FFF, "load": 350})
         if self.i == 3:
-            out += self._pk("STATUSTEXT", {"severity": 6, "text": "Симулятор: ArduCopter V4.5.7 (sim)"})
+            out += self._pk("STATUSTEXT", {"severity": 6, "text": _T("Симулятор: ArduCopter V4.5.7 (sim)")})
         if self.i % 50 == 25 and self.i % 200 == 25:
-            out += self._pk("STATUSTEXT", {"severity": 4, "text": "PreArm: Battery low (симуляція)"})
+            out += self._pk("STATUSTEXT", {"severity": 4, "text": _T("PreArm: Battery low (симуляція)")})
         out += self._pk("ATTITUDE", {"time_boot_ms": int(t * 1000) & 0xFFFFFFFF, "roll": math.radians(8 * math.sin(t)),
                                      "pitch": math.radians(5 * math.sin(t * 0.7)), "yaw": math.radians((t * 10) % 360 - 180),
                                      "rollspeed": 0.1, "pitchspeed": 0.05, "yawspeed": 0.17})
@@ -473,13 +474,13 @@ def msp_resp(cmd, payload):
 
 class MspGen(Gen):
     key = "msp"
-    name = "🛸 MSP (Betaflight / iNav польотник)"
-    descr = "Відповідає на запити MSP (ідентифікація, статус, положення, батарея, GPS, RC). Увімкніть «🔁 Опитування» в моніторі."
+    name = _T("🛸 MSP (Betaflight / iNav польотник)")
+    descr = _T("Відповідає на запити MSP (ідентифікація, статус, положення, батарея, GPS, RC). Увімкніть «🔁 Опитування» в моніторі.")
     decoder = "msp"
     rate = 1.0
-    PARAMS = [P("variant", "Прошивка", "choice", "BTFL", [("BTFL", "Betaflight"), ("INAV", "iNav")]),
-              P("name", "Ім'я дрона", "str", "SIM-QUAD"), P("vbat", "Батарея, В", "str", "16.4 - (t % 300)/300*2"),
-              P("armed", "Озброєний", "bool", False)]
+    PARAMS = [P("variant", _T("Прошивка"), "choice", "BTFL", [("BTFL", "Betaflight"), ("INAV", "iNav")]),
+              P("name", _T("Ім'я дрона"), "str", "SIM-QUAD"), P("vbat", _T("Батарея, В"), "str", "16.4 - (t % 300)/300*2"),
+              P("armed", _T("Озброєний"), "bool", False)]
 
     def __init__(self, params=None):
         super().__init__(params)
@@ -544,13 +545,13 @@ class MspGen(Gen):
 # ------------------------------ SmartPort ------------------------------
 class SportGen(Gen):
     key = "sport"
-    name = "📡 FrSky SmartPort датчики"
-    descr = "Кадри телеметрії S.Port: VFAS, струм, висота, варіо, GPS, RSSI."
+    name = _T("📡 FrSky SmartPort датчики")
+    descr = _T("Кадри телеметрії S.Port: VFAS, струм, висота, варіо, GPS, RSSI.")
     decoder = "sport"
     baud = 57600
     rate = 20.0
-    PARAMS = [P("vfas", "VFAS, В", "str", "16.2 - (t % 300)/300*2"), P("curr", "Струм, А", "str", "10 + 4*sin(t/4)"),
-              P("alt", "Висота, м", "str", "50 + 20*sin(t/15)")]
+    PARAMS = [P("vfas", _T("VFAS, В"), "str", "16.2 - (t % 300)/300*2"), P("curr", _T("Струм, А"), "str", "10 + 4*sin(t/4)"),
+              P("alt", _T("Висота, м"), "str", "50 + 20*sin(t/15)")]
 
     def tick(self, t):
         from ..protocols.fc import sport_frame
@@ -572,16 +573,16 @@ class SportGen(Gen):
 # ------------------------------ Modbus RTU ------------------------------
 class ModbusGen(Gen):
     key = "modbus"
-    name = "🏭 Modbus RTU slave (датчик / лічильник)"
-    descr = "Відповідає на функції 1–6, 15, 16. Регістри — вирази від часу; запис через 6/16 запам'ятовується."
+    name = _T("🏭 Modbus RTU slave (датчик / лічильник)")
+    descr = _T("Відповідає на функції 1–6, 15, 16. Регістри — вирази від часу; запис через 6/16 запам'ятовується.")
     decoder = "modbus"
     baud = 9600
     rate = 1.0
-    PARAMS = [P("slave", "Адреса slave", "int", 1),
-              P("regs", "Регістри (адреса = вираз)", "text",
-                "0 = int(235 + 10*sin(t/10))    # температура ×10\n1 = int(450 + 50*sin(t/30))   # вологість ×10\n"
-                "2 = int(2300 + noise(5))       # напруга ×10\n10 = 1"),
-              P("delay_ms", "Затримка відповіді, мс", "int", 5)]
+    PARAMS = [P("slave", _T("Адреса slave"), "int", 1),
+              P("regs", _T("Регістри (адреса = вираз)"), "text",
+                _T("0 = int(235 + 10*sin(t/10))    # температура ×10\n1 = int(450 + 50*sin(t/30))   # вологість ×10\n"
+                "2 = int(2300 + noise(5))       # напруга ×10\n10 = 1")),
+              P("delay_ms", _T("Затримка відповіді, мс"), "int", 5)]
 
     def __init__(self, params=None):
         super().__init__(params)
@@ -674,14 +675,14 @@ class ModbusGen(Gen):
 # ------------------------------ SLCAN ------------------------------
 class SlcanGen(Gen):
     key = "slcan"
-    name = "🚗 CAN-адаптер SLCAN (Lawicel)"
-    descr = "Відповідає на V/N/O/C/S; після «O» шле кадри кількох ID зі змінними даними (як CAN-шина авто/дрона)."
+    name = _T("🚗 CAN-адаптер SLCAN (Lawicel)")
+    descr = _T("Відповідає на V/N/O/C/S; після «O» шле кадри кількох ID зі змінними даними (як CAN-шина авто/дрона).")
     decoder = "slcan"
     rate = 50.0
-    PARAMS = [P("ids", "Кадри (ID = байти-вирази через кому)", "text",
+    PARAMS = [P("ids", _T("Кадри (ID = байти-вирази через кому)"), "text",
                 "0x100 = int(t*100) & 0xFF, int(t*100) >> 8 & 0xFF, 0, 0\n0x200 = int(50+20*sin(t)), 0x12, 0x34\n"
                 "0x18FEF100 = 1, 2, 3, 4, 5, 6, 7, int(t) & 0xFF"),
-              P("auto_open", "Слати без команди «O»", "bool", True), P("timestamps", "Мітки часу (Z1)", "bool", False)]
+              P("auto_open", _T("Слати без команди «O»"), "bool", True), P("timestamps", _T("Мітки часу (Z1)"), "bool", False)]
 
     def __init__(self, params=None):
         super().__init__(params)
@@ -751,12 +752,12 @@ class SlcanGen(Gen):
 # ------------------------------ сирі дані ------------------------------
 class RawGen(Gen):
     key = "raw"
-    name = "📦 Сирі байти / файл"
-    descr = "Періодично надсилає заданий HEX або текст, або відтворює файл шматками."
+    name = _T("📦 Сирі байти / файл")
+    descr = _T("Періодично надсилає заданий HEX або текст, або відтворює файл шматками.")
     rate = 2.0
-    PARAMS = [P("mode", "Що слати", "choice", "hex", [("hex", "HEX-байти"), ("text", "Текст (\\r\\n \\xNN)"), ("file", "Файл")]),
-              P("data", "Дані", "text", "AA 55 01 02 03 04"), P("file", "Файл", "file", ""),
-              P("chunk", "Розмір шматка файлу, байт", "int", 64), P("loop", "По колу", "bool", True)]
+    PARAMS = [P("mode", _T("Що слати"), "choice", "hex", [("hex", _T("HEX-байти")), ("text", _T("Текст (\\r\\n \\xNN)")), ("file", _T("Файл"))]),
+              P("data", _T("Дані"), "text", "AA 55 01 02 03 04"), P("file", _T("Файл"), "file", ""),
+              P("chunk", _T("Розмір шматка файлу, байт"), "int", 64), P("loop", _T("По колу"), "bool", True)]
 
     def __init__(self, params=None):
         super().__init__(params)
@@ -797,13 +798,13 @@ class RawGen(Gen):
 class CustomGen(Gen):
     """Кадри за описом «Власного протоколу»: sync, довжина, тип, поля (значення — вирази), CRC."""
     key = "custom"
-    name = "🛠 Власний протокол"
-    descr = "Формат береться з «🛠 Власні протоколи» Serial-монітора. Для кожного поля задайте вираз (ім'я = вираз)."
+    name = _T("🛠 Власний протокол")
+    descr = _T("Формат береться з «🛠 Власні протоколи» Serial-монітора. Для кожного поля задайте вираз (ім'я = вираз).")
     rate = 5.0
-    PARAMS = [P("proto", "Протокол", "custom_proto", ""),
-              P("values", "Значення полів (ім'я = вираз)", "text", "temp = 22 + 3*sin(t/10)\nvolt = 3.7 + 0.2*sin(t/30)"),
-              P("types", "Типи повідомлень по черзі (номери через кому)", "str", ""),
-              P("bad_crc_pct", "Зіпсована CRC, %", "int", 0)]
+    PARAMS = [P("proto", _T("Протокол"), "custom_proto", ""),
+              P("values", _T("Значення полів (ім'я = вираз)"), "text", "temp = 22 + 3*sin(t/10)\nvolt = 3.7 + 0.2*sin(t/30)"),
+              P("types", _T("Типи повідомлень по черзі (номери через кому)"), "str", ""),
+              P("bad_crc_pct", _T("Зіпсована CRC, %"), "int", 0)]
 
     def __init__(self, params=None):
         super().__init__(params)
@@ -831,7 +832,7 @@ class CustomGen(Gen):
         return out
 
     def tick(self, t):
-        from ..protocols.custom import FIELD_TYPES, TYPE_SIZE, checksum, parse_type_names
+        from ..protocols.custom import FIELD_TYPES, NO_CRC, TYPE_SIZE, checksum, parse_type_names
         sp = self._spec()
         if not sp:
             return b""
@@ -853,8 +854,8 @@ class CustomGen(Gen):
         fields = [f for f in sp.get("fields", []) if not str(f.get("for") or "").strip() or not mtype or
                   str(f.get("for")).strip() == mtype or _int(f.get("for")) == _int(mtype)]
         sync = bytes.fromhex(sp.get("sync") or "")
-        crc_name = sp.get("crc") or "немає"
-        _, cw = checksum(crc_name, b"") if crc_name != "немає" else (None, 0)
+        crc_name = sp.get("crc") or ""
+        _, cw = checksum(crc_name, b"") if crc_name not in NO_CRC else (None, 0)
         # довжина кадру
         need = len(sync)
         for o, s_ in ((sp.get("len_off"), sp.get("len_size")), (sp.get("type_off"), sp.get("type_size"))):

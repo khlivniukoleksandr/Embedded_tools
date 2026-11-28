@@ -2,6 +2,7 @@
 
 esptool викликається як бібліотека (esptool.main) з власним логером — тому працює і в зібраному
 PyInstaller-бінарнику, де `python -m esptool` недоступний."""
+from core.i18n import _T, _TF
 import glob
 import json
 import os
@@ -96,7 +97,7 @@ def run_espefuse(job, argv):
 def run_esptool(job, argv, main=None, name="esptool"):
     """Виконати команду esptool у поточному (фоновому) потоці. Повертає зібраний текстовий вивід."""
     if esptool is None:
-        raise RuntimeError("esptool не встановлено (pip install esptool)")
+        raise RuntimeError(_T("esptool не встановлено (pip install esptool)"))
     main = main or esptool.main
     collected = []
 
@@ -113,14 +114,14 @@ def run_esptool(job, argv, main=None, name="esptool"):
             main(list(argv))
         except SystemExit as e:
             if e.code not in (0, None):
-                raise RuntimeError(f"{name} завершився з кодом {e.code}")
+                raise RuntimeError(_TF('{0} завершився з кодом {1}', name, e.code))
         except Cancelled:
             raise
         except Exception as e:
             msg = str(e).strip()
             if "Failed to connect" in msg or "No serial data received" in msg:
-                msg += ("\n\nПідказки: утримуйте BOOT і натисніть RESET (EN); спробуйте нижчу швидкість; "
-                        "перевірте кабель (не лише живлення) і драйвер CP210x/CH340.")
+                msg += (_T("\n\nПідказки: утримуйте BOOT і натисніть RESET (EN); спробуйте нижчу швидкість; "
+                        "перевірте кабель (не лише живлення) і драйвер CP210x/CH340."))
             raise RuntimeError(msg) from None
     return "\n".join(collected)
 
@@ -223,11 +224,11 @@ class Esp32Page(QWidget):
         root.setContentsMargins(16, 12, 16, 12)
         root.setSpacing(10)
         hdr = PageHeader("⚡", "ESP32 / ESP8266",
-                         "Визначення чипа, прошивка, стирання, бекап flash. esptool "
-                         + (ESPTOOL_VERSION or "не встановлено"))
-        self.chip_state = Chip("Чип не визначено", "dim")
-        b_design = PushButton("🧩 Конструктор плат")
-        b_design.setToolTip("Проєкт підключень: розпіновка плати, датчики, дроти, pins.h")
+                         _T("Визначення чипа, прошивка, стирання, бекап flash. esptool ")
+                         + (ESPTOOL_VERSION or _T("не встановлено")))
+        self.chip_state = Chip(_T("Чип не визначено"), "dim")
+        b_design = PushButton(_T("🧩 Конструктор плат"))
+        b_design.setToolTip(_T("Проєкт підключень: розпіновка плати, датчики, дроти, pins.h"))
         b_design.clicked.connect(self.open_designer)
         hdr.right.addWidget(b_design)
         hdr.right.addWidget(self.chip_state)
@@ -238,24 +239,24 @@ class Esp32Page(QWidget):
         r = QHBoxLayout()
         r.setSpacing(8)
         self.port = PortPicker("esp")
-        r.addLayout(field("Порт", self.port), 3)
+        r.addLayout(field(_T("Порт"), self.port), 3)
         self.chip_combo = ComboBox()
         self.chip_combo.addItems(CHIPS)
-        r.addLayout(field("Чип", self.chip_combo))
+        r.addLayout(field(_T("Чип"), self.chip_combo))
         self.baud = EditableComboBox()
         self.baud.addItems(["115200", "230400", "460800", "921600", "1500000", "2000000"])
         self.baud.setText(str(settings.get("esp_baud")))
-        r.addLayout(field("Швидкість прошивки", self.baud))
+        r.addLayout(field(_T("Швидкість прошивки"), self.baud))
         self.before = ComboBox()
-        for k, v in (("default-reset", "Авто (DTR/RTS)"), ("usb-reset", "USB-JTAG reset"), ("no-reset", "Без reset (BOOT вручну)")):
+        for k, v in (("default-reset", _T("Авто (DTR/RTS)")), ("usb-reset", "USB-JTAG reset"), ("no-reset", _T("Без reset (BOOT вручну)"))):
             self.before.addItem(v, userData=k)
-        r.addLayout(field("Вхід у загрузчик", self.before))
+        r.addLayout(field(_T("Вхід у загрузчик"), self.before))
         self.after = ComboBox()
-        for k, v in (("hard-reset", "Перезапуск"), ("no-reset", "Без перезапуску"), ("soft-reset", "Soft reset")):
+        for k, v in (("hard-reset", _T("Перезапуск")), ("no-reset", _T("Без перезапуску")), ("soft-reset", "Soft reset")):
             self.after.addItem(v, userData=k)
         self.after.setCurrentIndex(["hard-reset", "no-reset", "soft-reset"].index(settings.get("esp_after") or "hard-reset"))
-        r.addLayout(field("Після", self.after))
-        self.btn_detect = PrimaryPushButton("🔍 Визначити чип")
+        r.addLayout(field(_T("Після"), self.after))
+        self.btn_detect = PrimaryPushButton(_T("🔍 Визначити чип"))
         self.btn_detect.clicked.connect(self.detect)
         r.addLayout(field(" ", self.btn_detect))
         conn.body.addLayout(r)
@@ -267,13 +268,13 @@ class Esp32Page(QWidget):
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 6, 0)
         ll.setSpacing(10)
-        info = Card("🧾 Інформація про чип")
+        info = Card(_T("🧾 Інформація про чип"))
         self.info_grid = QGridLayout()
         self.info_grid.setColumnStretch(1, 1)
         self.info_labels = {}
-        for i, (k, title) in enumerate((("Chip type", "Чип"), ("Features", "Можливості"), ("Crystal frequency", "Кварц"),
-                                        ("MAC", "MAC"), ("USB mode", "USB"), ("Manufacturer", "Flash виробник"),
-                                        ("Device", "Flash ID"), ("Detected flash size", "Обсяг flash"))):
+        for i, (k, title) in enumerate((("Chip type", _T("Чип")), ("Features", _T("Можливості")), ("Crystal frequency", _T("Кварц")),
+                                        ("MAC", "MAC"), ("USB mode", "USB"), ("Manufacturer", _T("Flash виробник")),
+                                        ("Device", "Flash ID"), ("Detected flash size", _T("Обсяг flash")))):
             a = QLabel(title)
             a.setStyleSheet("color: gray;")
             b = QLabel("—")
@@ -285,14 +286,14 @@ class Esp32Page(QWidget):
         info.body.addLayout(self.info_grid)
         ll.addWidget(info)
 
-        acts = Card("🛠 Інші дії")
+        acts = Card(_T("🛠 Інші дії"))
         g = QGridLayout()
         g.setSpacing(6)
-        items = [("🧽 Стерти всю flash", self.erase_all), ("💾 Бекап flash → файл", self.read_flash),
-                 ("🔖 Прочитати MAC", lambda: self._simple("read-mac")),
+        items = [(_T("🧽 Стерти всю flash"), self.erase_all), (_T("💾 Бекап flash → файл"), self.read_flash),
+                 (_T("🔖 Прочитати MAC"), lambda: self._simple("read-mac")),
                  ("🔐 Security info", lambda: self._simple("get-security-info")),
-                 ("ℹ️ Інфо про .bin", self.image_info), ("🧩 Об'єднати в один .bin", self.merge_bin),
-                 ("🔄 Перезапустити плату", lambda: self._simple("run"))]
+                 (_T("ℹ️ Інфо про .bin"), self.image_info), (_T("🧩 Об'єднати в один .bin"), self.merge_bin),
+                 (_T("🔄 Перезапустити плату"), lambda: self._simple("run"))]
         self.action_buttons = []
         for i, (t, fn) in enumerate(items):
             b = PushButton(t)
@@ -315,21 +316,21 @@ class Esp32Page(QWidget):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(6, 0, 0, 0)
         rl.setSpacing(10)
-        files = Card("📦 Що прошивати", "Перетягніть .bin або папку збірки (ESP-IDF build/, PlatformIO .pio/build/<env>, "
-                                      "Arduino export). Адреси підставляються автоматично — їх можна змінити.")
+        files = Card(_T("📦 Що прошивати"), _T("Перетягніть .bin або папку збірки (ESP-IDF build/, PlatformIO .pio/build/<env>, "
+                                      "Arduino export). Адреси підставляються автоматично — їх можна змінити."))
         bar = QHBoxLayout()
-        b_add = PushButton("➕ Файли…")
+        b_add = PushButton(_T("➕ Файли…"))
         b_add.clicked.connect(self.add_files)
-        b_imp = PushButton("📁 Імпорт папки збірки…")
+        b_imp = PushButton(_T("📁 Імпорт папки збірки…"))
         b_imp.clicked.connect(self.import_dir)
-        b_rm = PushButton("🗑 Прибрати")
+        b_rm = PushButton(_T("🗑 Прибрати"))
         b_rm.clicked.connect(self.remove_selected)
         for b in (b_add, b_imp, b_rm):
             bar.addWidget(b)
         bar.addStretch(1)
         files.body.addLayout(bar)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["✓", "Адреса", "Файл", "Розмір"])
+        self.table.setHorizontalHeaderLabels(["✓", _T("Адреса"), _T("Файл"), _T("Розмір")])
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.table.setColumnWidth(0, 36)
         self.table.setColumnWidth(1, 110)
@@ -352,8 +353,8 @@ class Esp32Page(QWidget):
         self.fsize.addItems(["keep", "detect", "1MB", "2MB", "4MB", "8MB", "16MB", "32MB"])
         opts.addLayout(field("Flash size", self.fsize))
         col = QVBoxLayout()
-        self.chk_erase = CheckBox("Стерти всю flash перед записом")
-        self.chk_monitor = CheckBox("Відкрити Serial-монітор після прошивки")
+        self.chk_erase = CheckBox(_T("Стерти всю flash перед записом"))
+        self.chk_monitor = CheckBox(_T("Відкрити Serial-монітор після прошивки"))
         self.chk_monitor.setChecked(bool(settings.get("esp_open_monitor")))
         self.chk_monitor.toggled.connect(lambda v: settings.put(esp_open_monitor=v))
         col.addWidget(self.chk_erase)
@@ -363,15 +364,15 @@ class Esp32Page(QWidget):
         self.mon_baud.addItems(["115200", "74880", "921600", "9600"])
         self.mon_baud.setText("115200")
         self.mon_baud.setFixedWidth(110)
-        opts.addLayout(field("Монітор, бод", self.mon_baud))
+        opts.addLayout(field(_T("Монітор, бод"), self.mon_baud))
         opts.addStretch(1)
         files.body.addLayout(opts)
         fl = QHBoxLayout()
-        self.btn_flash = PrimaryPushButton("⚡ Прошити")
+        self.btn_flash = PrimaryPushButton(_T("⚡ Прошити"))
         self.btn_flash.setMinimumHeight(38)
         self.btn_flash.clicked.connect(self.flash)
         fl.addWidget(self.btn_flash, 1)
-        self.btn_cancel = PushButton("✖ Скасувати")
+        self.btn_cancel = PushButton(_T("✖ Скасувати"))
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(self.cancel)
         fl.addWidget(self.btn_cancel)
@@ -396,7 +397,7 @@ class Esp32Page(QWidget):
             if os.path.isfile(row.get("path", "")):
                 self._add_row(row.get("offset", 0x10000), row["path"], row.get("on", True), save=False)
         if esptool is None:
-            self.log.log("esptool не знайдено — встановіть: pip install esptool", "err")
+            self.log.log(_T("esptool не знайдено — встановіть: pip install esptool"), "err")
 
     # ------------------------------ файли ------------------------------
     def _chip(self):
@@ -440,11 +441,11 @@ class Esp32Page(QWidget):
 
     def add_files(self, paths=None):
         if not paths:
-            paths, _ = QFileDialog.getOpenFileNames(self, "Файли прошивки", "", "Бінарники (*.bin);;Усі (*)")
+            paths, _ = QFileDialog.getOpenFileNames(self, _T("Файли прошивки"), "", _T("Бінарники (*.bin);;Усі (*)"))
         for p in paths:
             off = guess_offset(p, self._chip())
             if off is None:
-                off, ok = QInputDialog.getText(self, "Адреса", f"Адреса для {os.path.basename(p)} (напр. 0x290000):")
+                off, ok = QInputDialog.getText(self, _T("Адреса"), _TF('Адреса для {0} (напр. 0x290000):', os.path.basename(p)))
                 off = parse_int(off) if ok else None
                 if off is None:
                     continue
@@ -452,12 +453,12 @@ class Esp32Page(QWidget):
 
     def import_dir(self, path=None):
         if not path:
-            path = QFileDialog.getExistingDirectory(self, "Папка збірки (build/, .pio/build/<env>, export)")
+            path = QFileDialog.getExistingDirectory(self, _T("Папка збірки (build/, .pio/build/<env>, export)"))
         if not path:
             return
         rows, fs, chip = import_build_dir(path, self._chip())
         if not rows:
-            QMessageBox.information(self, "Імпорт", "Не знайдено flasher_args.json, firmware.bin чи *.ino.bin.")
+            QMessageBox.information(self, _T("Імпорт"), _T("Не знайдено flasher_args.json, firmware.bin чи *.ino.bin."))
             return
         self.table.setRowCount(0)
         for off, p in rows:
@@ -470,7 +471,7 @@ class Esp32Page(QWidget):
                     combo.setCurrentText(v)
         if chip and chip in CHIPS:
             self.chip_combo.setCurrentText(chip)
-        self.log.log(f"Імпортовано {len(rows)} файл(и) з {path}" + (f" (чип {chip})" if chip else ""), "ok")
+        self.log.log(_TF('Імпортовано {0} файл(и) з {1}', len(rows), path) + (_TF(' (чип {0})', chip) if chip else ""), "ok")
 
     def remove_selected(self):
         for r in sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True):
@@ -500,12 +501,12 @@ class Esp32Page(QWidget):
         if self.job:
             return
         if not port:
-            QMessageBox.warning(self, "ESP32", "Оберіть порт.")
+            QMessageBox.warning(self, "ESP32", _T("Оберіть порт."))
             return
         settings.put(esp_baud=parse_int(self.baud.text(), 460800), esp_after=self.after.currentData())
         self._lease = PortLease(port).__enter__()
         if self._lease.owner:
-            self.log.log(f"Порт {port} звільнено ({self._lease.owner}) — поверну після операції", "warn")
+            self.log.log(_TF('Порт {0} звільнено ({1}) — поверну після операції', port, self._lease.owner), "warn")
         self.job = FirmwareJob(fn, title)
         self.job.line.connect(self.log.log)
         self.job.progress_changed.connect(self._on_progress)
@@ -540,15 +541,15 @@ class Esp32Page(QWidget):
         dt = time.time() - getattr(self, "_t0", time.time())
         if ok:
             self.progress.setValue(100)
-            self.progress.setFormat("готово")
-            self.log.log(f"✔ Готово за {dt:.1f} с", "ok")
+            self.progress.setFormat(_T("готово"))
+            self.log.log(_TF('✔ Готово за {0:.1f} с', dt), "ok")
             if on_ok:
                 try:
                     on_ok(res)
                 except Exception as e:
                     self.log.log(f"{e}", "err")
         else:
-            self.progress.setFormat("помилка")
+            self.progress.setFormat(_T("помилка"))
             self.log.log(f"✖ {res}", "err")
         if self._lease:
             lease, self._lease = self._lease, None
@@ -556,7 +557,7 @@ class Esp32Page(QWidget):
 
     def cancel(self):
         if self.job and QMessageBox.question(
-                self, "Скасувати", "Перервати операцію? Якщо йде запис — прошивка буде неповною.") \
+                self, _T("Скасувати"), _T("Перервати операцію? Якщо йде запис — прошивка буде неповною.")) \
                 == QMessageBox.StandardButton.Yes:
             self.job.cancel()
 
@@ -567,7 +568,7 @@ class Esp32Page(QWidget):
 
         def work(job):
             return parse_info(run_esptool(job, args))
-        self._start("Визначення чипа", work, port, on_ok=self._show_info)
+        self._start(_T("Визначення чипа"), work, port, on_ok=self._show_info)
 
     def _show_info(self, info):
         for k, lbl in self.info_labels.items():
@@ -576,7 +577,7 @@ class Esp32Page(QWidget):
         self.detected_chip = name
         if name:
             self.chip_state.set(f"✔ {info.get('Chip type', name)}", "ok")
-            self.notify.emit("ESP визначено", f"{info.get('Chip type', name)} · flash {info.get('Detected flash size', '?')}", "info")
+            self.notify.emit(_T("ESP визначено"), f"{info.get('Chip type', name)} · flash {info.get('Detected flash size', '?')}", "info")
 
     def _simple(self, cmd):
         port = self.port.port()
@@ -584,34 +585,34 @@ class Esp32Page(QWidget):
         self._start(cmd, lambda job: run_esptool(job, args), port)
 
     def erase_all(self):
-        if QMessageBox.question(self, "Стерти flash", "Стерти ВСЮ flash-пам'ять (включно з NVS / Wi-Fi налаштуваннями)?") \
+        if QMessageBox.question(self, _T("Стерти flash"), _T("Стерти ВСЮ flash-пам'ять (включно з NVS / Wi-Fi налаштуваннями)?")) \
                 != QMessageBox.StandardButton.Yes:
             return
         port = self.port.port()
         args = self._base_args(port) + ["erase-flash"]
-        self._start("Стирання flash", lambda job: run_esptool(job, args), port)
+        self._start(_T("Стирання flash"), lambda job: run_esptool(job, args), port)
 
     def read_flash(self):
-        size, ok = QInputDialog.getText(self, "Бекап flash", "Скільки зчитати (напр. 4M, 0x400000 або ALL):", text="ALL")
+        size, ok = QInputDialog.getText(self, _T("Бекап flash"), _T("Скільки зчитати (напр. 4M, 0x400000 або ALL):"), text="ALL")
         if not ok:
             return
         size = size.strip().upper() or "ALL"
         if size != "ALL":
             n = parse_int(size)
             if not n:
-                QMessageBox.warning(self, "Бекап", "Некоректний розмір.")
+                QMessageBox.warning(self, _T("Бекап"), _T("Некоректний розмір."))
                 return
             size = hex(n)
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти бекап", time.strftime("esp_flash_%Y%m%d_%H%M.bin"), "*.bin")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти бекап"), time.strftime("esp_flash_%Y%m%d_%H%M.bin"), "*.bin")
         if not path:
             return
         port = self.port.port()
         args = self._base_args(port) + ["read-flash", "0", size, path]
-        self._start("Зчитування flash", lambda job: run_esptool(job, args), port,
-                    on_ok=lambda _: self.log.log(f"Збережено: {path} ({human_size(os.path.getsize(path))})", "ok"))
+        self._start(_T("Зчитування flash"), lambda job: run_esptool(job, args), port,
+                    on_ok=lambda _: self.log.log(_TF('Збережено: {0} ({1})', path, human_size(os.path.getsize(path))), "ok"))
 
     def image_info(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Образ ESP", "", "*.bin")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Образ ESP"), "", "*.bin")
         if not path:
             return
         args = ["image-info", path]
@@ -631,9 +632,9 @@ class Esp32Page(QWidget):
     def merge_bin(self):
         rows = [(off, p) for on, off, p in self.rows() if on]
         if not rows:
-            QMessageBox.information(self, "Merge", "Додайте файли в таблицю.")
+            QMessageBox.information(self, "Merge", _T("Додайте файли в таблицю."))
             return
-        out, _ = QFileDialog.getSaveFileName(self, "Об'єднаний образ (прошивати з 0x0)", "merged.bin", "*.bin")
+        out, _ = QFileDialog.getSaveFileName(self, _T("Об'єднаний образ (прошивати з 0x0)"), "merged.bin", "*.bin")
         if not out:
             return
         chip = self._chip()
@@ -648,7 +649,7 @@ class Esp32Page(QWidget):
         self._t0 = time.time()
         self.job = FirmwareJob(lambda job: run_esptool(job, args), "merge-bin")
         self.job.line.connect(self.log.log)
-        self.job.finished_ok.connect(lambda r: self._done(True, r, lambda _: self.log.log(f"Створено {out}", "ok")))
+        self.job.finished_ok.connect(lambda r: self._done(True, r, lambda _: self.log.log(_TF('Створено {0}', out), "ok")))
         self.job.failed.connect(lambda m: self._done(False, m, None))
         self._busy(True)
         self.job.start()
@@ -656,23 +657,23 @@ class Esp32Page(QWidget):
     def flash(self):
         rows = [(off, p) for on, off, p in self.rows() if on]
         if not rows:
-            QMessageBox.information(self, "Прошивка", "Додайте хоча б один файл.")
+            QMessageBox.information(self, _T("Прошивка"), _T("Додайте хоча б один файл."))
             return
         problems = []
         for off, p in rows:
             if off is None:
-                problems.append(f"{os.path.basename(p)}: некоректна адреса")
+                problems.append(_TF('{0}: некоректна адреса', os.path.basename(p)))
             elif not os.path.isfile(p):
-                problems.append(f"{p}: файл не знайдено")
+                problems.append(_TF('{0}: файл не знайдено', p))
             elif off % 0x1000:
-                problems.append(f"{os.path.basename(p)}: адреса 0x{off:X} не вирівняна на 4 КБ (0x1000)")
+                problems.append(_TF('{0}: адреса 0x{1:X} не вирівняна на 4 КБ (0x1000)', os.path.basename(p), off))
         spans = sorted((off, off + os.path.getsize(p), os.path.basename(p)) for off, p in rows
                        if off is not None and os.path.isfile(p))
         for a, b in zip(spans, spans[1:]):
             if b[0] < a[1]:
-                problems.append(f"{a[2]} (до 0x{a[1]:X}) перекривається з {b[2]} (з 0x{b[0]:X})")
+                problems.append(_TF('{0} (до 0x{1:X}) перекривається з {2} (з 0x{3:X})', a[2], a[1], b[2], b[0]))
         if problems:
-            QMessageBox.warning(self, "Перевірка", "\n".join(problems))
+            QMessageBox.warning(self, _T("Перевірка"), "\n".join(problems))
             return
         port = self.port.port()
         args = self._base_args(port) + ["write-flash"]
@@ -685,13 +686,13 @@ class Esp32Page(QWidget):
         for off, p in rows:
             args += [hex(off), p]
         total = sum(os.path.getsize(p) for _, p in rows)
-        self.log.log(f"Файлів: {len(rows)}, разом {human_size(total)}", "info")
+        self.log.log(_TF('Файлів: {0}, разом {1}', len(rows), human_size(total)), "info")
         self._flash_port = port
-        self._start("Прошивка", lambda job: run_esptool(job, args), port, on_ok=self._after_flash)
+        self._start(_T("Прошивка"), lambda job: run_esptool(job, args), port, on_ok=self._after_flash)
 
     def _after_flash(self, _res):
-        self.chip_state.set("✔ Прошито", "ok")
-        self.notify.emit("ESP32 прошито", f"{self._flash_port}: прошивку записано", "online")
+        self.chip_state.set(_T("✔ Прошито"), "ok")
+        self.notify.emit(_T("ESP32 прошито"), _TF('{0}: прошивку записано', self._flash_port), "online")
         if self.chk_monitor.isChecked() and self.after.currentData() != "no-reset":
             port = self._flash_port
             baud = parse_int(self.mon_baud.text(), 115200)

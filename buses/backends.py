@@ -2,6 +2,7 @@
 
 I2C: Linux i2c-dev (smbus2), FT232H (pyftdi), Bus Pirate (бінарний режим), CH341A (pyusb).
 SPI: Linux spidev (ioctl), FT232H (pyftdi), Bus Pirate, CH341A."""
+from core.i18n import _T, _TF
 import ctypes
 import glob
 import os
@@ -87,8 +88,7 @@ class LinuxI2C(I2CBus):
         try:
             self.bus = SMBus(int(self.dev.rsplit("-", 1)[1]))
         except PermissionError:
-            raise BusError(f"Немає прав на {self.dev}. Додайте udev-правило: KERNEL==\"i2c-[0-9]*\", GROUP=\"i2c\", "
-                           f"MODE=\"0660\" і себе в групу i2c (sudo groupadd -f i2c; sudo usermod -aG i2c $USER)") \
+            raise BusError(_TF('Немає прав на {0}. Додайте udev-правило: KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660" і себе в групу i2c (sudo groupadd -f i2c; sudo usermod -aG i2c $USER)', self.dev)) \
                 from None
 
     def close(self):
@@ -149,7 +149,7 @@ class LinuxSPI(SPIBus):
         try:
             self.fd = os.open(self.dev, os.O_RDWR)
         except PermissionError:
-            raise BusError(f"Немає прав на {self.dev} (група spi або udev-правило)") from None
+            raise BusError(_TF('Немає прав на {0} (група spi або udev-правило)', self.dev)) from None
         import fcntl                       # spidev є лише в Linux
         fcntl.ioctl(self.fd, SPI_IOC_WR_MODE, struct.pack("B", mode))
         fcntl.ioctl(self.fd, SPI_IOC_WR_MAX_SPEED_HZ, struct.pack("I", speed_hz))
@@ -267,17 +267,17 @@ class BusPirate:
             if self._expect(b"BBIO1", 0.05):
                 break
         else:
-            raise BusError("Bus Pirate не відповідає (BBIO1). Правильний порт і швидкість 115200?")
+            raise BusError(_T("Bus Pirate не відповідає (BBIO1). Правильний порт і швидкість 115200?"))
         self.ser.write(b"\x02" if mode == "i2c" else b"\x01")
         if not self._expect(b"I2C1" if mode == "i2c" else b"SPI1"):
-            raise BusError(f"Bus Pirate не перейшов у режим {mode.upper()}")
+            raise BusError(_TF('Bus Pirate не перейшов у режим {0}', mode.upper()))
         self.mode = mode
 
     def cmd(self, byte, expect=b"\x01"):
         self.ser.write(bytes([byte]))
         r = self.ser.read(1)
         if expect is not None and r != expect:
-            raise BusError(f"Bus Pirate: команда 0x{byte:02X} → {r.hex() or 'тиша'}")
+            raise BusError(_TF('Bus Pirate: команда 0x{0:02X} → {1}', byte, r.hex() or _T('тиша')))
         return r
 
     def close(self):
@@ -342,13 +342,13 @@ class BusPirateI2C(I2CBus):
         acks = self._write_bytes([addr << 1] + list(data))
         self._stop()
         if not acks[0]:
-            raise BusError(f"0x{addr:02X}: немає ACK на адресу")
+            raise BusError(_TF('0x{0:02X}: немає ACK на адресу', addr))
 
     def read(self, addr, n):
         self._start()
         if not self._write_bytes([(addr << 1) | 1])[0]:
             self._stop()
-            raise BusError(f"0x{addr:02X}: немає ACK на адресу")
+            raise BusError(_TF('0x{0:02X}: немає ACK на адресу', addr))
         data = self._read_bytes(n)
         self._stop()
         return data
@@ -357,7 +357,7 @@ class BusPirateI2C(I2CBus):
         self._start()
         if not self._write_bytes([addr << 1] + list(data))[0]:
             self._stop()
-            raise BusError(f"0x{addr:02X}: немає ACK на адресу")
+            raise BusError(_TF('0x{0:02X}: немає ACK на адресу', addr))
         self._start()                                    # repeated start
         self._write_bytes([(addr << 1) | 1])
         out = self._read_bytes(n)
@@ -419,7 +419,7 @@ class _Ch341:
             backend = None
         self.dev = usb.core.find(idVendor=CH341_VID, idProduct=CH341_PID, backend=backend)
         if self.dev is None:
-            raise BusError("CH341A (1a86:5512) не знайдено — перемикач на програматорі в положенні I2C/SPI?")
+            raise BusError(_T("CH341A (1a86:5512) не знайдено — перемикач на програматорі в положенні I2C/SPI?"))
         try:
             if self.dev.is_kernel_driver_active(0):
                 self.dev.detach_kernel_driver(0)
@@ -429,7 +429,7 @@ class _Ch341:
             self.dev.set_configuration()
         except Exception as e:
             if "access" in str(e).lower():
-                raise BusError("Немає прав на CH341A — згенеруйте udev-правило на сторінці «USB і доступ»") from None
+                raise BusError(_T("Немає прав на CH341A — згенеруйте udev-правило на сторінці «USB і доступ»")) from None
             raise BusError(f"CH341A: {e}") from None
 
     def xfer(self, out, read_len=0):
@@ -467,7 +467,7 @@ class Ch341I2C(I2CBus):
     def write(self, addr, data):
         data = [addr << 1] + list(data)
         if len(data) > 25:
-            raise BusError("CH341A: не більше 24 байтів даних за один запис")
+            raise BusError(_T("CH341A: не більше 24 байтів даних за один запис"))
         self.c.xfer([self.STREAM, self.STA, self.OUT | len(data), *data, self.STO, self.END])
 
     def read(self, addr, n):
@@ -475,7 +475,7 @@ class Ch341I2C(I2CBus):
 
     def write_read(self, addr, data, n, start_write=True):
         if n > 31:
-            raise BusError("CH341A: не більше 31 байта за одне читання")
+            raise BusError(_T("CH341A: не більше 31 байта за одне читання"))
         cmd = [self.STREAM, self.STA]
         if start_write and data:
             cmd += [self.OUT | (len(data) + 1), addr << 1, *data, self.STA]

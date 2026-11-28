@@ -1,4 +1,5 @@
 """Спільні UI-цеглинки для нових розділів (Serial, інструменти, прошивка)."""
+from core.i18n import _T
 import html
 import time
 
@@ -170,7 +171,7 @@ class LogView(QPlainTextEdit):
         self.ensureCursorVisible()
 
     def save_dialog(self, parent=None, default="log.txt"):
-        path, _ = QFileDialog.getSaveFileName(parent or self, "Зберегти лог", default, "Текст (*.txt *.log);;Усі (*)")
+        path, _ = QFileDialog.getSaveFileName(parent or self, _T("Зберегти лог"), default, _T("Текст (*.txt *.log);;Усі (*)"))
         if path:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(self.toPlainText())
@@ -203,9 +204,9 @@ def copy_text(text):
 
 
 def human_size(n):
-    for unit in ("Б", "КБ", "МБ", "ГБ"):
-        if abs(n) < 1024 or unit == "ГБ":
-            return f"{n:.0f} {unit}" if unit == "Б" else f"{n:.1f} {unit}"
+    for unit in (_T("Б"), _T("КБ"), _T("МБ"), _T("ГБ")):
+        if abs(n) < 1024 or unit == _T("ГБ"):
+            return f"{n:.0f} {unit}" if unit == _T("Б") else f"{n:.1f} {unit}"
         n /= 1024.0
 
 

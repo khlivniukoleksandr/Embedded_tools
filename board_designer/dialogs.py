@@ -1,4 +1,5 @@
 """Діалоги конструктора: заготовки коду, прив'язка проєкту до заліза (порт/прошивка/ELF)."""
+from core.i18n import _T, _TF
 import os
 
 from PyQt6.QtCore import pyqtSignal
@@ -13,12 +14,12 @@ from . import export, model
 class CodeDialog(QDialog):
     def __init__(self, project, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"🧾 Заготовка прошивки — {project['name']}")
+        self.setWindowTitle(_TF('🧾 Заготовка прошивки — {0}', project['name']))
         self.resize(1000, 760)
         lay = QVBoxLayout(self)
-        info = QLabel("Згенеровано з розпіновки проєкту: піни, ініціалізація шин (I2C/SPI/UART) і датчиків, читання значень "
+        info = QLabel(_T("Згенеровано з розпіновки проєкту: піни, ініціалізація шин (I2C/SPI/UART) і датчиків, читання значень "
                       "у форматі key=value (одразу видно на вкладці «Графік» Serial-монітора). Це стартова точка — "
-                      "перевірте бібліотеки й адреси.")
+                      "перевірте бібліотеки й адреси."))
         info.setWordWrap(True)
         info.setStyleSheet("color: gray;")
         lay.addWidget(info)
@@ -33,17 +34,17 @@ class CodeDialog(QDialog):
             try:
                 ed.setPlainText(fn(project, model) if fn is not model.pins_header else fn(project))
             except Exception as e:
-                ed.setPlainText(f"// Помилка генерації: {type(e).__name__}: {e}")
+                ed.setPlainText(_TF('// Помилка генерації: {0}: {1}', type(e).__name__, e))
             ed.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
             self.tabs.addTab(ed, title)
             self.texts[key] = (ed, ext)
         lay.addWidget(self.tabs, 1)
         r = QHBoxLayout()
         r.addStretch(1)
-        b = PushButton("📋 Копіювати")
+        b = PushButton(_T("📋 Копіювати"))
         b.clicked.connect(lambda: copy_text(self._cur()[0].toPlainText()))
         r.addWidget(b)
-        b = PrimaryPushButton("💾 Зберегти…")
+        b = PrimaryPushButton(_T("💾 Зберегти…"))
         b.clicked.connect(self._save)
         r.addWidget(b)
         lay.addLayout(r)
@@ -55,7 +56,7 @@ class CodeDialog(QDialog):
     def _save(self):
         ed, ext = self._cur()
         default = {"ino": "main.ino", "c": "main.c", "py": "main.py", "h": "pins.h"}[ext]
-        p, _ = QFileDialog.getSaveFileName(self, "Зберегти", default, f"*.{ext}")
+        p, _ = QFileDialog.getSaveFileName(self, _T("Зберегти"), default, f"*.{ext}")
         if p:
             with open(p, "w", encoding="utf-8") as f:
                 f.write(ed.toPlainText())
@@ -71,7 +72,7 @@ class TargetDialog(QDialog):
         self.project = project
         self.family = family
         t = project.setdefault("target", {})
-        self.setWindowTitle("🔗 Залізо проєкту")
+        self.setWindowTitle(_T("🔗 Залізо проєкту"))
         self.resize(720, 300)
         lay = QVBoxLayout(self)
         f = QFormLayout()
@@ -83,24 +84,24 @@ class TargetDialog(QDialog):
         except Exception:
             pass
         self.port.setText(t.get("port", ""))
-        f.addRow("Порт:", self.port)
+        f.addRow(_T("Порт:"), self.port)
         self.baud = ComboBox()
         for b in ("115200", "9600", "57600", "74880", "230400", "460800", "921600"):
             self.baud.addItem(b)
         self.baud.setCurrentText(str(t.get("baud", 115200)))
-        f.addRow("Швидкість монітора:", self.baud)
+        f.addRow(_T("Швидкість монітора:"), self.baud)
         self.fw = LineEdit()
         self.fw.setText(t.get("firmware", ""))
-        self.fw.setPlaceholderText("firmware.bin / .hex або папка збірки (.pio/build/esp32dev)")
+        self.fw.setPlaceholderText(_T("firmware.bin / .hex або папка збірки (.pio/build/esp32dev)"))
         r = QHBoxLayout()
         r.addWidget(self.fw, 1)
         b = PushButton("📂")
         b.clicked.connect(self._pick_fw)
         r.addWidget(b)
-        f.addRow("Прошивка:", r)
+        f.addRow(_T("Прошивка:"), r)
         self.elf = LineEdit()
         self.elf.setText(t.get("elf", ""))
-        self.elf.setPlaceholderText("для розшифровки падінь у Serial-моніторі (знаходиться автоматично поруч із прошивкою)")
+        self.elf.setPlaceholderText(_T("для розшифровки падінь у Serial-моніторі (знаходиться автоматично поруч із прошивкою)"))
         r = QHBoxLayout()
         r.addWidget(self.elf, 1)
         b = PushButton("📂")
@@ -110,20 +111,20 @@ class TargetDialog(QDialog):
         lay.addLayout(f)
         r = QHBoxLayout()
         r.addStretch(1)
-        b = PushButton("⚡ Прошити")
-        b.setToolTip("Відкрити сторінку ESP32 / STM32 з цим файлом")
+        b = PushButton(_T("⚡ Прошити"))
+        b.setToolTip(_T("Відкрити сторінку ESP32 / STM32 з цим файлом"))
         b.clicked.connect(self._flash)
         r.addWidget(b)
-        b = PrimaryPushButton("📟 Відкрити монітор")
+        b = PrimaryPushButton(_T("📟 Відкрити монітор"))
         b.clicked.connect(self._monitor)
         r.addWidget(b)
-        b = PushButton("Зберегти")
+        b = PushButton(_T("Зберегти"))
         b.clicked.connect(lambda: (self._store(), self.accept()))
         r.addWidget(b)
         lay.addLayout(r)
 
     def _pick_fw(self):
-        p, _ = QFileDialog.getOpenFileName(self, "Прошивка", os.path.dirname(self.fw.text()), "Прошивка (*.bin *.hex *.elf);;Усі (*)")
+        p, _ = QFileDialog.getOpenFileName(self, _T("Прошивка"), os.path.dirname(self.fw.text()), _T("Прошивка (*.bin *.hex *.elf);;Усі (*)"))
         if p:
             self.fw.setText(p)
             if not self.elf.text().strip():

@@ -1,5 +1,6 @@
 """Бічна панель профілів: дерево груп, пошук (назва, IP, #тег, @група), ⭐ обрані, 🕘 нещодавні,
 кольорові індикатори доступності, перетягування між групами та дії з кількома профілями."""
+from core.i18n import _T, _TF
 import time
 
 from PyQt6.QtCore import Qt, QPoint, pyqtSignal, QTimer
@@ -14,9 +15,9 @@ from . import profiles_io
 from core.app_settings import settings
 from .profile_editor import ProfileEditorDialog, BulkEditDialog
 
-NO_GROUP = "Без групи"
+NO_GROUP = _T("Без групи")
 STATE_COLOR = {"online": "#22c55e", "offline": "#ef4444", "auth": "#f59e0b", "unknown": "#6b7280"}
-STATE_TEXT = {"online": "онлайн", "offline": "недоступний", "auth": "проблема входу", "unknown": "статус невідомий"}
+STATE_TEXT = {"online": _T("онлайн"), "offline": _T("недоступний"), "auth": _T("проблема входу"), "unknown": _T("статус невідомий")}
 ROLE = Qt.ItemDataRole.UserRole
 _icon_cache = {}
 
@@ -131,20 +132,20 @@ class ProfileSidebar(QWidget):
 
         head = QHBoxLayout()
         head.setSpacing(4)
-        title = BodyLabel("🗂 Профілі")
+        title = BodyLabel(_T("🗂 Профілі"))
         title.setStyleSheet("font-weight:700;")
         head.addWidget(title)
         head.addStretch()
         self.btn_new = PushButton("➕")
-        self.btn_new.setToolTip("Новий профіль")
+        self.btn_new.setToolTip(_T("Новий профіль"))
         self.btn_group = PushButton("📁")
-        self.btn_group.setToolTip("Нова група")
+        self.btn_group.setToolTip(_T("Нова група"))
         self.btn_check = PushButton("📡")
-        self.btn_check.setToolTip("Перевірити доступність усіх пристроїв")
+        self.btn_check.setToolTip(_T("Перевірити доступність усіх пристроїв"))
         self.btn_fold = PushButton("⇅")
-        self.btn_fold.setToolTip("Згорнути / розгорнути всі групи")
+        self.btn_fold.setToolTip(_T("Згорнути / розгорнути всі групи"))
         self.btn_hide = PushButton("◀")
-        self.btn_hide.setToolTip("Сховати панель профілів (Ctrl+B)")
+        self.btn_hide.setToolTip(_T("Сховати панель профілів (Ctrl+B)"))
         self.btn_hide.clicked.connect(self.hide_requested.emit)
         for b in (self.btn_new, self.btn_group, self.btn_check, self.btn_fold, self.btn_hide):
             b.setFixedWidth(36)
@@ -152,7 +153,7 @@ class ProfileSidebar(QWidget):
         lay.addLayout(head)
 
         self.search = LineEdit()
-        self.search.setPlaceholderText("Пошук: назва, IP, #тег, @група")
+        self.search.setPlaceholderText(_T("Пошук: назва, IP, #тег, @група"))
         self.search.setClearButtonEnabled(True)
         lay.addWidget(self.search)
 
@@ -222,11 +223,11 @@ class ProfileSidebar(QWidget):
         st = self.status.get(name, "unknown")
         tip = [f"<b>{name}</b> — {STATE_TEXT[st]}", f"{p.get('username', '')}@{p.get('host', '')}:{p.get('port', 22)}"]
         if p.get("group"):
-            tip.append(f"Група: {p['group']}")
+            tip.append(_TF('Група: {0}', p['group']))
         if p.get("tags"):
-            tip.append("Теги: " + ", ".join(p["tags"]))
+            tip.append(_T("Теги: ") + ", ".join(p["tags"]))
         if p.get("jump"):
-            tip.append(f"Через: {p['jump']}")
+            tip.append(_TF('Через: {0}', p['jump']))
         if p.get("notes"):
             tip.append("<i>" + p["notes"][:200].replace("\n", "<br>") + "</i>")
         it.setToolTip(0, "<br>".join(tip))
@@ -253,7 +254,7 @@ class ProfileSidebar(QWidget):
         if not searching:
             favs = sorted((n for n, p in items.items() if p.get("favorite")), key=str.lower)
             if favs:
-                h = self._header("fav", "⭐ Обрані", "virtual")
+                h = self._header("fav", _T("⭐ Обрані"), "virtual")
                 self.tree.addTopLevelItem(h)
                 for n in favs:
                     h.addChild(self._make_item(n, items[n]))
@@ -261,7 +262,7 @@ class ProfileSidebar(QWidget):
             recent = sorted((n for n, p in items.items() if p.get("last_used")),
                             key=lambda n: -items[n]["last_used"])[:5]
             if recent:
-                h = self._header("recent", "🕘 Нещодавні", "virtual")
+                h = self._header("recent", _T("🕘 Нещодавні"), "virtual")
                 self.tree.addTopLevelItem(h)
                 for n in recent:
                     ago = self._ago(items[n]["last_used"])
@@ -292,19 +293,19 @@ class ProfileSidebar(QWidget):
         self._building = False
         total = len(self.profiles)
         online = sum(1 for n in self.profiles if self.status.get(n) == "online")
-        shown = f" • показано {len(items)}" if searching else ""
-        self.footer.setText(f"{total} профілів • онлайн {online}{shown}")
+        shown = _TF(' • показано {0}', len(items)) if searching else ""
+        self.footer.setText(_TF('{0} профілів • онлайн {1}{2}', total, online, shown))
 
     @staticmethod
     def _ago(ts):
         d = max(0, time.time() - ts)
         if d < 90:
-            return "щойно"
+            return _T("щойно")
         if d < 3600:
-            return f"{int(d // 60)} хв тому"
+            return _TF('{0} хв тому', int(d // 60))
         if d < 86400:
-            return f"{int(d // 3600)} год тому"
-        return f"{int(d // 86400)} дн тому"
+            return _TF('{0} год тому', int(d // 3600))
+        return _TF('{0} дн тому', int(d // 86400))
 
     def _all_profile_items(self):
         out = []
@@ -381,7 +382,7 @@ class ProfileSidebar(QWidget):
             self._changed()
 
     def new_group(self):
-        name, ok = QInputDialog.getText(self, "Нова група", "Назва групи:")
+        name, ok = QInputDialog.getText(self, _T("Нова група"), _T("Назва групи:"))
         name = (name or "").strip()
         if ok and name:
             extra = set(settings.get("extra_groups") or [])
@@ -390,7 +391,7 @@ class ProfileSidebar(QWidget):
             self.rebuild()
 
     def rename_group(self, group):
-        name, ok = QInputDialog.getText(self, "Перейменувати групу", "Нова назва:", text=group)
+        name, ok = QInputDialog.getText(self, _T("Перейменувати групу"), _T("Нова назва:"), text=group)
         name = (name or "").strip()
         if not ok or not name or name == group:
             return
@@ -405,8 +406,8 @@ class ProfileSidebar(QWidget):
 
     def delete_group(self, group):
         names = [n for n, p in self.profiles.items() if (p.get("group") or "") == group]
-        if QMessageBox.question(self, "Видалити групу",
-                                f"Видалити групу «{group}»?\nПрофілі ({len(names)}) НЕ видаляються — вони перейдуть у «{NO_GROUP}».",
+        if QMessageBox.question(self, _T("Видалити групу"),
+                                _TF('Видалити групу «{0}»?\nПрофілі ({1}) НЕ видаляються — вони перейдуть у «{2}».', group, len(names), NO_GROUP),
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         if names:
@@ -435,8 +436,8 @@ class ProfileSidebar(QWidget):
         return new
 
     def delete_profiles(self, names):
-        msg = (f"Видалити профіль «{names[0]}»?" if len(names) == 1 else f"Видалити {len(names)} профілів?")
-        if QMessageBox.question(self, "Видалити", msg + "\nПароль також буде видалено із системного сховища.",
+        msg = (_TF('Видалити профіль «{0}»?', names[0]) if len(names) == 1 else _TF('Видалити {0} профілів?', len(names)))
+        if QMessageBox.question(self, _T("Видалити"), msg + _T("\nПароль також буде видалено із системного сховища."),
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         profiles_io.delete(names)
@@ -460,7 +461,7 @@ class ProfileSidebar(QWidget):
 
     def move_dialog(self, names):
         groups = self._groups_for_dialog()
-        g, ok = QInputDialog.getItem(self, "Перемістити в групу", "Група (можна ввести нову):", [NO_GROUP] + groups, 0, True)
+        g, ok = QInputDialog.getItem(self, _T("Перемістити в групу"), _T("Група (можна ввести нову):"), [NO_GROUP] + groups, 0, True)
         if ok:
             g = g.strip()
             profiles_io.update_fields(names, group="" if g == NO_GROUP else g)
@@ -489,37 +490,37 @@ class ProfileSidebar(QWidget):
         if kind == "profile" and names:
             if len(names) == 1:
                 n = names[0]
-                act("🔌 Підключитись (нова вкладка)", lambda: self.open_requested.emit([n]))
-                act("✏️ Редагувати…", lambda: self.edit_profile(n))
-                act("📈 Метрики пристрою", lambda: self.metrics_requested.emit(n))
+                act(_T("🔌 Підключитись (нова вкладка)"), lambda: self.open_requested.emit([n]))
+                act(_T("✏️ Редагувати…"), lambda: self.edit_profile(n))
+                act(_T("📈 Метрики пристрою"), lambda: self.metrics_requested.emit(n))
                 menu.addSeparator()
                 fav = self.profiles.get(n, {}).get("favorite")
-                act("☆ Прибрати з обраних" if fav else "⭐ Додати в обрані", lambda: self.toggle_favorite([n]))
-                act("📄 Дублювати", lambda: self.duplicate_profiles([n]))
-                act("📁 Перемістити в групу…", lambda: self.move_dialog([n]))
+                act(_T("☆ Прибрати з обраних") if fav else _T("⭐ Додати в обрані"), lambda: self.toggle_favorite([n]))
+                act(_T("📄 Дублювати"), lambda: self.duplicate_profiles([n]))
+                act(_T("📁 Перемістити в групу…"), lambda: self.move_dialog([n]))
                 menu.addSeparator()
-                act("🗑 Видалити", lambda: self.delete_profiles([n]))
+                act(_T("🗑 Видалити"), lambda: self.delete_profiles([n]))
             else:
-                act(f"🔌 Відкрити вибрані ({len(names)}) вкладками", lambda: self.open_requested.emit(names))
-                act(f"🛠 Змінити поля у {len(names)} профілях…", lambda: self.bulk_edit(names))
-                act("📁 Перемістити в групу…", lambda: self.move_dialog(names))
-                act("⭐ Обрані: додати/прибрати", lambda: self.toggle_favorite(names))
-                act("📄 Дублювати вибрані", lambda: self.duplicate_profiles(names))
+                act(_TF('🔌 Відкрити вибрані ({0}) вкладками', len(names)), lambda: self.open_requested.emit(names))
+                act(_TF('🛠 Змінити поля у {0} профілях…', len(names)), lambda: self.bulk_edit(names))
+                act(_T("📁 Перемістити в групу…"), lambda: self.move_dialog(names))
+                act(_T("⭐ Обрані: додати/прибрати"), lambda: self.toggle_favorite(names))
+                act(_T("📄 Дублювати вибрані"), lambda: self.duplicate_profiles(names))
                 menu.addSeparator()
-                act(f"🗑 Видалити {len(names)} профілів", lambda: self.delete_profiles(names))
+                act(_TF('🗑 Видалити {0} профілів', len(names)), lambda: self.delete_profiles(names))
         elif kind == "group":
             g = item.data(0, ROLE)[1]
             members = [item.child(i).data(0, ROLE)[1] for i in range(item.childCount())]
             if members:
-                act(f"🔌 Відкрити всю групу ({len(members)}) вкладками", lambda: self.open_requested.emit(members))
-                act("🛠 Змінити поля в усій групі…", lambda: self.bulk_edit(members))
-            act("➕ Новий профіль у цій групі", lambda: self.new_profile(group="" if g == NO_GROUP else g))
+                act(_TF('🔌 Відкрити всю групу ({0}) вкладками', len(members)), lambda: self.open_requested.emit(members))
+                act(_T("🛠 Змінити поля в усій групі…"), lambda: self.bulk_edit(members))
+            act(_T("➕ Новий профіль у цій групі"), lambda: self.new_profile(group="" if g == NO_GROUP else g))
             if g != NO_GROUP:
                 menu.addSeparator()
-                act("✏️ Перейменувати групу…", lambda: self.rename_group(g))
-                act("🗑 Видалити групу", lambda: self.delete_group(g))
+                act(_T("✏️ Перейменувати групу…"), lambda: self.rename_group(g))
+                act(_T("🗑 Видалити групу"), lambda: self.delete_group(g))
         else:
-            act("➕ Новий профіль", self.new_profile)
-            act("📁 Нова група", self.new_group)
+            act(_T("➕ Новий профіль"), self.new_profile)
+            act(_T("📁 Нова група"), self.new_group)
         if not menu.isEmpty():
             menu.exec(self.tree.viewport().mapToGlobal(pos))

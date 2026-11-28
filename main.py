@@ -7,6 +7,7 @@
     firmware/      прошивка ESP32 (esptool) і STM32 (UART-загрузчик / ST-Link / DFU)
     shell/         головне вікно з навігацією і головне меню
 """
+from core.i18n import _T, _TF
 import datetime
 import faulthandler
 import os
@@ -51,8 +52,8 @@ def _excepthook(exc_type, exc, tb):
         return
     _in_dialog = True
     try:
-        box = QMessageBox(QMessageBox.Icon.Critical, "Помилка",
-                          f"{exc_type.__name__}: {exc}\n\nДеталі записано в:\n{CRASH_LOG}")
+        box = QMessageBox(QMessageBox.Icon.Critical, _T("Помилка"),
+                          _TF('{0}: {1}\n\nДеталі записано в:\n{2}', exc_type.__name__, exc, CRASH_LOG))
         box.setDetailedText(text)
         box.exec()
     finally:
@@ -109,11 +110,11 @@ def self_test():
         found = {}
         load_plugin_classes_of_type("pyocd.probe", found, object)
         if not found:
-            raise RuntimeError("плагіни програматорів не знайдено (метадані pyocd не в збірці?)")
+            raise RuntimeError(_T("плагіни програматорів не знайдено (метадані pyocd не в збірці?)"))
         return ", ".join(sorted(found))
     check("pyocd probes", pyocd_plugins)
-    check("pyocd svd", lambda: f"{len(__import__('debug.svd', fromlist=['x']).builtin_list())} файлів")
-    check("libusb", lambda: __import__("libusb_package").find_library("libusb-1.0") or "не знайдено")
+    check("pyocd svd", lambda: _TF('{0} файлів', len(__import__('debug.svd', fromlist=['x']).builtin_list())))
+    check("libusb", lambda: __import__("libusb_package").find_library("libusb-1.0") or _T("не знайдено"))
     check("bleak", lambda: __import__("bleak") and "ok")
     check("zeroconf", lambda: __import__("zeroconf").__version__)
     check("paho-mqtt", lambda: __import__("paho.mqtt").mqtt.__version__)
@@ -131,6 +132,16 @@ def self_test():
     return 0 if all(ok for _, ok, _ in checks) else 1
 
 
+def _install_qt_translator(app):
+    """Стандартні кнопки Qt (Yes/No/Cancel у QMessageBox, діалоги файлів) — мовою інтерфейсу."""
+    from PyQt6.QtCore import QLibraryInfo, QTranslator
+    from core import i18n
+    tr = QTranslator(app)
+    if tr.load(f"qtbase_{i18n.LANG}", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(tr)
+        app._qt_translator = tr
+
+
 def main():
     if "--self-test" in sys.argv:
         sys.exit(self_test())
@@ -141,6 +152,7 @@ def main():
     app.setDesktopFileName("dev-toolkit")          # = packaging/linux/dev-toolkit.desktop (іконка в панелі)
     # Іконку ставимо ДО створення вікна — тоді вона одразу є в панелі задач
     app.setWindowIcon(make_icon())
+    _install_qt_translator(app)
     setup_app_theme(app)
 
     from shell.window import ShellWindow   # імпорт після QApplication (віджети створюються при імпорті налаштувань)

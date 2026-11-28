@@ -1,4 +1,5 @@
 """Вкладка «Протокол» Serial-монітора: вибір протоколу, панель візуалізації, інспектор повідомлень, журнал."""
+from core.i18n import _T, _TF
 import csv
 import time
 from collections import deque
@@ -39,42 +40,42 @@ class ProtocolPage(QWidget):
         lay.setContentsMargins(0, 6, 0, 0)
         lay.setSpacing(8)
         top = QHBoxLayout()
-        top.addWidget(QLabel("Протокол:"))
+        top.addWidget(QLabel(_T("Протокол:")))
         self.combo = ComboBox()
         self.combo.setMinimumWidth(320)
         self._fill_combo()
         self.combo.currentIndexChanged.connect(self._on_proto)
         top.addWidget(self.combo)
-        b = PushButton("🛠 Власні…")
-        b.setToolTip("Описати свій бінарний або текстовий протокол: sync, довжина, тип, поля, CRC")
+        b = PushButton(_T("🛠 Власні…"))
+        b.setToolTip(_T("Описати свій бінарний або текстовий протокол: sync, довжина, тип, поля, CRC"))
         b.clicked.connect(self._edit_custom)
         top.addWidget(b)
-        self.chk_poll = CheckBox("🔁 Опитування")
-        self.chk_poll.setToolTip("Протокол «запит-відповідь» (MSP): періодично надсилати запити телеметрії")
+        self.chk_poll = CheckBox(_T("🔁 Опитування"))
+        self.chk_poll.setToolTip(_T("Протокол «запит-відповідь» (MSP): періодично надсилати запити телеметрії"))
         self.chk_poll.toggled.connect(self._toggle_poll)
         self.chk_poll.setVisible(False)
         top.addWidget(self.chk_poll)
-        self.btn_port = PushButton("⚙ Налаштувати порт")
-        self.btn_port.setToolTip("Виставити рекомендовану швидкість/парність/стоп-біти й перепідключитись")
+        self.btn_port = PushButton(_T("⚙ Налаштувати порт"))
+        self.btn_port.setToolTip(_T("Виставити рекомендовану швидкість/парність/стоп-біти й перепідключитись"))
         self.btn_port.clicked.connect(self._apply_port)
         top.addWidget(self.btn_port)
-        self.btn_pause = PushButton("⏸ Пауза")
+        self.btn_pause = PushButton(_T("⏸ Пауза"))
         self.btn_pause.setCheckable(True)
         self.btn_pause.toggled.connect(self._pause)
         top.addWidget(self.btn_pause)
-        b = PushButton("🧹 Скинути")
+        b = PushButton(_T("🧹 Скинути"))
         b.clicked.connect(self.reset)
         top.addWidget(b)
-        b = PushButton("📂 Декодувати файл…")
-        b.setToolTip("Розібрати збережений бінарний запис (лог Serial-монітора в режимі «сирі байти», .bin, .ubx, .tlog…)")
+        b = PushButton(_T("📂 Декодувати файл…"))
+        b.setToolTip(_T("Розібрати збережений бінарний запис (лог Serial-монітора в режимі «сирі байти», .bin, .ubx, .tlog…)"))
         b.clicked.connect(self._open_file)
         top.addWidget(b)
         b = PushButton("💾 CSV")
-        b.setToolTip("Зберегти журнал розібраних повідомлень")
+        b.setToolTip(_T("Зберегти журнал розібраних повідомлень"))
         b.clicked.connect(self._export_csv)
         top.addWidget(b)
         top.addStretch(1)
-        self.chip = Chip("вимкнено", "dim")
+        self.chip = Chip(_T("вимкнено"), "dim")
         top.addWidget(self.chip)
         lay.addLayout(top)
         self.hint = QLabel("")
@@ -85,7 +86,7 @@ class ProtocolPage(QWidget):
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.stack = QStackedWidget()
-        empty = QLabel("Оберіть протокол угорі — дані з порту будуть розібрані й показані тут.\n\n"
+        empty = QLabel(_T("Оберіть протокол угорі — дані з порту будуть розібрані й показані тут.\n\n"
                        "• NMEA / GNSS — GPS-модулі: координати, супутники, точність, трек\n"
                        "• CRSF — ExpressLRS / Crossfire: канали, стіки, якість зв'язку, телеметрія\n"
                        "• MAVLink — ArduPilot / PX4: режим, орієнтація, батарея, GPS, повідомлення\n"
@@ -95,7 +96,7 @@ class ProtocolPage(QWidget):
                        "• Modbus RTU — аналізатор шини RS-485: транзакції й карта регістрів\n"
                        "• CAN (SLCAN) — кадри шини через CANable/USBtin: ID, частоти, зміни байтів\n"
                        "• 🛠 Власні — опишіть формат свого пакета, і він розбиратиметься так само\n\n"
-                       "Термінал і графік продовжують працювати паралельно.")
+                       "Термінал і графік продовжують працювати паралельно."))
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty.setStyleSheet("color: gray;")
         self.stack.addWidget(empty)
@@ -104,9 +105,9 @@ class ProtocolPage(QWidget):
         for v in self.views.values():
             self.stack.addWidget(v)
             v.send.connect(self.send_bytes)
-        self.tabs.addTab(self.stack, "📊 Панель")
-        self.tabs.addTab(self._build_inspector(), "🔎 Повідомлення")
-        self.tabs.addTab(self._build_log(), "📜 Журнал")
+        self.tabs.addTab(self.stack, _T("📊 Панель"))
+        self.tabs.addTab(self._build_inspector(), _T("🔎 Повідомлення"))
+        self.tabs.addTab(self._build_log(), _T("📜 Журнал"))
         lay.addWidget(self.tabs, 1)
 
         self._timer = QTimer(self)
@@ -130,7 +131,7 @@ class ProtocolPage(QWidget):
     def _build_inspector(self):
         w = QSplitter(Qt.Orientation.Horizontal)
         self.types = QTableWidget(0, 4)
-        self.types.setHorizontalHeaderLabels(["Тип", "К-сть", "Гц", "Останнє"])
+        self.types.setHorizontalHeaderLabels([_T("Тип"), _T("К-сть"), _T("Гц"), _T("Останнє")])
         self.types.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.types.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.types.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -142,12 +143,12 @@ class ProtocolPage(QWidget):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        self.fields_title = QLabel("Оберіть тип повідомлення зліва")
+        self.fields_title = QLabel(_T("Оберіть тип повідомлення зліва"))
         self.fields_title.setStyleSheet("font-weight: 600;")
         rl.addWidget(self.fields_title)
         self.fields = QTreeWidget()
-        self.fields.setHeaderLabels(["Поле", "Значення"])
-        self.fields.setToolTip("Галочка біля числового поля — показувати його на вкладці «📈 Графік»")
+        self.fields.setHeaderLabels([_T("Поле"), _T("Значення")])
+        self.fields.setToolTip(_T("Галочка біля числового поля — показувати його на вкладці «📈 Графік»"))
         self.fields.itemChanged.connect(self._on_field_check)
         self.fields.setColumnWidth(0, 220)
         self.fields.setFont(mono_font(9.5))
@@ -168,15 +169,15 @@ class ProtocolPage(QWidget):
         l.setContentsMargins(0, 4, 0, 0)
         r = QHBoxLayout()
         self.log_filter = LineEdit()
-        self.log_filter.setPlaceholderText("Фільтр: тип або текст (наприклад GGA, STATUSTEXT, slave 3)…")
+        self.log_filter.setPlaceholderText(_T("Фільтр: тип або текст (наприклад GGA, STATUSTEXT, slave 3)…"))
         self.log_filter.textChanged.connect(self._rerender_log)
         r.addWidget(self.log_filter, 1)
-        self.chk_skip_fast = CheckBox("Приховати часті (>20 Гц)")
+        self.chk_skip_fast = CheckBox(_T("Приховати часті (>20 Гц)"))
         self.chk_skip_fast.setChecked(True)
-        self.chk_skip_fast.setToolTip("Канали RC і орієнтація приходять сотні разів за секунду й засмічують журнал")
+        self.chk_skip_fast.setToolTip(_T("Канали RC і орієнтація приходять сотні разів за секунду й засмічують журнал"))
         self.chk_skip_fast.toggled.connect(self._rerender_log)
         r.addWidget(self.chk_skip_fast)
-        self.chk_hex = CheckBox("HEX кадру")
+        self.chk_hex = CheckBox(_T("HEX кадру"))
         self.chk_hex.toggled.connect(self._rerender_log)
         r.addWidget(self.chk_hex)
         l.addLayout(r)
@@ -192,7 +193,7 @@ class ProtocolPage(QWidget):
     def _fill_combo(self, select=None):
         self.combo.blockSignals(True)
         self.combo.clear()
-        self.combo.addItem("— вимкнено —", userData=None)
+        self.combo.addItem(_T("— вимкнено —"), userData=None)
         for c in PROTOCOLS:
             self.combo.addItem(c.title, userData=c.key)
         for sp in settings.get("serial_custom_protocols") or []:
@@ -223,7 +224,7 @@ class ProtocolPage(QWidget):
         if dec is None:
             self.stack.setCurrentIndex(0)
             self.hint.setText("")
-            self.chip.set("вимкнено", "dim")
+            self.chip.set(_T("вимкнено"), "dim")
             self.btn_port.setEnabled(False)
             self.chk_poll.setVisible(False)
             settings.put(serial_protocol="")
@@ -232,7 +233,7 @@ class ProtocolPage(QWidget):
         settings.put(serial_protocol=key)
         p = dec.port
         self.btn_port.setEnabled(bool(p))
-        self.btn_port.setText(f"⚙ Порт: {p['baud']} {PARITY_NAME.get(p['parity'], '8N')}{p['stop']}" if p else "⚙ Порт")
+        self.btn_port.setText(_TF('⚙ Порт: {0} {1}{2}', p['baud'], PARITY_NAME.get(p['parity'], '8N'), p['stop']) if p else _T("⚙ Порт"))
         self.hint.setText("ℹ️ " + dec.hint)
         self.chk_poll.setVisible(hasattr(dec, "poll"))
         if self.chk_poll.isChecked() and hasattr(dec, "poll"):
@@ -240,7 +241,7 @@ class ProtocolPage(QWidget):
         view = self.views[dec.view]
         view.set_decoder(dec)
         self.stack.setCurrentWidget(view)
-        self.chip.set("очікування даних…", "warn")
+        self.chip.set(_T("очікування даних…"), "warn")
 
     def _toggle_poll(self, on):
         if on and self.dec is not None and hasattr(self.dec, "poll"):
@@ -274,7 +275,7 @@ class ProtocolPage(QWidget):
 
     def _pause(self, on):
         self.paused = on
-        self.btn_pause.setText("▶ Продовжити" if on else "⏸ Пауза")
+        self.btn_pause.setText(_T("▶ Продовжити") if on else _T("⏸ Пауза"))
 
     def reset(self):
         if self.dec:
@@ -300,7 +301,7 @@ class ProtocolPage(QWidget):
             self.dec.buf.clear()
             self.dec.bad += 1
             msgs = []
-            self.hint.setText(f"⚠️ Помилка декодера: {type(e).__name__}: {e}")
+            self.hint.setText(_TF('⚠️ Помилка декодера: {0}: {1}', type(e).__name__, e))
         if msgs:
             self.log.extend(msgs)
             self._dirty_types = self._dirty_log = True
@@ -349,14 +350,14 @@ class ProtocolPage(QWidget):
         d = self.dec
         rate = d.rate()
         if d.ok == 0 and d.bad == 0:
-            self.chip.set("очікування даних…" if not d.last_rx else f"дані йдуть, кадрів не знайдено ({d.skipped} Б)", "warn")
+            self.chip.set(_T("очікування даних…") if not d.last_rx else _TF('дані йдуть, кадрів не знайдено ({0} Б)', d.skipped), "warn")
         else:
             kind = "ok" if rate > 0 else "warn"
             err = f" · CRC ✗ {d.bad}" if d.bad else ""
             if self._file_mode:
-                self.chip.set(f"📂 файл: ✓ {d.ok} кадрів{err}", "ok" if not d.bad or d.ok > d.bad * 20 else "warn")
+                self.chip.set(_TF('📂 файл: ✓ {0} кадрів{1}', d.ok, err), "ok" if not d.bad or d.ok > d.bad * 20 else "warn")
             else:
-                self.chip.set(f"✓ {d.ok} кадрів · {rate:.0f}/с{err}", kind if not d.bad or d.ok > d.bad * 20 else "warn")
+                self.chip.set(_TF('✓ {0} кадрів · {1:.0f}/с{2}', d.ok, rate, err), kind if not d.bad or d.ok > d.bad * 20 else "warn")
         if not self.isVisible():
             return
         tab = self.tabs.currentIndex()
@@ -403,7 +404,7 @@ class ProtocolPage(QWidget):
         if not st or not st.last:
             return
         m = st.last
-        self.fields_title.setText(f"{n}   ·   {time.strftime('%H:%M:%S', time.localtime(m.ts))}" + (f"   ·   від {m.src}" if m.src else ""))
+        self.fields_title.setText(f"{n}   ·   {time.strftime('%H:%M:%S', time.localtime(m.ts))}" + (_TF('   ·   від {0}', m.src) if m.src else ""))
         expanded = {self.fields.topLevelItem(i).text(0) for i in range(self.fields.topLevelItemCount())
                     if self.fields.topLevelItem(i).isExpanded()}
         self._filling = True
@@ -442,7 +443,7 @@ class ProtocolPage(QWidget):
             self.fields.addTopLevelItem(it)
         self._filling = False
         raw = m.raw
-        self.raw.setText(f"Кадр {len(raw)} Б: " + raw[:96].hex(" ").upper() + (" …" if len(raw) > 96 else ""))
+        self.raw.setText(_TF('Кадр {0} Б: ', len(raw)) + raw[:96].hex(" ").upper() + (" …" if len(raw) > 96 else ""))
 
     def _checkable(self, it, key, v):
         if isinstance(v, (int, float)):
@@ -489,9 +490,9 @@ class ProtocolPage(QWidget):
     # ------------------------------ файли ------------------------------
     def _open_file(self):
         if not self.dec:
-            QMessageBox.information(self, "Протокол", "Спершу оберіть протокол.")
+            QMessageBox.information(self, _T("Протокол"), _T("Спершу оберіть протокол."))
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Бінарний запис", "", "Усі файли (*)")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Бінарний запис"), "", _T("Усі файли (*)"))
         if not path:
             return
         self.decode_file(path)
@@ -515,14 +516,13 @@ class ProtocolPage(QWidget):
         self._file_mode = True
         self.paused = was
         self._dirty_types = self._dirty_log = True
-        self.hint.setText(f"📂 {path}: розібрано {self.dec.ok} кадрів, помилок CRC {self.dec.bad}, "
-                          f"пропущено {self.dec.skipped} байт за {time.time() - t0:.1f} с")
+        self.hint.setText(_TF('📂 {0}: розібрано {1} кадрів, помилок CRC {2}, пропущено {3} байт за {4:.1f} с', path, self.dec.ok, self.dec.bad, self.dec.skipped, time.time() - t0))
 
     def _export_csv(self):
         if not self.log:
-            QMessageBox.information(self, "CSV", "Журнал порожній.")
+            QMessageBox.information(self, "CSV", _T("Журнал порожній."))
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти журнал", f"{self.dec.key}_{time.strftime('%Y%m%d_%H%M%S')}.csv",
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти журнал"), f"{self.dec.key}_{time.strftime('%Y%m%d_%H%M%S')}.csv",
                                               "CSV (*.csv)")
         if not path:
             return
@@ -533,7 +533,7 @@ class ProtocolPage(QWidget):
                 w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m.ts)) + f".{int(m.ts * 1000) % 1000:03d}",
                             m.type, m.src, int(m.ok), m.summary,
                             "; ".join(f"{k}={v}" for k, v in m.fields.items()), m.raw.hex()])
-        QMessageBox.information(self, "CSV", f"Збережено {len(self.log)} повідомлень.")
+        QMessageBox.information(self, "CSV", _TF('Збережено {0} повідомлень.', len(self.log)))
 
     def shutdown(self):
         self._poll_timer.stop()

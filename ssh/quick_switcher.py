@@ -1,4 +1,5 @@
 """Швидкий перехід (Ctrl+K): пошук профілів і дій — Enter виконує вибране."""
+from core.i18n import _T
 from PyQt6.QtCore import Qt, QEvent
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QListWidget, QListWidgetItem, QLabel
@@ -38,7 +39,7 @@ class QuickSwitcher(QDialog):
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(8)
         self.input = LineEdit()
-        self.input.setPlaceholderText("Назва, IP, #тег — або дія: «метрики», «перезапустити», «логи», «обрані»…")
+        self.input.setPlaceholderText(_T("Назва, IP, #тег — або дія: «метрики», «перезапустити», «логи», «обрані»…"))
         self.input.textChanged.connect(self._refresh)
         self.input.installEventFilter(self)
         lay.addWidget(self.input)
@@ -46,7 +47,7 @@ class QuickSwitcher(QDialog):
         self.list.itemActivated.connect(lambda *_: self._run())
         self.list.itemClicked.connect(lambda *_: self._run())
         lay.addWidget(self.list, 1)
-        hint = QLabel("↑↓ вибір • Enter виконати • Esc закрити")
+        hint = QLabel(_T("↑↓ вибір • Enter виконати • Esc закрити"))
         hint.setStyleSheet("color:#7d8590;font-size:11px;")
         lay.addWidget(hint)
         self._shown = []

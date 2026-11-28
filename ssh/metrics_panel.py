@@ -1,6 +1,7 @@
 """Вкладка «Метрики»: огляд усіх пристроїв (таблиця з оцінкою стану) і детальний перегляд пристрою
 (плитки-показники, висновки, графіки температури / RAM / навантаження / пінгу / диска, живлення, події).
 Звіти по кількох пристроях — у PDF / Excel (див. metrics_export.py)."""
+from core.i18n import _T, _TF
 import json
 import time
 
@@ -17,8 +18,8 @@ from core.charts import LineChart, FlagTimeline
 from . import metrics_report as mr
 from . import power_status
 
-RANGES = [("1 година", 3600), ("6 годин", 6 * 3600), ("24 години", 24 * 3600), ("3 доби", 3 * 86400),
-          ("7 днів", 7 * 86400), ("30 днів", 30 * 86400), ("Уся історія", -1), ("Свій період…", 0)]
+RANGES = [(_T("1 година"), 3600), (_T("6 годин"), 6 * 3600), (_T("24 години"), 24 * 3600), (_T("3 доби"), 3 * 86400),
+          (_T("7 днів"), 7 * 86400), (_T("30 днів"), 30 * 86400), (_T("Уся історія"), -1), (_T("Свій період…"), 0)]
 RETENTION = [7, 14, 30, 90, 180]
 LEVEL_COLOR = {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171"}
 
@@ -77,9 +78,9 @@ class MetricsPanel(QWidget):
         # ---------------- верхня панель ----------------
         top = QHBoxLayout()
         top.setSpacing(8)
-        top.addWidget(SubtitleLabel("📈 Метрики"))
+        top.addWidget(SubtitleLabel(_T("📈 Метрики")))
         top.addSpacing(8)
-        top.addWidget(BodyLabel("Період:"))
+        top.addWidget(BodyLabel(_T("Період:")))
         self.range_combo = ComboBox()
         self.range_combo.addItems([r[0] for r in RANGES])
         self.range_combo.setCurrentIndex(2)
@@ -88,35 +89,35 @@ class MetricsPanel(QWidget):
         now = time.time()
         self.from_edit = self._dt(now - 86400)
         self.to_edit = self._dt(now)
-        self.lbl_from, self.lbl_to = BodyLabel("з"), BodyLabel("по")
+        self.lbl_from, self.lbl_to = BodyLabel(_T("з")), BodyLabel(_T("по"))
         for w in (self.lbl_from, self.from_edit, self.lbl_to, self.to_edit):
             top.addWidget(w)
             w.setVisible(False)
         self.from_edit.dateTimeChanged.connect(lambda *_: self._debounce.start())
         self.to_edit.dateTimeChanged.connect(lambda *_: self._debounce.start())
         btn = PushButton("🔄")
-        btn.setToolTip("Оновити")
+        btn.setToolTip(_T("Оновити"))
         btn.clicked.connect(self.refresh_all)
         top.addWidget(btn)
         top.addStretch()
-        self.btn_report = PrimaryPushButton("📄 Звіт PDF / Excel…")
-        self.btn_report.setToolTip("Зведений документ по кількох пристроях: статистика, оцінка, графіки, події")
+        self.btn_report = PrimaryPushButton(_T("📄 Звіт PDF / Excel…"))
+        self.btn_report.setToolTip(_T("Зведений документ по кількох пристроях: статистика, оцінка, графіки, події"))
         self.btn_report.clicked.connect(self.open_report)
         top.addWidget(self.btn_report)
-        top.addWidget(BodyLabel("Зберігати:"))
+        top.addWidget(BodyLabel(_T("Зберігати:")))
         self.retention = ComboBox()
-        self.retention.addItems([f"{d} днів" for d in RETENTION])
+        self.retention.addItems([_TF('{0} днів', d) for d in RETENTION])
         cur = int(settings.get("metrics_retention_days") or 30)
         self.retention.setCurrentIndex(RETENTION.index(cur) if cur in RETENTION else 2)
-        self.retention.setToolTip("Скільки днів зберігати історію вимірювань (довше — більше даних для звітів)")
+        self.retention.setToolTip(_T("Скільки днів зберігати історію вимірювань (довше — більше даних для звітів)"))
         self.retention.currentIndexChanged.connect(self._on_retention)
         top.addWidget(self.retention)
         root.addLayout(top)
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_overview(), "📊 Огляд усіх пристроїв")
-        self.tabs.addTab(self._build_device(), "📈 Пристрій")
+        self.tabs.addTab(self._build_overview(), _T("📊 Огляд усіх пристроїв"))
+        self.tabs.addTab(self._build_device(), _T("📈 Пристрій"))
         self.tabs.currentChanged.connect(lambda _: self.refresh_all())
         root.addWidget(self.tabs, 1)
 
@@ -146,9 +147,9 @@ class MetricsPanel(QWidget):
         self.ov_summary = BodyLabel("")
         lay.addWidget(self.ov_summary)
         self.ov = QTableWidget(0, 13)
-        self.ov.setHorizontalHeaderLabels(["Пристрій", "Група", "Оцінка", "Доступність", "Простій", "Темп. макс",
-                                           "RAM сер.", "Load макс", "Пінг p95", "Диск", "Недост. напруга",
-                                           "Вимірювань", "Останнє вимірювання"])
+        self.ov.setHorizontalHeaderLabels([_T("Пристрій"), _T("Група"), _T("Оцінка"), _T("Доступність"), _T("Простій"), _T("Темп. макс"),
+                                           _T("RAM сер."), _T("Load макс"), _T("Пінг p95"), _T("Диск"), _T("Недост. напруга"),
+                                           _T("Вимірювань"), _T("Останнє вимірювання")])
         self.ov.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.ov.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.ov.setSortingEnabled(True)
@@ -156,14 +157,14 @@ class MetricsPanel(QWidget):
         self.ov.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.ov.horizontalHeader().setStretchLastSection(True)
         self.ov.cellDoubleClicked.connect(self._ov_open)
-        self.ov.setToolTip("Подвійний клік — детальні графіки пристрою. Клік по заголовку — сортування.")
+        self.ov.setToolTip(_T("Подвійний клік — детальні графіки пристрою. Клік по заголовку — сортування."))
         lay.addWidget(self.ov, 1)
         r = QHBoxLayout()
-        b = PushButton("📄 Звіт по виділених…")
+        b = PushButton(_T("📄 Звіт по виділених…"))
         b.clicked.connect(lambda: self.open_report(self._ov_selected()))
         r.addWidget(b)
-        hint = CaptionLabel("Оцінка: зелений — норма, жовтий — увага, червоний — проблема. Наведіть на оцінку, щоб "
-                            "побачити причини.")
+        hint = CaptionLabel(_T("Оцінка: зелений — норма, жовтий — увага, червоний — проблема. Наведіть на оцінку, щоб "
+                            "побачити причини."))
         hint.setStyleSheet("color: gray;")
         r.addWidget(hint, 1)
         lay.addLayout(r)
@@ -199,7 +200,7 @@ class MetricsPanel(QWidget):
                 (_NumItem(mr.fmt_v(g("temp", "max"), 1, "°C"), g("temp", "max")), mr.level("temp", g("temp", "max"))),
                 (_NumItem(mr.fmt_v(g("mem", "avg"), 0, "%"), g("mem", "avg")), mr.level("mem", g("mem", "avg"))),
                 (_NumItem(mr.fmt_v(g("load", "max"), 2), g("load", "max")), None),
-                (_NumItem(mr.fmt_v(g("ping", "p95"), 0, "мс"), g("ping", "p95")), mr.level("ping", g("ping", "p95"))),
+                (_NumItem(mr.fmt_v(g("ping", "p95"), 0, _T("мс")), g("ping", "p95")), mr.level("ping", g("ping", "p95"))),
                 (_NumItem(mr.fmt_v(g("disk", "last"), 0, "%"), g("disk", "last")), mr.level("disk", g("disk", "last"))),
                 (_NumItem("—" if st["undervolt_pct"] is None else f"{st['undervolt_pct']:.1f}%", st["undervolt_pct"]),
                  mr.level("undervolt_pct", st["undervolt_pct"])),
@@ -216,11 +217,11 @@ class MetricsPanel(QWidget):
                     it.setFont(f)
                 self.ov.setItem(r, c, it)
         self.ov.setSortingEnabled(True)
-        parts = [f"Пристроїв: {len(names)}"]
-        for k, label in (("ok", "🟢 норма"), ("warn", "🟡 увага"), ("bad", "🔴 проблема"), ("nodata", "⚪ без даних")):
+        parts = [_TF('Пристроїв: {0}', len(names))]
+        for k, label in (("ok", _T("🟢 норма")), ("warn", _T("🟡 увага")), ("bad", _T("🔴 проблема")), ("nodata", _T("⚪ без даних"))):
             if counts[k]:
                 parts.append(f"{label}: {counts[k]}")
-        self.ov_summary.setText("   ·   ".join(parts) + f"   ·   період {mr.fmt_period(t0, t1)}")
+        self.ov_summary.setText("   ·   ".join(parts) + _TF('   ·   період {0}', mr.fmt_period(t0, t1)))
 
     # ================================ пристрій ================================
     def _build_device(self):
@@ -228,19 +229,19 @@ class MetricsPanel(QWidget):
         outer = QVBoxLayout(w)
         outer.setContentsMargins(0, 8, 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(BodyLabel("Пристрій:"))
+        bar.addWidget(BodyLabel(_T("Пристрій:")))
         self.device_combo = ComboBox()
         self.device_combo.setMinimumWidth(240)
         self.device_combo.currentIndexChanged.connect(self.refresh)
         bar.addWidget(self.device_combo)
         btn_csv = PushButton("📥 CSV")
-        btn_csv.setToolTip("Сирі вимірювання пристрою за період у CSV")
+        btn_csv.setToolTip(_T("Сирі вимірювання пристрою за період у CSV"))
         btn_csv.clicked.connect(self.export_csv)
         bar.addWidget(btn_csv)
-        btn_rep = PushButton("📄 Звіт по пристрою")
+        btn_rep = PushButton(_T("📄 Звіт по пристрою"))
         btn_rep.clicked.connect(lambda: self.open_report([self.device_combo.currentText()]))
         bar.addWidget(btn_rep)
-        btn_clear = PushButton("🗑 Очистити історію")
+        btn_clear = PushButton(_T("🗑 Очистити історію"))
         btn_clear.clicked.connect(self.clear_history)
         bar.addWidget(btn_clear)
         bar.addStretch()
@@ -263,8 +264,8 @@ class MetricsPanel(QWidget):
         grid = QGridLayout()
         grid.setSpacing(8)
         self.kpi = {}
-        for i, (k, t) in enumerate((("verdict", "Оцінка"), ("avail", "Доступність"), ("temp", "Температура"),
-                                    ("mem", "RAM"), ("load", "Навантаження"), ("ping", "Пінг"), ("samples", "Дані"))):
+        for i, (k, t) in enumerate((("verdict", _T("Оцінка")), ("avail", _T("Доступність")), ("temp", _T("Температура")),
+                                    ("mem", "RAM"), ("load", _T("Навантаження")), ("ping", _T("Пінг")), ("samples", _T("Дані")))):
             tile = KpiTile(t)
             self.kpi[k] = tile
             grid.addWidget(tile, 0, i)
@@ -278,7 +279,7 @@ class MetricsPanel(QWidget):
         pl = QVBoxLayout(self.power_card)
         pl.setContentsMargins(16, 12, 16, 12)
         pl.setSpacing(6)
-        pl.addWidget(SubtitleLabel("⚡ Живлення та охолодження"))
+        pl.addWidget(SubtitleLabel(_T("⚡ Живлення та охолодження")))
         self.power_verdict = BodyLabel("")
         self.power_verdict.setWordWrap(True)
         pl.addWidget(self.power_verdict)
@@ -292,12 +293,12 @@ class MetricsPanel(QWidget):
         pl.addWidget(self.power_stats)
 
         # ---------------- графіки ----------------
-        self.ch_temp = LineChart("Температура CPU", " °C", "#f97316",
+        self.ch_temp = LineChart(_T("Температура CPU"), " °C", "#f97316",
                                  thresholds=[(70, "#facc15", "70°"), (80, "#ef4444", "80°")], agg="max")
         self.ch_mem = LineChart("RAM", " %", "#38bdf8", y_min=0, y_max=100, thresholds=[(90, "#ef4444", "90%")], decimals=0)
-        self.ch_load = LineChart("Навантаження CPU (load average 1 хв)", "", "#a78bfa", y_min=0, agg="max", decimals=2)
-        self.ch_ping = LineChart("Пінг", " ms", "#4ade80", y_min=0, agg="max", decimals=0)
-        self.ch_disk = LineChart("Диск /", " %", "#f472b6", y_min=0, y_max=100, thresholds=[(90, "#ef4444", "90%")],
+        self.ch_load = LineChart(_T("Навантаження CPU (load average 1 хв)"), "", "#a78bfa", y_min=0, agg="max", decimals=2)
+        self.ch_ping = LineChart(_T("Пінг"), " ms", "#4ade80", y_min=0, agg="max", decimals=0)
+        self.ch_disk = LineChart(_T("Диск /"), " %", "#f472b6", y_min=0, y_max=100, thresholds=[(90, "#ef4444", "90%")],
                                  decimals=0, min_height=140)
         # два стовпці графіків — компактніше і зручніше порівнювати
         cg = QGridLayout()
@@ -308,10 +309,10 @@ class MetricsPanel(QWidget):
         cg.addWidget(self._card(self.ch_ping), 1, 1)
         cg.addWidget(self._card(self.ch_disk), 2, 0)
         self.timeline = FlagTimeline([
-            ("Недостатня напруга", "#ef4444", 0),
-            ("Тротлінг", "#fb923c", 2),
-            ("Обмеження частоти", "#facc15", 1),
-            ("М'яке обмеж. темп.", "#a855f7", 3),
+            (_T("Недостатня напруга"), "#ef4444", 0),
+            (_T("Тротлінг"), "#fb923c", 2),
+            (_T("Обмеження частоти"), "#facc15", 1),
+            (_T("М'яке обмеж. темп."), "#a855f7", 3),
         ])
         cg.addWidget(self._card(self.timeline), 2, 1)
         lay.addLayout(cg)
@@ -320,7 +321,7 @@ class MetricsPanel(QWidget):
         ev_card = CardWidget()
         el = QVBoxLayout(ev_card)
         el.setContentsMargins(16, 10, 16, 10)
-        el.addWidget(SubtitleLabel("🔔 Події пристрою"))
+        el.addWidget(SubtitleLabel(_T("🔔 Події пристрою")))
         self.events = QListWidget()
         self.events.setMinimumHeight(150)
         el.addWidget(self.events)
@@ -430,30 +431,30 @@ class MetricsPanel(QWidget):
         self._update_power(dev, rows)
         self._update_events(dev, t0, t1)
         n_off = sum(1 for r in rows if not r["online"])
-        self.info.setText(f"{len(rows)} вимірювань" + (f" • offline: {n_off}" if n_off else ""))
+        self.info.setText(_TF('{0} вимірювань', len(rows)) + (f" • offline: {n_off}" if n_off else ""))
 
     def _update_kpi(self, st):
         v = st["verdict"]
         self.kpi["verdict"].set(mr.VERDICT_TEXT[v], "", {"ok": "ok", "warn": "warn", "bad": "bad"}.get(v))
         av = st["availability"]
         self.kpi["avail"].set(mr.fmt_v(av, 2, "%"),
-                              f"{st['offline_episodes']} відкл. · простій {mr.fmt_duration(st['downtime'])}"
-                              if st["offline_episodes"] else "без відключень", mr.level("availability", av))
+                              _TF('{0} відкл. · простій {1}', st['offline_episodes'], mr.fmt_duration(st['downtime']))
+                              if st["offline_episodes"] else _T("без відключень"), mr.level("availability", av))
         g = lambda k, f: (st.get(k) or {}).get(f)
         self.kpi["temp"].set(mr.fmt_v(g("temp", "last"), 1, "°C"),
-                             f"макс {mr.fmt_v(g('temp', 'max'), 1, '°C')} · сер {mr.fmt_v(g('temp', 'avg'), 1, '°C')}",
+                             _TF('макс {0} · сер {1}', mr.fmt_v(g('temp', 'max'), 1, '°C'), mr.fmt_v(g('temp', 'avg'), 1, '°C')),
                              mr.level("temp", g("temp", "last")))
         self.kpi["mem"].set(mr.fmt_v(g("mem", "last"), 0, "%"),
-                            f"макс {mr.fmt_v(g('mem', 'max'), 0, '%')} · сер {mr.fmt_v(g('mem', 'avg'), 0, '%')}",
+                            _TF('макс {0} · сер {1}', mr.fmt_v(g('mem', 'max'), 0, '%'), mr.fmt_v(g('mem', 'avg'), 0, '%')),
                             mr.level("mem", g("mem", "last")))
         self.kpi["load"].set(mr.fmt_v(g("load", "last"), 2),
-                             f"макс {mr.fmt_v(g('load', 'max'), 2)} · сер {mr.fmt_v(g('load', 'avg'), 2)}")
-        self.kpi["ping"].set(mr.fmt_v(g("ping", "last"), 0, "мс"),
-                             f"p95 {mr.fmt_v(g('ping', 'p95'), 0, 'мс')} · сер {mr.fmt_v(g('ping', 'avg'), 0, 'мс')}",
+                             _TF('макс {0} · сер {1}', mr.fmt_v(g('load', 'max'), 2), mr.fmt_v(g('load', 'avg'), 2)))
+        self.kpi["ping"].set(mr.fmt_v(g("ping", "last"), 0, _T("мс")),
+                             _TF('p95 {0} · сер {1}', mr.fmt_v(g('ping', 'p95'), 0, _T('мс')), mr.fmt_v(g('ping', 'avg'), 0, _T('мс'))),
                              mr.level("ping", g("ping", "p95")))
         self.kpi["samples"].set(str(st["samples"]),
-                                f"покриття {mr.fmt_v(st['coverage'], 0, '%')}" +
-                                (f" · крок ~{mr.fmt_duration(st['interval'])}" if st.get("interval") else ""))
+                                _TF('покриття {0}', mr.fmt_v(st['coverage'], 0, '%')) +
+                                (_TF(' · крок ~{0}', mr.fmt_duration(st['interval'])) if st.get("interval") else ""))
         col = {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171"}.get(v, "#9ca3af")
         self.reasons.setText("".join(f"<div style='color:{col}'>• {r}</div>" for r in st["reasons"]))
 
@@ -465,8 +466,8 @@ class MetricsPanel(QWidget):
         thr_rows = [r for r in rows if r["throttled"] is not None]
         latest = self.store.latest(dev, "throttled")
         if latest is None:
-            self.power_verdict.setText("ℹ️ Даних про живлення ще немає. Потрібна Raspberry Pi OS із `vcgencmd`; дані "
-                                       "з'являються після опитування пристрою (вкладка «Стан груп»).")
+            self.power_verdict.setText(_T("ℹ️ Даних про живлення ще немає. Потрібна Raspberry Pi OS із `vcgencmd`; дані "
+                                       "з'являються після опитування пристрою (вкладка «Стан груп»)."))
             self.power_verdict.setStyleSheet("")
             self.power_stats.setText("")
             return
@@ -474,17 +475,17 @@ class MetricsPanel(QWidget):
         age = int(time.time() - latest[0])
         d = power_status.decode(v)
         if d["undervolt"]:
-            verdict, col = "⚡ Недостатня напруга ЗАРАЗ! Перевірте блок живлення (5 В / 3 А) і якість кабелю.", "#f87171"
+            verdict, col = _T("⚡ Недостатня напруга ЗАРАЗ! Перевірте блок живлення (5 В / 3 А) і якість кабелю."), "#f87171"
         elif d["throttled"]:
-            verdict, col = "🔥 Процесор знижує частоту (тротлінг/перегрів). Перевірте охолодження.", "#fb923c"
+            verdict, col = _T("🔥 Процесор знижує частоту (тротлінг/перегрів). Перевірте охолодження."), "#fb923c"
         elif d["hist"]:
-            verdict, col = "⚠️ Зараз усе гаразд, але з моменту завантаження були проблеми з живленням/охолодженням.", "#facc15"
+            verdict, col = _T("⚠️ Зараз усе гаразд, але з моменту завантаження були проблеми з живленням/охолодженням."), "#facc15"
         else:
-            verdict, col = "✅ Живлення й охолодження в нормі.", "#4ade80"
+            verdict, col = _T("✅ Живлення й охолодження в нормі."), "#4ade80"
         self.power_verdict.setText(verdict)
         self.power_verdict.setStyleSheet(f"color:{col}; font-weight:700;")
-        self.power_grid.addWidget(BodyLabel("<b>Зараз</b>"), 0, 0)
-        self.power_grid.addWidget(BodyLabel("<b>З моменту завантаження</b>"), 0, 1)
+        self.power_grid.addWidget(BodyLabel(_T("<b>Зараз</b>")), 0, 0)
+        self.power_grid.addWidget(BodyLabel(_T("<b>З моменту завантаження</b>")), 0, 1)
         row = 1
         for bit, (name, hint) in power_status.NOW.items():
             on = bool(v & (1 << bit))
@@ -500,16 +501,15 @@ class MetricsPanel(QWidget):
         total = len(thr_rows)
         under = sum(1 for r in thr_rows if int(r["throttled"]) & 1)
         thr = sum(1 for r in thr_rows if int(r["throttled"]) & 0b1110)
-        raw = f"get_throttled = 0x{v:X} (оновлено {age} с тому)"
+        raw = _TF('get_throttled = 0x{0:X} (оновлено {1} с тому)', v, age)
         if total:
-            raw += (f"  •  за період: недостатня напруга у {under} із {total} вимірювань ({100 * under // total}%), "
-                    f"тротлінг — {thr} ({100 * thr // total}%)")
+            raw += (_TF('  •  за період: недостатня напруга у {0} із {1} вимірювань ({2}%), тротлінг — {3} ({4}%)', under, total, 100 * under // total, thr, 100 * thr // total))
         clk = self.store.latest(dev, "clock")
         volts = self.store.latest(dev, "volts")
         if clk:
-            raw += f"  •  частота ARM: {clk[1]:.0f} МГц"
+            raw += _TF('  •  частота ARM: {0:.0f} МГц', clk[1])
         if volts:
-            raw += f"  •  напруга ядра: {volts[1]:.3f} В"
+            raw += _TF('  •  напруга ядра: {0:.3f} В', volts[1])
         self.power_stats.setText(raw)
 
     def _update_events(self, dev, since, until):
@@ -523,7 +523,7 @@ class MetricsPanel(QWidget):
                 it.setForeground(QColor(col))
             self.events.addItem(it)
         if self.events.count() == 0:
-            self.events.addItem("Подій за цей період немає.")
+            self.events.addItem(_T("Подій за цей період немає."))
 
     # ================================ дії ================================
     def open_report(self, devices=None):
@@ -542,18 +542,18 @@ class MetricsPanel(QWidget):
         if not dev:
             return
         t0, _t1 = self._period()
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти CSV", f"{dev}-metrics.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти CSV"), f"{dev}-metrics.csv", "CSV (*.csv)")
         if path:
             try:
                 n = self.store.export_csv(dev, t0, path)
-                QMessageBox.information(self, "Експорт", f"Збережено {n} рядків.")
+                QMessageBox.information(self, _T("Експорт"), _TF('Збережено {0} рядків.', n))
             except Exception as e:
-                QMessageBox.critical(self, "Помилка", str(e))
+                QMessageBox.critical(self, _T("Помилка"), str(e))
 
     def clear_history(self):
         dev = self.device_combo.currentText()
         if dev and QMessageBox.question(
-                self, "Очистити історію", f"Видалити всю збережену історію «{dev}»?",
+                self, _T("Очистити історію"), _TF('Видалити всю збережену історію «{0}»?', dev),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
             self.store.clear_device(dev)
             self.refresh_all()

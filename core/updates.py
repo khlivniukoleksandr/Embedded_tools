@@ -2,6 +2,7 @@
 
 Запит один: GET api.github.com/repos/<REPO>/releases/latest — без жодних даних про користувача. Вимикається в
 Налаштуваннях. Помилки мережі/404 (приватний репозиторій, немає релізів) мовчки ігноруються."""
+from core.i18n import _TF
 import json
 import platform
 import re
@@ -67,11 +68,11 @@ class UpdateChecker(QThread):
         try:
             rel = fetch_latest()
         except Exception as e:  # мережа, 404, ліміт API — не заважаємо роботі
-            self.checked.emit(f"Не вдалося перевірити оновлення: {e}")
+            self.checked.emit(_TF('Не вдалося перевірити оновлення: {0}', e))
             return
         tag = rel.get("tag_name", "")
         if rel.get("draft") or rel.get("prerelease") or not is_newer(tag):
-            self.checked.emit(f"У вас остання версія ({VERSION})")
+            self.checked.emit(_TF('У вас остання версія ({0})', VERSION))
             return
         asset = asset_for_platform(rel.get("assets"))
         self.found.emit(tag.lstrip("v"), rel.get("html_url") or RELEASES_PAGE, asset[0] if asset else "",

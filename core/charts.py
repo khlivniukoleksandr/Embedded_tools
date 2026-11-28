@@ -1,5 +1,6 @@
 """Прості та швидкі графіки на QPainter (без додаткових залежностей → однаково працюють на
 Windows / macOS / Linux і легко пакуються в exe/app)."""
+from core.i18n import _T, _TF
 import math
 import time
 
@@ -158,11 +159,11 @@ class LineChart(_ChartBase):
         p.setPen(text_col)
         if st:
             d = self.decimals
-            txt = (f"зараз {st[0]:.{d}f}{self.unit}   мін {st[1]:.{d}f}   сер {st[2]:.{d}f}   макс {st[3]:.{d}f}")
+            txt = (_TF("зараз {0}{1}   мін {2}   сер {3}   макс {4}", f"{st[0]:.{d}f}", self.unit, f"{st[1]:.{d}f}", f"{st[2]:.{d}f}", f"{st[3]:.{d}f}"))
             tw = p.fontMetrics().horizontalAdvance(txt)
             p.drawText(QPointF(self.width() - self.MR - tw, 19), txt)
         else:
-            p.drawText(QPointF(self.ML + 140, 19), "немає даних за цей період")
+            p.drawText(QPointF(self.ML + 140, 19), _T("немає даних за цей період"))
 
         vals = [v for _, v in self.points if v is not None]
         lo = self.y_min_fixed if self.y_min_fixed is not None else (min(vals) if vals else 0)
@@ -309,7 +310,7 @@ class FlagTimeline(_ChartBase):
         tf.setBold(True)
         p.setFont(tf)
         p.setPen(QColor("#fbbf24"))
-        p.drawText(QPointF(14, 19), "⚡ Живлення та охолодження у часі")
+        p.drawText(QPointF(14, 19), _T("⚡ Живлення та охолодження у часі"))
         f = QFont(self.font())
         f.setPointSize(max(7, f.pointSize() - 1))
         p.setFont(f)
@@ -337,5 +338,5 @@ class FlagTimeline(_ChartBase):
                     p.fillRect(QRectF(xa, y0 + 3, max(2.0, xb - xa), lane_h - 6), col)
         if not valid:
             p.setPen(text_col)
-            p.drawText(QPointF(r.left() + 10, r.top() + 24), "немає даних vcgencmd (не Raspberry Pi OS або ще не було опитування)")
+            p.drawText(QPointF(r.left() + 10, r.top() + 24), _T("немає даних vcgencmd (не Raspberry Pi OS або ще не було опитування)"))
         p.end()

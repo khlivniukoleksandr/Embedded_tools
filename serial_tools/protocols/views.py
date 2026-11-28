@@ -1,4 +1,5 @@
 """Панелі візуалізації під кожен протокол."""
+from core.i18n import _T, _TF
 import math
 import re
 import time
@@ -63,49 +64,49 @@ class GnssView(_View):
         grid = QGridLayout()
         grid.setSpacing(6)
         self.t = _tiles(grid, [
-            ("fix", "Фікс", "Тип розв'язку: немає / 2D / 3D / DGPS / RTK"),
-            ("sats", "Супутники", "використовуються у фіксі / видно"),
-            ("lat", "Широта", ""), ("lon", "Довгота", ""),
-            ("alt", "Висота (MSL)", "над рівнем моря; нижче — висота геоїда"),
-            ("speed", "Швидкість", ""), ("course", "Курс", "напрямок руху відносно півночі"),
-            ("dop", "HDOP / PDOP", "геометричний фактор точності: <1 відмінно, 1–2 добре, 2–5 прийнятно, >5 погано"),
-            ("acc", "Точність", "оцінка приймача (UBX) hAcc/vAcc, м"),
-            ("time", "Час UTC", ""), ("ttff", "Перший фікс", "час до першого фіксу від початку прийому"),
-            ("src", "Джерело", "NMEA і/або UBX; версія модуля"),
+            ("fix", _T("Фікс"), _T("Тип розв'язку: немає / 2D / 3D / DGPS / RTK")),
+            ("sats", _T("Супутники"), _T("використовуються у фіксі / видно")),
+            ("lat", _T("Широта"), ""), ("lon", _T("Довгота"), ""),
+            ("alt", _T("Висота (MSL)"), _T("над рівнем моря; нижче — висота геоїда")),
+            ("speed", _T("Швидкість"), ""), ("course", _T("Курс"), _T("напрямок руху відносно півночі")),
+            ("dop", "HDOP / PDOP", _T("геометричний фактор точності: <1 відмінно, 1–2 добре, 2–5 прийнятно, >5 погано")),
+            ("acc", _T("Точність"), _T("оцінка приймача (UBX) hAcc/vAcc, м")),
+            ("time", _T("Час UTC"), ""), ("ttff", _T("Перший фікс"), _T("час до першого фіксу від початку прийому")),
+            ("src", _T("Джерело"), _T("NMEA і/або UBX; версія модуля")),
         ])
         lay.addLayout(grid)
         bar = QHBoxLayout()
-        b = PushButton("📋 Копіювати координати")
+        b = PushButton(_T("📋 Копіювати координати"))
         b.clicked.connect(self._copy)
         bar.addWidget(b)
-        b = PushButton("🗺 Відкрити на карті")
-        b.setToolTip("OpenStreetMap у браузері")
+        b = PushButton(_T("🗺 Відкрити на карті"))
+        b.setToolTip(_T("OpenStreetMap у браузері"))
         b.clicked.connect(self._map)
         bar.addWidget(b)
-        b = PushButton("🧹 Очистити трек")
+        b = PushButton(_T("🧹 Очистити трек"))
         b.clicked.connect(lambda: self.dec and self.dec.state["track"].clear())
         bar.addWidget(b)
-        b = PushButton("💾 Трек…")
+        b = PushButton(_T("💾 Трек…"))
         m = QMenu(self)
         m.addAction("GPX (Strava, OsmAnd, Garmin, QGIS)", lambda: self._export("gpx"))
         m.addAction("KML (Google Earth / Maps)", lambda: self._export("kml"))
-        m.addAction("CSV (час, широта, довгота, висота)", lambda: self._export("csv"))
+        m.addAction(_T("CSV (час, широта, довгота, висота)"), lambda: self._export("csv"))
         b.setMenu(m)
         bar.addWidget(b)
         from .gnss import GnssDecoder
-        bar.addWidget(self._cmd_button("⚙ Команди u-blox", GnssDecoder.commands()))
+        bar.addWidget(self._cmd_button(_T("⚙ Команди u-blox"), GnssDecoder.commands()))
         bar.addStretch(1)
         self.lbl_const = StrongBodyLabel("")
         bar.addWidget(self.lbl_const)
         lay.addLayout(bar)
         split = QSplitter(Qt.Orientation.Horizontal)
-        c1 = Card("🛰 Небосхил", "зеніт у центрі, горизонт по колу; заливка — супутник у фіксі")
+        c1 = Card(_T("🛰 Небосхил"), _T("зеніт у центрі, горизонт по колу; заливка — супутник у фіксі"))
         self.sky = SkyPlot()
         c1.body.addWidget(self.sky, 1)
-        c2 = Card("📶 Рівні сигналів")
+        c2 = Card(_T("📶 Рівні сигналів"))
         self.snr = SnrBars()
         c2.body.addWidget(self.snr, 1)
-        c3 = Card("📍 Трек")
+        c3 = Card(_T("📍 Трек"))
         self.track = TrackView()
         c3.body.addWidget(self.track, 1)
         for c in (c1, c2, c3):
@@ -122,19 +123,19 @@ class GnssView(_View):
         q = st["fix_q"]
         lvl = "ok" if q and (st["fix_type"] or 3) >= 3 else "warn" if q else "bad" if st["fix_q"] is not None else None
         self.t["fix"].set(st["fix_text"], age_text(st["last_fix_ts"]) if st["last_fix_ts"] else "", lvl)
-        self.t["sats"].set(f"{st['used'] or used} / {st['in_view'] or len(sats)}", "у фіксі / видно")
+        self.t["sats"].set(f"{st['used'] or used} / {st['in_view'] or len(sats)}", _T("у фіксі / видно"))
         self.t["lat"].set(_v(st["lat"], "{:.7f}"), "N" if (st["lat"] or 0) >= 0 else "S")
         self.t["lon"].set(_v(st["lon"], "{:.7f}"), "E" if (st["lon"] or 0) >= 0 else "W")
-        self.t["alt"].set(_v(st["alt"], "{:.1f} м"), f"геоїд {st['geoid']:.1f} м" if st["geoid"] is not None else "")
-        self.t["speed"].set(_v(st["speed_kmh"], "{:.1f} км/год"),
-                            _v(None if st["speed_kmh"] is None else st["speed_kmh"] / 3.6, "{:.2f} м/с"))
+        self.t["alt"].set(_v(st["alt"], _T("{:.1f} м")), _TF('геоїд {0:.1f} м', st['geoid']) if st["geoid"] is not None else "")
+        self.t["speed"].set(_v(st["speed_kmh"], _T("{:.1f} км/год")),
+                            _v(None if st["speed_kmh"] is None else st["speed_kmh"] / 3.6, _T("{:.2f} м/с")))
         self.t["course"].set(_v(st["course"], "{:.1f}°"), self._compass(st["course"]))
         hd = st["hdop"]
         self.t["dop"].set(f"{_v(hd, '{:.2f}')} / {_v(st['pdop'], '{:.2f}')}", f"VDOP {_v(st['vdop'], '{:.2f}')}",
                           None if hd is None else "ok" if hd < 2 else "warn" if hd < 5 else "bad")
-        self.t["acc"].set(_v(st["h_acc"], "±{:.1f} м"), f"верт. {_v(st['v_acc'], '±{:.1f} м')}" if st["v_acc"] else "лише UBX")
+        self.t["acc"].set(_v(st["h_acc"], _T("±{:.1f} м")), _TF('верт. {0}', _v(st['v_acc'], _T('±{:.1f} м'))) if st["v_acc"] else _T("лише UBX"))
         self.t["time"].set(st["utc"] or "—", st["date"] or "")
-        self.t["ttff"].set(_v(st["ttff"], "{:.0f} с"), "")
+        self.t["ttff"].set(_v(st["ttff"], _T("{:.0f} с")), "")
         self.t["src"].set(" + ".join(sorted(st["sources"])) or "—", st["ubx_ver"][:40])
         by = {}
         for s in sats:
@@ -151,7 +152,7 @@ class GnssView(_View):
     def _compass(c):
         if c is None:
             return ""
-        return ["Пн", "ПнСх", "Сх", "ПдСх", "Пд", "ПдЗх", "Зх", "ПнЗх"][int((c % 360 + 22.5) // 45) % 8]
+        return [_T("Пн"), _T("ПнСх"), _T("Сх"), _T("ПдСх"), _T("Пд"), _T("ПдЗх"), _T("Зх"), _T("ПнЗх")][int((c % 360 + 22.5) // 45) % 8]
 
     def _copy(self):
         st = self.dec.state if self.dec else {}
@@ -161,10 +162,10 @@ class GnssView(_View):
     def _export(self, fmt):
         tr = list(self.dec.state["track"]) if self.dec else []
         if not tr:
-            QMessageBox.information(self, "Трек", "Трек порожній — ще не було жодного фіксу.")
+            QMessageBox.information(self, _T("Трек"), _T("Трек порожній — ще не було жодного фіксу."))
             return
         name = time.strftime("track_%Y%m%d_%H%M%S")
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти трек", f"{name}.{fmt}", f"{fmt.upper()} (*.{fmt})")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти трек"), f"{name}.{fmt}", f"{fmt.upper()} (*.{fmt})")
         if not path:
             return
         iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
@@ -179,18 +180,12 @@ class GnssView(_View):
                 f.write("</trkseg></trk>\n</gpx>\n")
             elif fmt == "kml":
                 coords = " ".join(f"{lo:.7f},{la:.7f},{alt or 0:.1f}" for _, la, lo, alt in tr)
-                f.write('<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
-                        f"<name>{name}</name><Style id='t'><LineStyle><color>ff00a5ff</color><width>3</width></LineStyle>"
-                        f"</Style><Placemark><name>{name}</name><styleUrl>#t</styleUrl><LineString><tessellate>1</tessellate>"
-                        f"<altitudeMode>absolute</altitudeMode><coordinates>{coords}</coordinates></LineString></Placemark>"
-                        f"<Placemark><name>Старт</name><Point><coordinates>{tr[0][2]:.7f},{tr[0][1]:.7f}</coordinates></Point>"
-                        f"</Placemark><Placemark><name>Фініш</name><Point><coordinates>{tr[-1][2]:.7f},{tr[-1][1]:.7f}"
-                        "</coordinates></Point></Placemark></Document></kml>\n")
+                f.write(_TF('<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>{0}</name><Style id=\'t\'><LineStyle><color>ff00a5ff</color><width>3</width></LineStyle></Style><Placemark><name>{1}</name><styleUrl>#t</styleUrl><LineString><tessellate>1</tessellate><altitudeMode>absolute</altitudeMode><coordinates>{2}</coordinates></LineString></Placemark><Placemark><name>Старт</name><Point><coordinates>{3:.7f},{4:.7f}</coordinates></Point></Placemark><Placemark><name>Фініш</name><Point><coordinates>{5:.7f},{6:.7f}</coordinates></Point></Placemark></Document></kml>\n', name, name, coords, tr[0][2], tr[0][1], tr[-1][2], tr[-1][1]))
             else:
                 f.write("time_utc;lat;lon;alt_m\n")
                 for t, la, lo, alt in tr:
                     f.write(f"{iso(t)};{la:.7f};{lo:.7f};{'' if alt is None else f'{alt:.1f}'}\n")
-        QMessageBox.information(self, "Трек", f"Збережено {len(tr)} точок:\n{path}")
+        QMessageBox.information(self, _T("Трек"), _TF('Збережено {0} точок:\n{1}', len(tr), path))
 
     def _map(self):
         st = self.dec.state if self.dec else {}
@@ -208,12 +203,12 @@ class RcView(_View):
         grid = QGridLayout()
         grid.setSpacing(6)
         self.t = _tiles(grid, [
-            ("rate", "Частота RC-кадрів", "скільки пакетів каналів за секунду"),
-            ("rssi", "RSSI", "рівень сигналу на приймачі, dBm (ближче до 0 — краще)"),
-            ("lq", "Link Quality", "частка успішно прийнятих пакетів, %"),
-            ("snr", "SNR", "сигнал/шум, дБ"),
-            ("power", "Потужність TX", "мВт / режим"),
-            ("state", "Стан", "failsafe / втрачені кадри"),
+            ("rate", _T("Частота RC-кадрів"), _T("скільки пакетів каналів за секунду")),
+            ("rssi", "RSSI", _T("рівень сигналу на приймачі, dBm (ближче до 0 — краще)")),
+            ("lq", "Link Quality", _T("частка успішно прийнятих пакетів, %")),
+            ("snr", "SNR", _T("сигнал/шум, дБ")),
+            ("power", _T("Потужність TX"), _T("мВт / режим")),
+            ("state", _T("Стан"), _T("failsafe / втрачені кадри")),
         ])
         lay.addLayout(grid)
         bar = QHBoxLayout()
@@ -222,7 +217,7 @@ class RcView(_View):
         bar.addStretch(1)
         lay.addLayout(bar)
         split = QSplitter(Qt.Orientation.Horizontal)
-        left = Card("🎮 Стіки та канали", "Mode 2, порядок AETR (як у ELRS/Betaflight за замовчуванням)")
+        left = Card(_T("🎮 Стіки та канали"), _T("Mode 2, порядок AETR (як у ELRS/Betaflight за замовчуванням)"))
         self.sticks = Sticks()
         left.body.addWidget(self.sticks)
         self.bars = ChannelBars(16)
@@ -232,11 +227,11 @@ class RcView(_View):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        self.tele = Card("📡 Телеметрія (від польотника)", "CRSF-телеметрія: батарея, GPS, орієнтація, режим")
+        self.tele = Card(_T("📡 Телеметрія (від польотника)"), _T("CRSF-телеметрія: батарея, GPS, орієнтація, режим"))
         tg = QGridLayout()
         tg.setSpacing(6)
-        self.tt = _tiles(tg, [("bat", "Батарея", ""), ("cur", "Струм / спожито", ""), ("mode", "Режим польоту", ""),
-                              ("gps", "GPS", ""), ("alt", "Висота / варіо", ""), ("dev", "Пристрої", "")], cols=3)
+        self.tt = _tiles(tg, [("bat", _T("Батарея"), ""), ("cur", _T("Струм / спожито"), ""), ("mode", _T("Режим польоту"), ""),
+                              ("gps", "GPS", ""), ("alt", _T("Висота / варіо"), ""), ("dev", _T("Пристрої"), "")], cols=3)
         self.tele.body.addLayout(tg)
         self.horizon = Horizon()
         self.tele.body.addWidget(self.horizon, 1)
@@ -250,7 +245,7 @@ class RcView(_View):
             self.cmd_btn.setParent(None)
             self.cmd_btn = None
         if hasattr(dec, "commands"):
-            self.cmd_btn = self._cmd_button("⚙ Команди " + ("MSP" if dec.key == "msp" else "CRSF"), dec.commands())
+            self.cmd_btn = self._cmd_button(_T("⚙ Команди ") + ("MSP" if dec.key == "msp" else "CRSF"), dec.commands())
             self.bar.insertWidget(0, self.cmd_btn)
         ibus = dec.key in ("ibus", "msp")
         self.bars.set_range(1000, 2000) if ibus else self.bars.set_range(988, 2012)
@@ -264,12 +259,12 @@ class RcView(_View):
     def tele_title(self, key):
         lbl = self.tele.findChildren(StrongBodyLabel)
         if lbl:
-            lbl[0].setText("🛩 Польотник (MSP)" if key == "msp" else "📡 Телеметрія (від польотника)")
+            lbl[0].setText(_T("🛩 Польотник (MSP)") if key == "msp" else _T("📡 Телеметрія (від польотника)"))
         from qfluentwidgets import CaptionLabel
         sub = self.tele.findChildren(CaptionLabel)
         if sub:
-            sub[0].setText("відповіді на запити MSP: батарея, GPS, висота, орієнтація, активні режими" if key == "msp"
-                           else "CRSF-телеметрія: батарея, GPS, орієнтація, режим")
+            sub[0].setText(_T("відповіді на запити MSP: батарея, GPS, висота, орієнтація, активні режими") if key == "msp"
+                           else _T("CRSF-телеметрія: батарея, GPS, орієнтація, режим"))
 
     def refresh(self):
         if not self.dec:
@@ -279,42 +274,42 @@ class RcView(_View):
         ibus = self.dec.key in ("ibus", "msp")
         if self.dec.key == "msp" and st.get("rssi_pct") is not None:
             r = st["rssi_pct"]
-            self.t["rssi"].set(f"{r}%", "аналоговий / RSSI_ADC", "ok" if r > 60 else "warn" if r > 30 else "bad")
+            self.t["rssi"].set(f"{r}%", _T("аналоговий / RSSI_ADC"), "ok" if r > 60 else "warn" if r > 30 else "bad")
         self.bars.set_values(ch, len(ch) if ch else (14 if ibus else 16))
         self.sticks.set_values(ch, *((1000, 2000) if ibus else (988, 2012)))
         rate = self.dec.rc_rate()
         stale = not st["ch_ts"] or time.time() - st["ch_ts"] > 1
-        self.t["rate"].set(f"{rate:.0f} Гц" if not stale else "—", age_text(st["ch_ts"]), "bad" if stale and st["ch_ts"] else "ok" if rate else None)
+        self.t["rate"].set(_TF('{0:.0f} Гц', rate) if not stale else "—", age_text(st["ch_ts"]), "bad" if stale and st["ch_ts"] else "ok" if rate else None)
         fs = st.get("failsafe")
         if self.dec.key == "sbus":
             self.t["state"].set("FAILSAFE" if fs else "OK" if st["ch_ts"] else "—",
-                                f"втрачених кадрів: {st['lost_frames']}", "bad" if fs else "ok" if st["ch_ts"] else None)
+                                _TF('втрачених кадрів: {0}', st['lost_frames']), "bad" if fs else "ok" if st["ch_ts"] else None)
         else:
-            self.t["state"].set("немає сигналу" if stale and st["ch_ts"] else "OK" if st["ch_ts"] else "—",
-                                f"CRC помилок: {self.dec.bad}", "bad" if stale and st["ch_ts"] else "ok" if st["ch_ts"] else None)
+            self.t["state"].set(_T("немає сигналу") if stale and st["ch_ts"] else "OK" if st["ch_ts"] else "—",
+                                _TF('CRC помилок: {0}', self.dec.bad), "bad" if stale and st["ch_ts"] else "ok" if st["ch_ts"] else None)
         link = st.get("link")
         if link:
-            self.t["rssi"].set(f"{link['rssi1']} dBm", f"ант.2 {link['rssi2']}  ↓{link['d_rssi']}",
+            self.t["rssi"].set(f"{link['rssi1']} dBm", _TF('ант.2 {0}  ↓{1}', link['rssi2'], link['d_rssi']),
                                "ok" if link["rssi1"] > -90 else "warn" if link["rssi1"] > -105 else "bad")
             self.t["lq"].set(f"{link['lq']}%", f"↓ {link['d_lq']}%", "ok" if link["lq"] >= 70 else "warn" if link["lq"] >= 40 else "bad")
-            self.t["snr"].set(f"{link['snr']} дБ", f"↓ {link['d_snr']} дБ", "ok" if link["snr"] >= 3 else "warn")
-            self.t["power"].set(f"{link['tx_power']} мВт", f"режим {link['rf_mode']}  ант. {link['antenna']}")
+            self.t["snr"].set(_TF('{0} дБ', link['snr']), _TF('↓ {0} дБ', link['d_snr']), "ok" if link["snr"] >= 3 else "warn")
+            self.t["power"].set(_TF('{0} мВт', link['tx_power']), _TF('режим {0}  ант. {1}', link['rf_mode'], link['antenna']))
         if self.dec.key not in ("crsf", "msp"):
             return
         if self.dec.key == "msp" and st.get("armed") is not None:
-            self.t["state"].set("ARMED" if st["armed"] else "disarmed", f"цикл {st.get('cycle')} мкс",
+            self.t["state"].set("ARMED" if st["armed"] else "disarmed", _TF('цикл {0} мкс', st.get('cycle')),
                                 "bad" if st["armed"] else "ok")
         b = st.get("battery")
         if b:
-            self.tt["bat"].set(f"{b['voltage']:.2f} В", f"{b['remaining']}%")
-            self.tt["cur"].set(f"{b['current']:.1f} А", f"{b['mah']} мА·год")
+            self.tt["bat"].set(_TF('{0:.2f} В', b['voltage']), f"{b['remaining']}%")
+            self.tt["cur"].set(_TF('{0:.1f} А', b['current']), _TF('{0} мА·год', b['mah']))
         self.tt["mode"].set(st.get("mode") or "—")
         g = st.get("gps")
         if g:
-            self.tt["gps"].set(f"{g['sats']} супутн.", f"{g['lat']:.5f}, {g['lon']:.5f}  {g['speed_kmh']:.0f} км/год")
+            self.tt["gps"].set(_TF('{0} супутн.', g['sats']), _TF('{0:.5f}, {1:.5f}  {2:.0f} км/год', g['lat'], g['lon'], g['speed_kmh']))
         if st.get("baro") is not None or st.get("vario") is not None or g:
             alt = st.get("baro") if st.get("baro") is not None else (g["alt"] if g else None)
-            self.tt["alt"].set(_v(alt, "{:.1f} м"), _v(st.get("vario"), "{:+.1f} м/с"))
+            self.tt["alt"].set(_v(alt, _T("{:.1f} м")), _v(st.get("vario"), _T("{:+.1f} м/с")))
         if st["devices"]:
             self.tt["dev"].set(len(st["devices"]), "; ".join(f"{d['name']} {d.get('sw', '')}" for d in st["devices"].values())[:60])
         a = st.get("attitude")
@@ -329,20 +324,20 @@ class MavlinkView(_View):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(StrongBodyLabel("Апарат:"))
+        bar.addWidget(StrongBodyLabel(_T("Апарат:")))
         self.veh = ComboBox()
         self.veh.setMinimumWidth(260)
         bar.addWidget(self.veh)
-        self.chk_hb = CheckBox("GCS heartbeat (1 Гц)")
-        self.chk_hb.setToolTip("Надсилати HEARTBEAT від імені наземної станції (sysid 255).\nArduPilot по USB без цього "
-                               "часто не шле телеметрію, а деякі перевірки (failsafe GCS) його вимагають.")
+        self.chk_hb = CheckBox(_T("GCS heartbeat (1 Гц)"))
+        self.chk_hb.setToolTip(_T("Надсилати HEARTBEAT від імені наземної станції (sysid 255).\nArduPilot по USB без цього "
+                               "часто не шле телеметрію, а деякі перевірки (failsafe GCS) його вимагають."))
         bar.addWidget(self.chk_hb)
-        b = PushButton("📥 Запросити потоки")
-        b.setToolTip("REQUEST_DATA_STREAM: усі потоки на 4 Гц (ArduPilot)")
+        b = PushButton(_T("📥 Запросити потоки"))
+        b.setToolTip(_T("REQUEST_DATA_STREAM: усі потоки на 4 Гц (ArduPilot)"))
         b.clicked.connect(lambda: self.dec and self.send.emit(self.dec.request_streams(), "MAVLink: REQUEST_DATA_STREAM"))
         bar.addWidget(b)
-        b = PushButton("📜 Параметри")
-        b.setToolTip("PARAM_REQUEST_LIST — польотник надішле всі параметри (див. вкладку «Повідомлення» → PARAM_VALUE)")
+        b = PushButton(_T("📜 Параметри"))
+        b.setToolTip(_T("PARAM_REQUEST_LIST — польотник надішле всі параметри (див. вкладку «Повідомлення» → PARAM_VALUE)"))
         b.clicked.connect(lambda: self.dec and self.send.emit(self.dec.request_params(), "MAVLink: PARAM_REQUEST_LIST"))
         bar.addWidget(b)
         bar.addStretch(1)
@@ -350,33 +345,33 @@ class MavlinkView(_View):
         grid = QGridLayout()
         grid.setSpacing(6)
         self.t = _tiles(grid, [
-            ("type", "Апарат", ""), ("mode", "Режим", ""), ("armed", "Стан", ""),
-            ("bat", "Батарея", ""), ("gps", "GPS", ""), ("alt", "Висота", ""),
-            ("spd", "Швидкість", ""), ("hdg", "Курс / газ", ""), ("cpu", "Система", ""),
-            ("link", "Зв'язок", "втрачені пакети за лічильником seq"), ("rc", "RC", "RSSI і кількість каналів"),
+            ("type", _T("Апарат"), ""), ("mode", _T("Режим"), ""), ("armed", _T("Стан"), ""),
+            ("bat", _T("Батарея"), ""), ("gps", "GPS", ""), ("alt", _T("Висота"), ""),
+            ("spd", _T("Швидкість"), ""), ("hdg", _T("Курс / газ"), ""), ("cpu", _T("Система"), ""),
+            ("link", _T("Зв'язок"), _T("втрачені пакети за лічильником seq")), ("rc", "RC", _T("RSSI і кількість каналів")),
             ("hb", "Heartbeat", ""),
         ])
         lay.addLayout(grid)
         split = QSplitter(Qt.Orientation.Horizontal)
-        c1 = Card("🧭 Орієнтація")
+        c1 = Card(_T("🧭 Орієнтація"))
         self.horizon = Horizon()
         c1.body.addWidget(self.horizon, 1)
         split.addWidget(c1)
-        c2 = Card("🎮 RC-канали / виходи серво")
+        c2 = Card(_T("🎮 RC-канали / виходи серво"))
         self.rc = ChannelBars(16, 1000, 2000)
         self.rc.names = {}
         c2.body.addWidget(self.rc)
         c2.body.addStretch(1)
         split.addWidget(c2)
-        c3 = Card("💬 Повідомлення апарата (STATUSTEXT)")
+        c3 = Card(_T("💬 Повідомлення апарата (STATUSTEXT)"))
         self.texts = QListWidget()
         c3.body.addWidget(self.texts, 1)
         split.addWidget(c3)
         split.setSizes([280, 380, 420])
         self.subtabs = QTabWidget()
         self.subtabs.setDocumentMode(True)
-        self.subtabs.addTab(split, "🧭 Огляд")
-        self.subtabs.addTab(self._build_params(), "⚙ Параметри")
+        self.subtabs.addTab(split, _T("🧭 Огляд"))
+        self.subtabs.addTab(self._build_params(), _T("⚙ Параметри"))
         lay.addWidget(self.subtabs, 1)
         self._n_texts = 0
         self._n_params = -1
@@ -393,17 +388,17 @@ class MavlinkView(_View):
         l.setContentsMargins(0, 6, 0, 0)
         r = QHBoxLayout()
         self.p_search = LineEdit()
-        self.p_search.setPlaceholderText("Пошук: BATT_, SERIAL, ARMING…")
+        self.p_search.setPlaceholderText(_T("Пошук: BATT_, SERIAL, ARMING…"))
         self.p_search.textChanged.connect(self._fill_params)
         r.addWidget(self.p_search, 1)
-        b = PushButton("📥 Отримати всі")
+        b = PushButton(_T("📥 Отримати всі"))
         b.clicked.connect(lambda: self.dec and self.send.emit(self.dec.request_params(), "MAVLink: PARAM_REQUEST_LIST"))
         r.addWidget(b)
-        b = PushButton("💾 Зберегти .param")
+        b = PushButton(_T("💾 Зберегти .param"))
         b.clicked.connect(self._save_params)
         r.addWidget(b)
-        b = PushButton("📂 Порівняти / записати з файлу…")
-        b.setToolTip("Mission Planner (NAME,VALUE) або QGroundControl (.params) — покаже різницю й запише змінені")
+        b = PushButton(_T("📂 Порівняти / записати з файлу…"))
+        b.setToolTip(_T("Mission Planner (NAME,VALUE) або QGroundControl (.params) — покаже різницю й запише змінені"))
         b.clicked.connect(self._load_params)
         r.addWidget(b)
         self.p_status = QLabel("")
@@ -411,7 +406,7 @@ class MavlinkView(_View):
         r.addWidget(self.p_status)
         l.addLayout(r)
         self.ptable = QTableWidget(0, 4)
-        self.ptable.setHorizontalHeaderLabels(["Параметр", "Значення", "Тип", "№"])
+        self.ptable.setHorizontalHeaderLabels([_T("Параметр"), _T("Значення"), _T("Тип"), "№"])
         self.ptable.verticalHeader().setVisible(False)
         self.ptable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.ptable.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -420,8 +415,8 @@ class MavlinkView(_View):
         self.ptable.setColumnWidth(1, 180)
         self.ptable.cellDoubleClicked.connect(self._edit_param)
         l.addWidget(self.ptable, 1)
-        hint = QLabel("Подвійний клік — змінити значення (PARAM_SET). Польотник підтвердить новим PARAM_VALUE; "
-                      "у ArduPilot значення одразу зберігається в EEPROM.")
+        hint = QLabel(_T("Подвійний клік — змінити значення (PARAM_SET). Польотник підтвердить новим PARAM_VALUE; "
+                      "у ArduPilot значення одразу зберігається в EEPROM."))
         hint.setStyleSheet("color: gray;")
         l.addWidget(hint)
         return w
@@ -447,32 +442,32 @@ class MavlinkView(_View):
                 fresh = meta.get("ts") and time.time() - meta["ts"] < 2 and self._n_params > 0
                 it.setForeground(QColor(kind_color("warn")) if fresh and c == 1 else self.ptable.palette().text().color())
         got, total = len(st["params"]), st["param_count"]
-        self.p_status.setText(f"отримано {got}" + (f" / {total}" if total else ""))
+        self.p_status.setText(_TF('отримано {0}', got) + (f" / {total}" if total else ""))
 
     def _edit_param(self, row, _col):
         name = self.ptable.item(row, 0).text()
         cur = self.dec.state["params"].get(name, 0)
-        v, ok = QInputDialog.getDouble(self, name, f"Нове значення {name}:", float(cur), -1e12, 1e12, 6)
+        v, ok = QInputDialog.getDouble(self, name, _TF('Нове значення {0}:', name), float(cur), -1e12, 1e12, 6)
         if ok and self.dec:
             self.send.emit(self.dec.set_param(name, v), f"MAVLink: PARAM_SET {name}={v:g}")
 
     def _save_params(self):
         if not self.dec or not self.dec.state["params"]:
-            QMessageBox.information(self, "Параметри", "Спершу отримайте параметри («📥 Отримати всі»).")
+            QMessageBox.information(self, _T("Параметри"), _T("Спершу отримайте параметри («📥 Отримати всі»)."))
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти параметри", time.strftime("params_%Y%m%d_%H%M.param"),
-                                              "Mission Planner (*.param);;Усі файли (*)")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти параметри"), time.strftime("params_%Y%m%d_%H%M.param"),
+                                              _T("Mission Planner (*.param);;Усі файли (*)"))
         if not path:
             return
         with open(path, "w", encoding="utf-8") as f:
             for n in sorted(self.dec.state["params"]):
                 f.write(f"{n},{self.dec.state['params'][n]:g}\n")
-        QMessageBox.information(self, "Параметри", f"Збережено {len(self.dec.state['params'])} параметрів.")
+        QMessageBox.information(self, _T("Параметри"), _TF('Збережено {0} параметрів.', len(self.dec.state['params'])))
 
     def _load_params(self):
         if not self.dec:
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Файл параметрів", "", "Параметри (*.param *.params *.parm *.txt);;Усі (*)")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Файл параметрів"), "", _T("Параметри (*.param *.params *.parm *.txt);;Усі (*)"))
         if not path:
             return
         want = {}
@@ -491,18 +486,18 @@ class MavlinkView(_View):
                     continue
         cur = self.dec.state["params"]
         if not cur:
-            QMessageBox.information(self, "Параметри", "Спершу отримайте поточні параметри з польотника, щоб порівняти.")
+            QMessageBox.information(self, _T("Параметри"), _T("Спершу отримайте поточні параметри з польотника, щоб порівняти."))
             return
         diff = [(n, cur[n], v) for n, v in sorted(want.items()) if n in cur and abs(cur[n] - v) > 1e-6 * max(1, abs(v))]
         missing = [n for n in want if n not in cur]
         if not diff:
-            QMessageBox.information(self, "Параметри", f"Відмінностей немає ({len(want)} у файлі)."
-                                    + (f"\nНевідомі польотнику: {len(missing)}" if missing else ""))
+            QMessageBox.information(self, _T("Параметри"), _TF('Відмінностей немає ({0} у файлі).', len(want))
+                                    + (_TF('\nНевідомі польотнику: {0}', len(missing)) if missing else ""))
             return
         txt = "\n".join(f"{n}: {a:g} → {b:g}" for n, a, b in diff[:60]) + ("\n…" if len(diff) > 60 else "")
-        if QMessageBox.question(self, "Записати параметри?", f"Відрізняються {len(diff)} параметр(ів):\n\n{txt}"
-                                + (f"\n\nВідсутні в польотнику (пропущено): {len(missing)}" if missing else "")
-                                + "\n\nЗаписати значення з файлу?") != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, _T("Записати параметри?"), _TF('Відрізняються {0} параметр(ів):\n\n{1}', len(diff), txt)
+                                + (_TF('\n\nВідсутні в польотнику (пропущено): {0}', len(missing)) if missing else "")
+                                + _T("\n\nЗаписати значення з файлу?")) != QMessageBox.StandardButton.Yes:
             return
         self._send_queue += [(self.dec.set_param(n, b), f"PARAM_SET {n}={b:g}") for n, _a, b in diff]
         self._q_timer.start()
@@ -564,38 +559,38 @@ class MavlinkView(_View):
         ss, bs = m.get("SYS_STATUS"), m.get("BATTERY_STATUS")
         if ss:
             rem = ss["battery_remaining"]
-            self.t["bat"].set(f"{ss['voltage_battery'] / 1000:.2f} В",
-                              f"{ss['current_battery'] / 100:.1f} А · {rem}%" if rem >= 0 else f"{ss['current_battery'] / 100:.1f} А",
+            self.t["bat"].set(_TF('{0:.2f} В', ss['voltage_battery'] / 1000),
+                              _TF('{0:.1f} А · {1}%', ss['current_battery'] / 100, rem) if rem >= 0 else _TF('{0:.1f} А', ss['current_battery'] / 100),
                               None if rem < 0 else "ok" if rem > 30 else "warn" if rem > 15 else "bad")
-            self.t["cpu"].set(f"CPU {ss['load'] / 10:.0f}%", f"помилок зв'язку {ss['drop_rate_comm'] / 100:.1f}%")
+            self.t["cpu"].set(f"CPU {ss['load'] / 10:.0f}%", _TF("помилок зв'язку {0:.1f}%", ss['drop_rate_comm'] / 100))
         elif bs:
-            self.t["bat"].set(f"{sum(x for x in bs['voltages'] if x != 65535) / 1000:.2f} В", f"{bs['battery_remaining']}%")
+            self.t["bat"].set(_TF('{0:.2f} В', sum(x for x in bs['voltages'] if x != 65535) / 1000), f"{bs['battery_remaining']}%")
         g = m.get("GPS_RAW_INT")
         if g:
             fix = g["fix_type"]
-            self.t["gps"].set(enum_name("GPS_FIX_TYPE", fix) or fix, f"{g['satellites_visible']} супутн.  HDOP {g['eph'] / 100:.1f}",
+            self.t["gps"].set(enum_name("GPS_FIX_TYPE", fix) or fix, _TF('{0} супутн.  HDOP {1:.1f}', g['satellites_visible'], g['eph'] / 100),
                               "ok" if fix >= 3 else "warn" if fix == 2 else "bad")
         gp, hud = m.get("GLOBAL_POSITION_INT"), m.get("VFR_HUD")
         if gp:
-            self.t["alt"].set(f"{gp['relative_alt'] / 1000:.1f} м", f"MSL {gp['alt'] / 1000:.1f} м")
+            self.t["alt"].set(_TF('{0:.1f} м', gp['relative_alt'] / 1000), _TF('MSL {0:.1f} м', gp['alt'] / 1000))
         elif hud:
-            self.t["alt"].set(f"{hud['alt']:.1f} м", "")
+            self.t["alt"].set(_TF('{0:.1f} м', hud['alt']), "")
         if hud:
-            self.t["spd"].set(f"{hud['groundspeed']:.1f} м/с", f"повітр. {hud['airspeed']:.1f}  верт. {hud['climb']:+.1f}")
-            self.t["hdg"].set(f"{hud['heading']}°", f"газ {hud['throttle']}%")
-        self.t["link"].set(f"втрачено {st['lost']}", f"помилок CRC {self.dec.bad}", "ok" if not st["lost"] else "warn")
+            self.t["spd"].set(_TF('{0:.1f} м/с', hud['groundspeed']), _TF('повітр. {0:.1f}  верт. {1:+.1f}', hud['airspeed'], hud['climb']))
+            self.t["hdg"].set(f"{hud['heading']}°", _TF('газ {0}%', hud['throttle']))
+        self.t["link"].set(_TF('втрачено {0}', st['lost']), _TF('помилок CRC {0}', self.dec.bad), "ok" if not st["lost"] else "warn")
         rc = m.get("RC_CHANNELS") or m.get("RC_CHANNELS_RAW")
         if rc:
             n = rc.get("chancount") or 8
             ch = [rc.get(f"chan{i}_raw") for i in range(1, 19)][:max(1, min(18, n))]
             self.rc.set_values(ch, len(ch))
-            self.t["rc"].set(f"RSSI {rc.get('rssi')}", f"каналів: {n}")
+            self.t["rc"].set(f"RSSI {rc.get('rssi')}", _TF('каналів: {0}', n))
         else:
             so = m.get("SERVO_OUTPUT_RAW")
             if so:
                 ch = [so.get(f"servo{i}_raw") for i in range(1, 17)]
                 self.rc.set_values(ch, 16)
-        self.t["hb"].set(age_text(v.get("hb_ts")), f"повідомлень: {len(m)} типів",
+        self.t["hb"].set(age_text(v.get("hb_ts")), _TF('повідомлень: {0} типів', len(m)),
                          "ok" if v.get("hb_ts") and time.time() - v["hb_ts"] < 3 else "bad")
         a = m.get("ATTITUDE")
         if a:
@@ -610,19 +605,19 @@ class ModbusView(_View):
         lay.setContentsMargins(0, 0, 0, 0)
         grid = QGridLayout()
         grid.setSpacing(6)
-        self.t = _tiles(grid, [("slaves", "Пристрої на шині", ""), ("tx", "Транзакцій", ""), ("exc", "Винятків", ""),
-                               ("crc", "Помилки CRC", ""), ("regs", "Регістрів відомо", ""), ("rate", "Кадрів/с", "")])
+        self.t = _tiles(grid, [("slaves", _T("Пристрої на шині"), ""), ("tx", _T("Транзакцій"), ""), ("exc", _T("Винятків"), ""),
+                               ("crc", _T("Помилки CRC"), ""), ("regs", _T("Регістрів відомо"), ""), ("rate", _T("Кадрів/с"), "")])
         lay.addLayout(grid)
         split = QSplitter(Qt.Orientation.Horizontal)
-        c1 = Card("🔁 Транзакції")
+        c1 = Card(_T("🔁 Транзакції"))
         self.tx = QTableWidget(0, 6)
-        self.tx.setHorizontalHeaderLabels(["Час", "Slave", "Функція", "Адреса", "К-сть", "Дані / результат"])
+        self.tx.setHorizontalHeaderLabels([_T("Час"), "Slave", _T("Функція"), _T("Адреса"), _T("К-сть"), _T("Дані / результат")])
         self._table(self.tx)
         c1.body.addWidget(self.tx, 1)
         split.addWidget(c1)
-        c2 = Card("🗂 Карта регістрів", "останні значення, зібрані з відповідей і записів; жовтим — щойно змінені")
+        c2 = Card(_T("🗂 Карта регістрів"), _T("останні значення, зібрані з відповідей і записів; жовтим — щойно змінені"))
         self.regs = QTableWidget(0, 7)
-        self.regs.setHorizontalHeaderLabels(["Slave", "Тип", "Адреса", "Значення", "HEX", "int16", "Змін"])
+        self.regs.setHorizontalHeaderLabels(["Slave", _T("Тип"), _T("Адреса"), _T("Значення"), "HEX", "int16", _T("Змін")])
         self._table(self.regs)
         c2.body.addWidget(self.regs, 1)
         split.addWidget(c2)
@@ -648,7 +643,7 @@ class ModbusView(_View):
         self.t["slaves"].set(len(st["slaves"]), ", ".join(str(s) for s in sorted(st["slaves"]))[:40])
         self.t["tx"].set(len(st["transactions"]))
         self.t["exc"].set(st["exceptions"], "", "warn" if st["exceptions"] else None)
-        self.t["crc"].set(self.dec.bad, f"пропущено байт: {self.dec.skipped}", "warn" if self.dec.bad else None)
+        self.t["crc"].set(self.dec.bad, _TF('пропущено байт: {0}', self.dec.skipped), "warn" if self.dec.bad else None)
         self.t["regs"].set(len(st["regs"]))
         self.t["rate"].set(f"{self.dec.rate():.1f}")
         txs = list(st["transactions"])
@@ -705,17 +700,17 @@ class GenericView(_View):
         self.lbl = QLabel("")
         self.lbl.setStyleSheet("color: gray;")
         bar.addWidget(self.lbl, 1)
-        b = PushButton("📌 Плитки…")
-        b.setToolTip("Обрати, які значення показувати великими плитками вгорі")
+        b = PushButton(_T("📌 Плитки…"))
+        b.setToolTip(_T("Обрати, які значення показувати великими плитками вгорі"))
         b.clicked.connect(self._choose_tiles)
         bar.addWidget(b)
-        b = PushButton("↺ Мін/макс")
+        b = PushButton(_T("↺ Мін/макс"))
         b.clicked.connect(self._reset_minmax)
         bar.addWidget(b)
         lay.addLayout(bar)
-        card = Card("📋 Усі значення", "щоб бачити поле на вкладці «Графік» — поставте галочку біля нього у «🔎 Повідомлення»")
+        card = Card(_T("📋 Усі значення"), _T("щоб бачити поле на вкладці «Графік» — поставте галочку біля нього у «🔎 Повідомлення»"))
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Поле", "Значення", "Од.", "Мін", "Макс", "Оновлень", "Давність"])
+        self.table.setHorizontalHeaderLabels([_T("Поле"), _T("Значення"), _T("Од."), _T("Мін"), _T("Макс"), _T("Оновлень"), _T("Давність")])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -741,7 +736,7 @@ class GenericView(_View):
         if not keys:
             return
         cur = ", ".join(self.pinned if self.pinned is not None else keys[:6])
-        txt, ok = QInputDialog.getText(self, "Плитки", "Поля через кому (доступні: " + ", ".join(keys[:40]) + "):", text=cur)
+        txt, ok = QInputDialog.getText(self, _T("Плитки"), _T("Поля через кому (доступні: ") + ", ".join(keys[:40]) + "):", text=cur)
         if ok:
             self.pinned = [k.strip() for k in txt.split(",") if k.strip() in keys][:12]
             for t in self.tiles.values():
@@ -787,9 +782,8 @@ class GenericView(_View):
         extra = ""
         if self.dec.key == "sport":
             ph = self.dec.state.get("phys", {})
-            extra = "  ·  датчики: " + ", ".join(f"ID{k}: {v['answers']}/{v['polls']}" for k, v in sorted(ph.items()) if v["answers"])
-        self.lbl.setText(f"Полів: {len(keys)} · кадрів {self.dec.ok} · помилок CRC {self.dec.bad} · пропущено байт "
-                         f"{self.dec.skipped}{extra}")
+            extra = _T("  ·  датчики: ") + ", ".join(f"ID{k}: {v['answers']}/{v['polls']}" for k, v in sorted(ph.items()) if v["answers"])
+        self.lbl.setText(_TF('Полів: {0} · кадрів {1} · помилок CRC {2} · пропущено байт {3}{4}', len(keys), self.dec.ok, self.dec.bad, self.dec.skipped, extra))
 
     @staticmethod
     def _fmt(d, v):
@@ -811,37 +805,37 @@ class CanView(_View):
         lay.setContentsMargins(0, 0, 0, 0)
         grid = QGridLayout()
         grid.setSpacing(6)
-        self.t = _tiles(grid, [("ids", "Унікальних ID", ""), ("fps", "Кадрів/с", ""),
-                               ("load", "Завантаження шини", "оцінка за довжиною кадрів відносно обраної швидкості"),
-                               ("err", "Помилки", "BELL-відповіді адаптера / прапорці статусу"),
-                               ("ver", "Адаптер", ""), ("total", "Усього кадрів", "")])
+        self.t = _tiles(grid, [("ids", _T("Унікальних ID"), ""), ("fps", _T("Кадрів/с"), ""),
+                               ("load", _T("Завантаження шини"), _T("оцінка за довжиною кадрів відносно обраної швидкості")),
+                               ("err", _T("Помилки"), _T("BELL-відповіді адаптера / прапорці статусу")),
+                               ("ver", _T("Адаптер"), ""), ("total", _T("Усього кадрів"), "")])
         lay.addLayout(grid)
         bar = QHBoxLayout()
         from .can import BITRATES, SlcanDecoder
-        bar.addWidget(self._cmd_button("⚙ Команди SLCAN", SlcanDecoder.commands()))
-        bar.addWidget(QLabel("Шина:"))
+        bar.addWidget(self._cmd_button(_T("⚙ Команди SLCAN"), SlcanDecoder.commands()))
+        bar.addWidget(QLabel(_T("Шина:")))
         self.rate = ComboBox()
         for n, s in BITRATES:
-            self.rate.addItem(n, userData=int(n.split()[0]) * (1000 if "к" in n else 1000000))
+            self.rate.addItem(n, userData=int(n.split()[0]) * (1000000 if n.split()[1][:1] in ("М", "M") else 1000))
         self.rate.setCurrentIndex(6)
         bar.addWidget(self.rate)
         bar.addSpacing(16)
-        bar.addWidget(QLabel("Надіслати: ID"))
+        bar.addWidget(QLabel(_T("Надіслати: ID")))
         self.tx_id = LineEdit()
-        self.tx_id.setPlaceholderText("123 або 18FF50E5")
+        self.tx_id.setPlaceholderText(_T("123 або 18FF50E5"))
         self.tx_id.setFixedWidth(130)
         bar.addWidget(self.tx_id)
         self.tx_data = LineEdit()
-        self.tx_data.setPlaceholderText("дані HEX: 01 02 03 (до 8 байт)")
+        self.tx_data.setPlaceholderText(_T("дані HEX: 01 02 03 (до 8 байт)"))
         bar.addWidget(self.tx_data, 1)
-        b = PushButton("➤ Кадр")
+        b = PushButton(_T("➤ Кадр"))
         b.clicked.connect(self._send_frame)
         bar.addWidget(b)
         lay.addLayout(bar)
         split = QSplitter(Qt.Orientation.Vertical)
-        c1 = Card("🆔 Кадри за ID", "оновлюється на місці; жовтим — байти, що щойно змінились (зручно шукати сигнали)")
+        c1 = Card(_T("🆔 Кадри за ID"), _T("оновлюється на місці; жовтим — байти, що щойно змінились (зручно шукати сигнали)"))
         self.ids = QTableWidget(0, 7)
-        self.ids.setHorizontalHeaderLabels(["ID", "DLC", "Дані", "ASCII", "К-сть", "Гц", "Період"])
+        self.ids.setHorizontalHeaderLabels(["ID", "DLC", _T("Дані"), "ASCII", _T("К-сть"), _T("Гц"), _T("Період")])
         self.ids.verticalHeader().setVisible(False)
         self.ids.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.ids.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
@@ -849,7 +843,7 @@ class CanView(_View):
         self.ids.setFont(mono_font(10))
         c1.body.addWidget(self.ids, 1)
         split.addWidget(c1)
-        c2 = Card("📜 Потік кадрів")
+        c2 = Card(_T("📜 Потік кадрів"))
         self.log = QListWidget()
         self.log.setFont(mono_font(9))
         c2.body.addWidget(self.log, 1)
@@ -871,10 +865,10 @@ class CanView(_View):
             cid = int(self.tx_id.text().strip(), 16)
             data = bytes.fromhex(self.tx_data.text().replace(",", " ").strip() or "")
         except ValueError:
-            QMessageBox.warning(self, "CAN", "ID — шістнадцяткове число, дані — HEX-байти.")
+            QMessageBox.warning(self, "CAN", _T("ID — шістнадцяткове число, дані — HEX-байти."))
             return
         if len(data) > 8:
-            QMessageBox.warning(self, "CAN", "Класичний CAN: не більше 8 байт.")
+            QMessageBox.warning(self, "CAN", _T("Класичний CAN: не більше 8 байт."))
             return
         self.send.emit(self.dec.frame_cmd(cid, data), f"CAN {cid:X} [{len(data)}] {data.hex(' ').upper()}")
 
@@ -901,7 +895,7 @@ class CanView(_View):
             hx = " ".join(f"{b:02X}" for b in d["data"]) if not d["remote"] else "REMOTE"
             asc = "".join(chr(b) if 32 <= b < 127 else "·" for b in d["data"])
             vals = [f"{d['id']:08X}" if d["ext"] else f"{d['id']:03X}", d["dlc"], hx, asc, d["count"],
-                    f"{rate:.1f}", f"{1000 / rate:.0f} мс" if rate > 0 else age_text(d.get("last"))]
+                    f"{rate:.1f}", _TF('{0:.0f} мс', 1000 / rate) if rate > 0 else age_text(d.get("last"))]
             for c, v in enumerate(vals):
                 it = self.ids.item(r, c)
                 if it is None:

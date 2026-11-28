@@ -1,4 +1,5 @@
 """Спільне для прошивальників: фоновий потік з логом/прогресом, вибір порту, Intel HEX, пошук утиліт."""
+from core.i18n import _T, _TF
 import os
 import shutil
 import subprocess
@@ -51,7 +52,7 @@ class FirmwareJob(QThread):
             res = self.fn(self)
             self.finished_ok.emit(res)
         except Cancelled:
-            self.failed.emit("Скасовано")
+            self.failed.emit(_T("Скасовано"))
         except Exception as e:
             self.failed.emit(f"{type(e).__name__}: {e}" if not str(e) else str(e))
 
@@ -67,11 +68,11 @@ class PortPicker(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
         self.combo = EditableComboBox()
-        self.combo.setPlaceholderText("/dev/ttyUSB0 або COM3")
+        self.combo.setPlaceholderText(_T("/dev/ttyUSB0 або COM3"))
         self.combo.setMinimumWidth(300)
         lay.addWidget(self.combo, 1)
         b = ToolButton(FIF.SYNC)
-        b.setToolTip("Оновити список портів")
+        b.setToolTip(_T("Оновити список портів"))
         b.clicked.connect(self.watcher.poll)
         lay.addWidget(b)
         self.watcher.changed.connect(self._fill)
@@ -144,12 +145,12 @@ def parse_intel_hex(text):
         if not line:
             continue
         if not line.startswith(":"):
-            raise ValueError(f"Рядок {lineno}: немає ':'")
+            raise ValueError(_TF("Рядок {0}: немає ':'", lineno))
         rec = bytes.fromhex(line[1:])
         if len(rec) < 5 or len(rec) != rec[0] + 5:
-            raise ValueError(f"Рядок {lineno}: неправильна довжина")
+            raise ValueError(_TF('Рядок {0}: неправильна довжина', lineno))
         if sum(rec) & 0xFF:
-            raise ValueError(f"Рядок {lineno}: помилка контрольної суми")
+            raise ValueError(_TF('Рядок {0}: помилка контрольної суми', lineno))
         n, addr, typ, data = rec[0], (rec[1] << 8) | rec[2], rec[3], rec[4:4 + rec[0]]
         if typ == 0x00:
             chunks[base + addr] = data
@@ -182,7 +183,7 @@ def load_image(path, default_addr):
             if path.lower().endswith((".hex", ".ihex", ".ihx")):
                 raise
     if raw[:4] == b"\x7fELF":
-        raise ValueError("Це ELF-файл. Оберіть .bin або .hex (arm-none-eabi-objcopy -O binary firmware.elf firmware.bin)")
+        raise ValueError(_T("Це ELF-файл. Оберіть .bin або .hex (arm-none-eabi-objcopy -O binary firmware.elf firmware.bin)"))
     return [(default_addr, raw)]
 
 

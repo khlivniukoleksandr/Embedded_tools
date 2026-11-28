@@ -1,3 +1,4 @@
+from core.i18n import _T, _TF
 from PyQt6.QtWidgets import QWidget, QHBoxLayout
 from PyQt6.QtCore import Qt, pyqtSignal
 from qfluentwidgets import LineEdit, TransparentPushButton
@@ -51,25 +52,25 @@ class QuickMacroBar(QWidget):
         layout.setSpacing(6)
 
         macros = [
-            ("💾 Диск", "df -h", "Перевірка використання диска"),
-            ("🧠 ОЗП", "free -h", "Перевірка оперативної пам'яті"),
-            ("⚙️ Процеси", "top -bn1 | head -15", "Топ системних процесів"),
-            ("🔌 I2C Сканер", "i2cdetect -y 1", "Сканування шини I2C-1"),
-            ("🌡️ Температура",
+            (_T("💾 Диск"), "df -h", _T("Перевірка використання диска")),
+            (_T("🧠 ОЗП"), "free -h", _T("Перевірка оперативної пам'яті")),
+            (_T("⚙️ Процеси"), "top -bn1 | head -15", _T("Топ системних процесів")),
+            (_T("🔌 I2C Сканер"), "i2cdetect -y 1", _T("Сканування шини I2C-1")),
+            (_T("🌡️ Температура"),
              "vcgencmd measure_temp 2>/dev/null || awk '{printf \"%.1f°C\\n\", $1/1000}' /sys/class/thermal/thermal_zone0/temp",
-             "Температура CPU"),
-            ("🌐 Мережа", "ip a", "Перегляд IP-адрес"),
-            ("🔌 Порти", "ss -tuln", "Відкриті TCP/UDP порти"),
-            ("📊 Uptime", "uptime", "Час роботи сервера"),
-            ("📂 Топ папок", "du -sh * 2>/dev/null | sort -hr | head -10", "Топ 10 папок за об'ємом"),
-            ("📜 Логи", "journalctl -n 50 --no-pager", "Останні 50 рядків логу"),
-            ("♻️ daemon-reload", "sudo systemctl daemon-reload", "Перечитати unit-файли systemd (після редагування сервісів)"),
-            ("🔄 Сервіси", "systemctl list-units --type=service --state=running --no-pager", "Активні служби"),
+             _T("Температура CPU")),
+            (_T("🌐 Мережа"), "ip a", _T("Перегляд IP-адрес")),
+            (_T("🔌 Порти"), "ss -tuln", _T("Відкриті TCP/UDP порти")),
+            ("📊 Uptime", "uptime", _T("Час роботи сервера")),
+            (_T("📂 Топ папок"), "du -sh * 2>/dev/null | sort -hr | head -10", _T("Топ 10 папок за об'ємом")),
+            (_T("📜 Логи"), "journalctl -n 50 --no-pager", _T("Останні 50 рядків логу")),
+            ("♻️ daemon-reload", "sudo systemctl daemon-reload", _T("Перечитати unit-файли systemd (після редагування сервісів)")),
+            (_T("🔄 Сервіси"), "systemctl list-units --type=service --state=running --no-pager", _T("Активні служби")),
         ]
 
         for name, cmd, desc in macros:
             btn = TransparentPushButton(name)
-            btn.setToolTip(f"<b>Команда:</b> <code>{cmd}</code><br><b>Опис:</b> {desc}")
+            btn.setToolTip(_TF('<b>Команда:</b> <code>{0}</code><br><b>Опис:</b> {1}', cmd, desc))
             btn.clicked.connect(lambda checked, c=cmd: self.execute_callback(c))
             layout.addWidget(btn)
 

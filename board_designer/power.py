@@ -1,5 +1,6 @@
 """Параметри екземплярів і аналіз живлення: джерела, напруги шин, струми через перетворювачі, перевантаження,
 час роботи від батареї."""
+from core.i18n import _T, _TF
 from . import library
 from .library_extra import CHEM, LED_VF
 
@@ -63,24 +64,23 @@ def badge(part, inst):
     p = inst_params(part, inst)
     d = part.get("derive")
     if d == "battery":
-        return (f"🔋 {p['cells']}S {p['chem_name']} · {p['volt']:g} В ({p['vmin']:g}–{p['vmax']:g}) · "
-                f"{p['capacity']} мА·год")
+        return (_TF('🔋 {0}S {1} · {2:g} В ({3:g}–{4:g}) · {5} мА·год', p['cells'], p['chem_name'], p['volt'], p['vmin'], p['vmax'], p['capacity']))
     if d == "led":
-        return f"{p['color_name']} · {p['r']} Ом"
+        return _TF('{0} · {1} Ом', p['color_name'], p['r'])
     if d == "ws2812":
-        return f"{p['count']} шт · до {p['count'] * 60 / 1000:.1f} А"
+        return _TF('{0} шт · до {1:.1f} А', p['count'], p['count'] * 60 / 1000)
     if d == "divider":
-        return f"R1 {p['r1']} / R2 {p['r2']} Ом · ×{p['ratio']:.3f}"
+        return _TF('R1 {0} / R2 {1} Ом · ×{2:.3f}', p['r1'], p['r2'], p['ratio'])
     if part.get("power") and "volt" in p:
-        return f"⚡ вихід {float(p['volt']):g} В · до {p.get('i_max', '?')} мА"
+        return _TF('⚡ вихід {0:g} В · до {1} мА', float(p['volt']), p.get('i_max', '?'))
     if "volt" in p and "i_max" in p:
-        return f"⚡ {float(p['volt']):g} В · до {p['i_max']} мА"
+        return _TF('⚡ {0:g} В · до {1} мА', float(p['volt']), p['i_max'])
     if "addr" in p:
         return f"I2C {p['addr']}"
     if "value" in p:
         return f"{p['value']}" + (f" · {p.get('note')}" if p.get("note") else "")
     if "i_ma" in p:
-        return f"{p['i_ma']} мА"
+        return _TF('{0} мА', p['i_ma'])
     return ""
 
 
@@ -171,8 +171,7 @@ def analyze(project, model):
             continue
         sv = sorted({round(s["volt"], 2) for r, s in src.items() if pin_net.get(r) == k and s.get("volt")})
         if len(sv) > 1:
-            issues.append(("err", f"Шина {n['name']}: з'єднано джерела з різною напругою "
-                                  f"({', '.join(f'{v:g} В' for v in sv)}) — зворотний струм, можна спалити регулятор",
+            issues.append(("err", _TF("Шина {0}: з'єднано джерела з різною напругою ({1}) — зворотний струм, можна спалити регулятор", n['name'], ', '.join(_TF('{0:g} В', v) for v in sv)),
                            [r for r in n["pins"] if r in src]))
         if sv:
             net_volt[k] = sv[0]
@@ -258,16 +257,13 @@ def analyze(project, model):
                 drop = pw.get("dropout", 0)
                 if typ in ("ldo", "buck") and vin < vout + drop - 0.01:
                     issues.append(("err" if vin < vout else "warn",
-                                   f"{iid}: на вході {vin:g} В, а для виходу {vout:g} В {'знижувальному' if typ == 'buck' else 'лінійному'} "
-                                   f"стабілізатору потрібно ≥ {vout + drop:g} В (падіння {drop:g} В)", [fp] if isinstance(fp, tuple) else []))
+                                   _TF('{0}: на вході {1:g} В, а для виходу {2:g} В {3} стабілізатору потрібно ≥ {4:g} В (падіння {5:g} В)', iid, vin, vout, _T('знижувальному') if typ == 'buck' else _T('лінійному'), vout + drop, drop), [fp] if isinstance(fp, tuple) else []))
                 if typ == "boost" and vin > vout:
-                    issues.append(("err", f"{iid}: підвищувальний перетворювач — вихід {vout:g} В нижчий за вхід {vin:g} В "
-                                          f"(напруга пройде через діод без регулювання)", [fp]))
+                    issues.append(("err", _TF('{0}: підвищувальний перетворювач — вихід {1:g} В нижчий за вхід {2:g} В (напруга пройде через діод без регулювання)', iid, vout, vin), [fp]))
                 if typ == "ldo" and tot[0] and vin > vout:
                     heat = (vin - vout) * tot[0] / 1000
                     if heat > 0.8:
-                        issues.append(("warn", f"{iid}: лінійний стабілізатор розсіює ≈{heat:.1f} Вт ((Vin−Vout)·I) — "
-                                               f"сильно грітиметься; краще DC-DC", [fp] if isinstance(fp, tuple) else []))
+                        issues.append(("warn", _TF('{0}: лінійний стабілізатор розсіює ≈{1:.1f} Вт ((Vin−Vout)·I) — сильно грітиметься; краще DC-DC', iid, heat), [fp] if isinstance(fp, tuple) else []))
         memo[iid] = res
         busy.discard(iid)
         return res
@@ -301,10 +297,10 @@ def analyze(project, model):
             from_gpio = any(library.is_mcu(parts[r[0]]) for r in ns[pin_net[a]]["pins"]) if a in pin_net else False
             lim = 12 if from_gpio else 20
             if i > lim:
-                issues.append(("warn", f"{iid}: струм світлодіода ≈ {i:.1f} мА — забагато"
-                                       + (" для GPIO (рекомендовано ≤ 10–12 мА)" if from_gpio else "") + "; збільште резистор", [a]))
+                issues.append(("warn", _TF('{0}: струм світлодіода ≈ {1:.1f} мА — забагато', iid, i)
+                                       + (_T(" для GPIO (рекомендовано ≤ 10–12 мА)") if from_gpio else "") + _T("; збільште резистор"), [a]))
             else:
-                issues.append(("info", f"{iid}: струм світлодіода ≈ {i:.1f} мА", [a]))
+                issues.append(("info", _TF('{0}: струм світлодіода ≈ {1:.1f} мА', iid, i), [a]))
 
     # --- шини: джерела, навантаження, запас ---
     rails = []
@@ -321,11 +317,9 @@ def analyze(project, model):
         if sources and cap and not only_usb:
             rail["cap"] = cap
             if load[0] > cap:
-                issues.append(("err", f"Шина {n['name']}: навантаження {load[0]:.0f} мА перевищує можливості джерела "
-                                      f"({cap:.0f} мА: {', '.join(s['title'] for s in sources)})", [s["ref"] for s in sources]))
+                issues.append(("err", _TF('Шина {0}: навантаження {1:.0f} мА перевищує можливості джерела ({2:.0f} мА: {3})', n['name'], load[0], cap, ', '.join(s['title'] for s in sources)), [s["ref"] for s in sources]))
             elif load[1] > cap:
-                issues.append(("warn", f"Шина {n['name']}: пікове навантаження {load[1]:.0f} мА > {cap:.0f} мА джерела — "
-                                       f"можливі просідання/перезавантаження (brownout)", [s["ref"] for s in sources]))
+                issues.append(("warn", _TF('Шина {0}: пікове навантаження {1:.0f} мА > {2:.0f} мА джерела — можливі просідання/перезавантаження (brownout)', n['name'], load[1], cap), [s["ref"] for s in sources]))
         for s in sources:
             if s["kind"] == "battery":
                 inst = insts[s["ref"][0]]
@@ -340,25 +334,22 @@ def analyze(project, model):
                     rng = pi.get("volt_range") if pi else None
                     if rng and p.get("vmin") is not None:
                         if p["vmax"] > rng[1] + 0.01:
-                            issues.append(("err", f"{model.pin_title(project, fp)}: заряджена батарея дає {p['vmax']:g} В "
-                                                  f"> {rng[1]:g} В допустимих", [fp]))
+                            issues.append(("err", _TF('{0}: заряджена батарея дає {1:g} В > {2:g} В допустимих', model.pin_title(project, fp), p['vmax'], rng[1]), [fp]))
                         elif p["vmin"] < rng[0] - 0.01:
-                            issues.append(("warn", f"{model.pin_title(project, fp)}: розряджена батарея ({p['vmin']:g} В) "
-                                                   f"нижче мінімуму {rng[0]:g} В — пристрій вимкнеться раніше, ніж сяде батарея",
+                            issues.append(("warn", _TF('{0}: розряджена батарея ({1:g} В) нижче мінімуму {2:g} В — пристрій вимкнеться раніше, ніж сяде батарея', model.pin_title(project, fp), p['vmin'], rng[0]),
                                            [fp]))
         if sources or cons:
             rails.append(rail)
     usb_boards = [iid for iid, b in board_in.items() if b == "USB"]
     for iid in usb_boards:
         c = inst_in(iid)
-        rails.append({"net": None, "name": f"USB → {iid}", "volt": 5.0, "sources": [{"ref": None, "title": "USB-порт ПК",
+        rails.append({"net": None, "name": f"USB → {iid}", "volt": 5.0, "sources": [{"ref": None, "title": _T("USB-порт ПК"),
                                                                                       "i_max": 500, "kind": "usb"}],
                       "load": c, "consumers": [(iid, c[0], c[1])], "battery": None, "cap": 500})
         if c[0] > 500:
-            issues.append(("err", f"{iid}: від USB споживається {c[0]:.0f} мА > 500 мА порту ПК", []))
+            issues.append(("err", _TF('{0}: від USB споживається {1:.0f} мА > 500 мА порту ПК', iid, c[0]), []))
         elif c[1] > 500:
-            issues.append(("warn", f"{iid}: пікове споживання від USB {c[1]:.0f} мА > 500 мА — можливий brownout; "
-                                   f"використайте зарядку 1–2 А або окреме живлення", []))
+            issues.append(("warn", _TF('{0}: пікове споживання від USB {1:.0f} мА > 500 мА — можливий brownout; використайте зарядку 1–2 А або окреме живлення', iid, c[1]), []))
     out_inst = {iid: {"in": inst_in(iid), "feed": feeds[iid]} for iid in insts}
     return {"rails": rails, "inst": out_inst, "boards": board_in, "issues": issues, "src": src, "net_volt": net_volt,
             "pin_net": pin_net}
@@ -381,9 +372,8 @@ def i2c_conflicts(project, model, ns=None):
         for a, ids in by.items():
             ids = sorted(set(ids))
             if len(ids) > 1:
-                out.append(("err", f"Конфлікт I2C-адрес на шині {n['name']}: {', '.join(ids)} мають адресу {a} — змініть "
-                                   f"адресу перемичкою (параметр «I2C-адреса») або рознесіть через TCA9548A", n["pins"]))
+                out.append(("err", _TF('Конфлікт I2C-адрес на шині {0}: {1} мають адресу {2} — змініть адресу перемичкою (параметр «I2C-адреса») або рознесіть через TCA9548A', n['name'], ', '.join(ids), a), n["pins"]))
         if by:
-            out.append(("info", f"I2C-шина {n['name']}: " + ", ".join(f"{a} — {', '.join(sorted(set(v)))}" for a, v in sorted(by.items())),
+            out.append(("info", _TF('I2C-шина {0}: ', n['name']) + ", ".join(f"{a} — {', '.join(sorted(set(v)))}" for a, v in sorted(by.items())),
                         n["pins"]))
     return out

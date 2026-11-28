@@ -1,5 +1,6 @@
 """Фонові робітники IoT-сторінки: MQTT-клієнт (paho), BLE (bleak, asyncio у власному потоці), mDNS (zeroconf).
 Усі події приходять у GUI через Qt-сигнали."""
+from core.i18n import _T, _TF
 import asyncio
 import json
 import socket
@@ -35,25 +36,25 @@ class MqttClientWorker(QObject):
                                                           bool(m.retain))
         c.reconnect_delay_set(1, 10)
         self.client = c
-        self.state.emit(False, f"Підключення до {host}:{port}…")
+        self.state.emit(False, _TF('Підключення до {0}:{1}…', host, port))
         try:
             c.connect_async(host, int(port), keepalive=keepalive)
             c.loop_start()
         except (OSError, ValueError) as e:
-            self.state.emit(False, f"Помилка: {e}")
+            self.state.emit(False, _TF('Помилка: {0}', e))
 
     def _on_connect(self, _c, _u, _flags, reason, _props=None):
         ok = not reason.is_failure if hasattr(reason, "is_failure") else reason == 0
         self.connected = ok
-        self.state.emit(ok, "Підключено" if ok else f"Відмова брокера: {reason}")
+        self.state.emit(ok, _T("Підключено") if ok else _TF('Відмова брокера: {0}', reason))
         if ok:
             for flt, qos in list(getattr(self, "_subs", {}).items()):
                 self.client.subscribe(flt, qos)
 
     def _on_disconnect(self, _c, _u, _flags, reason, _props=None):
         self.connected = False
-        self.state.emit(False, "Відключено" if not reason or str(reason) == "Normal disconnection"
-                        else f"Зв'язок втрачено ({reason}), перепідключення…")
+        self.state.emit(False, _T("Відключено") if not reason or str(reason) == "Normal disconnection"
+                        else _TF("Зв'язок втрачено ({0}), перепідключення…", reason))
 
     def subscribe(self, flt, qos=0):
         self._subs = getattr(self, "_subs", {})
@@ -127,7 +128,7 @@ SERVICES = {"180f": "Battery", "180a": "Device Information", "1800": "Generic Ac
 CHARS = {"2a19": "Battery Level", "2a29": "Manufacturer Name", "2a24": "Model Number", "2a25": "Serial Number",
          "2a26": "Firmware Revision", "2a27": "Hardware Revision", "2a28": "Software Revision", "2a00": "Device Name",
          "2a01": "Appearance", "2a37": "Heart Rate Measurement", "2a6e": "Temperature", "2a6f": "Humidity",
-         "6e400002-b5a3-f393-e0a9-e50e24dcca9e": "NUS RX (запис)", "6e400003-b5a3-f393-e0a9-e50e24dcca9e": "NUS TX (notify)"}
+         "6e400002-b5a3-f393-e0a9-e50e24dcca9e": _T("NUS RX (запис)"), "6e400003-b5a3-f393-e0a9-e50e24dcca9e": "NUS TX (notify)"}
 
 
 def short_uuid(u):
@@ -177,9 +178,9 @@ class BleWorker(QThread):
         low = txt.lower()
         if ("bluetoothnotavailable" in low or "no powered bluetooth" in low or "no bluetooth adapters" in low
                 or "not powered" in low or "org.bluez.error.notready" in low):
-            return "Bluetooth-адаптер вимкнений або відсутній. Увімкніть його (кнопка «Увімкнути Bluetooth»)."
+            return _T("Bluetooth-адаптер вимкнений або відсутній. Увімкніть його (кнопка «Увімкнути Bluetooth»).")
         if "org.freedesktop.dbus" in low and "not found" in low:
-            return "Немає служби BlueZ (bluetoothd). Встановіть/запустіть bluetooth."
+            return _T("Немає служби BlueZ (bluetoothd). Встановіть/запустіть bluetooth.")
         return txt
 
     def start_scan(self):
@@ -206,7 +207,7 @@ class BleWorker(QThread):
             self.scanner = None
             self.scan_state.emit(False, "")
             raise
-        self.scan_state.emit(True, "Сканування…")
+        self.scan_state.emit(True, _T("Сканування…"))
 
     async def _scan_stop(self):
         if self.scanner:
@@ -214,7 +215,7 @@ class BleWorker(QThread):
                 await self.scanner.stop()
             finally:
                 self.scanner = None
-        self.scan_state.emit(False, "Зупинено")
+        self.scan_state.emit(False, _T("Зупинено"))
 
     def connect_device(self, address):
         self._call(self._connect(address))
@@ -223,12 +224,12 @@ class BleWorker(QThread):
         from bleak import BleakClient
         await self._scan_stop()
         await self._disconnect()
-        self.conn_state.emit(address, False, "Підключення…")
+        self.conn_state.emit(address, False, _T("Підключення…"))
         client = BleakClient(address, disconnected_callback=lambda c: self.conn_state.emit(address, False,
-                                                                                            "Відключено"))
+                                                                                            _T("Відключено")))
         await client.connect(timeout=15)
         self.client = client
-        self.conn_state.emit(address, True, "Підключено")
+        self.conn_state.emit(address, True, _T("Підключено"))
         out = []
         for s in client.services:
             chars = [{"uuid": str(c.uuid), "name": uuid_name(c.uuid, CHARS), "props": list(c.properties),
@@ -291,11 +292,11 @@ COMMON_TYPES = ["_http._tcp.local.", "_arduino._tcp.local.", "_esphomelib._tcp.l
                 "_wled._tcp.local.", "_shelly._tcp.local.", "_home-assistant._tcp.local.", "_coap._udp.local.",
                 "_device-info._tcp.local.", "_smb._tcp.local.", "_spotify-connect._tcp.local.", "_airplay._tcp.local."]
 TYPE_HINT = {"_arduino._tcp.local.": "Arduino OTA (ESP32/ESP8266)", "_esphomelib._tcp.local.": "ESPHome",
-             "_http._tcp.local.": "Веб-інтерфейс", "_mqtt._tcp.local.": "MQTT-брокер", "_ssh._tcp.local.": "SSH",
-             "_workstation._tcp.local.": "Комп'ютер", "_wled._tcp.local.": "WLED", "_shelly._tcp.local.": "Shelly",
+             "_http._tcp.local.": _T("Веб-інтерфейс"), "_mqtt._tcp.local.": _T("MQTT-брокер"), "_ssh._tcp.local.": "SSH",
+             "_workstation._tcp.local.": _T("Комп'ютер"), "_wled._tcp.local.": "WLED", "_shelly._tcp.local.": "Shelly",
              "_octoprint._tcp.local.": "OctoPrint", "_home-assistant._tcp.local.": "Home Assistant",
-             "_googlecast._tcp.local.": "Chromecast", "_hap._tcp.local.": "HomeKit", "_ipp._tcp.local.": "Принтер",
-             "_printer._tcp.local.": "Принтер", "_coap._udp.local.": "CoAP"}
+             "_googlecast._tcp.local.": "Chromecast", "_hap._tcp.local.": "HomeKit", "_ipp._tcp.local.": _T("Принтер"),
+             "_printer._tcp.local.": _T("Принтер"), "_coap._udp.local.": "CoAP"}
 
 
 class MdnsBrowser(QObject):
@@ -315,12 +316,12 @@ class MdnsBrowser(QObject):
         try:
             self.zc = Zeroconf()
         except OSError as e:
-            self.state.emit(False, f"mDNS недоступний: {e}")
+            self.state.emit(False, _TF('mDNS недоступний: {0}', e))
             return
         self.types = set(COMMON_TYPES)
         self.browsers = [ServiceBrowser(self.zc, t, handlers=[self._on_change]) for t in COMMON_TYPES]
         self.browsers.append(ServiceBrowser(self.zc, "_services._dns-sd._udp.local.", handlers=[self._on_type]))
-        self.state.emit(True, "Пошук у локальній мережі…")
+        self.state.emit(True, _T("Пошук у локальній мережі…"))
 
     def _on_type(self, zeroconf, service_type, name, state_change):
         from zeroconf import ServiceBrowser, ServiceStateChange
@@ -365,4 +366,4 @@ class MdnsBrowser(QObject):
             zc, self.zc = self.zc, None
             threading.Thread(target=zc.close, daemon=True).start()
         self.browsers = []
-        self.state.emit(False, "Зупинено")
+        self.state.emit(False, _T("Зупинено"))

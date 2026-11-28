@@ -1,5 +1,6 @@
 """Послідовні порти: перелік, розпізнавання плат за VID:PID, відстеження підключення (hot-plug)
 та «реєстр» зайнятих портів — щоб прошивальник міг попросити монітор тимчасово звільнити порт."""
+from core.i18n import _T
 import glob
 import os
 import sys
@@ -16,24 +17,24 @@ except Exception:  # pragma: no cover - pyserial не встановлено
 # family: esp | stm32 | arduino | rp2040 | generic
 # (vid, pid або None для будь-якого pid) → (опис, family, підказка)
 KNOWN_USB = {
-    (0x303A, 0x1001): ("Espressif USB-JTAG/Serial (ESP32-S3/C3/C6/H2)", "esp", "Вбудований USB чипа ESP32"),
-    (0x303A, 0x0002): ("ESP32-S2 USB CDC", "esp", "Вбудований USB ESP32-S2"),
+    (0x303A, 0x1001): ("Espressif USB-JTAG/Serial (ESP32-S3/C3/C6/H2)", "esp", _T("Вбудований USB чипа ESP32")),
+    (0x303A, 0x0002): ("ESP32-S2 USB CDC", "esp", _T("Вбудований USB ESP32-S2")),
     (0x303A, 0x4001): ("Espressif DevKit (TinyUSB)", "esp", ""),
     (0x303A, None): ("Espressif USB", "esp", ""),
-    (0x10C4, 0xEA60): ("Silicon Labs CP210x", "esp", "Часто стоїть на ESP32 DevKit / NodeMCU"),
+    (0x10C4, 0xEA60): ("Silicon Labs CP210x", "esp", _T("Часто стоїть на ESP32 DevKit / NodeMCU")),
     (0x10C4, 0xEA70): ("Silicon Labs CP2105 (dual)", "esp", ""),
-    (0x1A86, 0x7523): ("WCH CH340", "esp", "Дешеві ESP32/ESP8266/Arduino-клони"),
+    (0x1A86, 0x7523): ("WCH CH340", "esp", _T("Дешеві ESP32/ESP8266/Arduino-клони")),
     (0x1A86, 0x5523): ("WCH CH341", "generic", ""),
     (0x1A86, 0x55D4): ("WCH CH9102", "esp", "ESP32 DevKitC v4 / ESP32-C3 DevKit"),
     (0x1A86, 0x55D3): ("WCH CH343", "esp", ""),
     (0x1A86, 0x55D2): ("WCH CH342 (dual)", "generic", ""),
-    (0x0403, 0x6001): ("FTDI FT232R", "generic", "USB-UART адаптер (підходить для STM32 bootloader)"),
+    (0x0403, 0x6001): ("FTDI FT232R", "generic", _T("USB-UART адаптер (підходить для STM32 bootloader)")),
     (0x0403, 0x6010): ("FTDI FT2232 (dual)", "esp", "ESP-WROVER-KIT / JTAG"),
     (0x0403, 0x6014): ("FTDI FT232H", "generic", ""),
     (0x0403, 0x6015): ("FTDI FT231X", "generic", ""),
-    (0x067B, 0x2303): ("Prolific PL2303", "generic", "USB-UART адаптер"),
-    (0x0483, 0x5740): ("STM32 Virtual COM Port (CDC)", "stm32", "Прошивка STM32 з USB CDC"),
-    (0x0483, 0x374B): ("ST-LINK/V2-1 (Nucleo / Discovery)", "stm32", "VCP вбудованого ST-LINK"),
+    (0x067B, 0x2303): ("Prolific PL2303", "generic", _T("USB-UART адаптер")),
+    (0x0483, 0x5740): ("STM32 Virtual COM Port (CDC)", "stm32", _T("Прошивка STM32 з USB CDC")),
+    (0x0483, 0x374B): ("ST-LINK/V2-1 (Nucleo / Discovery)", "stm32", _T("VCP вбудованого ST-LINK")),
     (0x0483, 0x374E): ("STLINK-V3", "stm32", "VCP STLINK-V3"),
     (0x0483, 0x374F): ("STLINK-V3", "stm32", ""),
     (0x0483, 0x3752): ("ST-LINK/V2-1", "stm32", ""),
@@ -58,8 +59,8 @@ KNOWN_USB_NOSERIAL = {
     (0x0483, 0x374F): ("STLINK-V3", "stm32"),
     (0x0483, 0x3753): ("STLINK-V3", "stm32"),
     (0x0483, 0x3754): ("STLINK-V3MINIE", "stm32"),
-    (0x0483, 0xDF11): ("STM32 у режимі DFU (USB bootloader)", "stm32"),
-    (0x303A, 0x0002): ("ESP32-S2 у режимі DFU/ROM", "esp"),
+    (0x0483, 0xDF11): (_T("STM32 у режимі DFU (USB bootloader)"), "stm32"),
+    (0x303A, 0x0002): (_T("ESP32-S2 у режимі DFU/ROM"), "esp"),
     (0x1209, 0xDB42): ("Black Magic Probe", "stm32"),
     (0x2E8A, 0x0003): ("RP2040 BOOTSEL (UF2)", "rp2040"),
     (0x2E8A, 0x000F): ("RP2350 BOOTSEL (UF2)", "rp2040"),
@@ -144,7 +145,7 @@ def list_serial_ports(include_virtual=True):
         # віртуальні пари socat / tty0tty — зручно для тестів без заліза
         for dev in sorted(glob.glob("/dev/tnt*")):
             if not any(r.device == dev for r in result):
-                result.append(PortInfo(device=dev, description="Віртуальний порт (tty0tty)"))
+                result.append(PortInfo(device=dev, description=_T("Віртуальний порт (tty0tty)")))
     result.sort(key=lambda r: (not r.is_usb, r.device))
     return result
 

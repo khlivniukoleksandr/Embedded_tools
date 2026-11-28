@@ -3,6 +3,7 @@
 
 Керуючий блок: acID[16]="SEGGER RTT", MaxNumUpBuffers, MaxNumDownBuffers, далі масиви буферів по 24 байти:
 {sName, pBuffer, SizeOfBuffer, WrOff, RdOff, Flags}."""
+from core.i18n import _TF
 import struct
 
 RTT_ID = b"SEGGER RTT\x00"
@@ -24,8 +25,7 @@ def find_cb(target, start, size, chunk=0x1000):
         if i >= 0:
             return start + off - len(prev) + i
         prev = data[-16:]
-    raise RttError(f"Блок SEGGER RTT не знайдено в 0x{start:08X}…0x{start + size:08X}. Прошивка ініціалізує RTT "
-                   "(SEGGER_RTT_Init / перший printf)? Діапазон RAM правильний?")
+    raise RttError(_TF('Блок SEGGER RTT не знайдено в 0x{0:08X}…0x{1:08X}. Прошивка ініціалізує RTT (SEGGER_RTT_Init / перший printf)? Діапазон RAM правильний?', start, start + size))
 
 
 class Channel:
@@ -39,10 +39,10 @@ class Rtt:
         self.cb = cb_addr
         hdr = target.read(cb_addr, 24)
         if hdr[:10] != RTT_ID[:10]:
-            raise RttError(f"За адресою 0x{cb_addr:08X} немає блоку RTT")
+            raise RttError(_TF('За адресою 0x{0:08X} немає блоку RTT', cb_addr))
         self.n_up, self.n_down = struct.unpack_from("<ii", hdr, 16)
         if not (0 < self.n_up <= 32 and 0 <= self.n_down <= 32):
-            raise RttError(f"Пошкоджений блок RTT (up={self.n_up}, down={self.n_down})")
+            raise RttError(_TF('Пошкоджений блок RTT (up={0}, down={1})', self.n_up, self.n_down))
         self.up, self.down = [], []
         for i in range(self.n_up + self.n_down):
             is_up = i < self.n_up

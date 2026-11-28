@@ -2,6 +2,7 @@
 автооновлення, підсвітка змін і журнал змін, виявлення I²C/SPI/UART/1-Wire.
 
 Лише ЧИТАННЯ: ніяких команд, що змінюють стан пінів, не виконується."""
+from core.i18n import _T, _TF
 import re
 import shlex
 import time
@@ -238,15 +239,15 @@ class GpioHeaderWidget(QWidget):
             if rect.contains(pos):
                 name = HEADER[pin][0]
                 info = self.state.get(bcm) if bcm is not None else None
-                tip = f"Пін {pin}: {name}"
+                tip = _TF('Пін {0}: {1}', pin, name)
                 if info:
-                    tip += f"\nРежим: {info['mode']}  ({info['func']})\nПідтяжка: {info['pull'] or '—'}\nРівень: {info['level']}"
+                    tip += _TF('\nРежим: {0}  ({1})\nПідтяжка: {2}\nРівень: {3}', info['mode'], info['func'], info['pull'] or '—', info['level'])
                 QToolTip.showText(e.globalPosition().toPoint(), tip, self)
                 return
 
 
 class GpioPanel(QWidget):
-    INTERVALS = [("Вручну", 0), ("1 с", 1000), ("2 с", 2000), ("5 с", 5000)]
+    INTERVALS = [(_T("Вручну"), 0), (_T("1 с"), 1000), (_T("2 с"), 2000), (_T("5 с"), 5000)]
 
     def __init__(self, host, parent=None):
         super().__init__(parent)
@@ -264,26 +265,26 @@ class GpioPanel(QWidget):
 
         top = QHBoxLayout()
         top.setSpacing(8)
-        top.addWidget(SubtitleLabel("🔌 Стан GPIO"))
+        top.addWidget(SubtitleLabel(_T("🔌 Стан GPIO")))
         self.model_lbl = BodyLabel("")
         self.model_lbl.setStyleSheet("color:#38bdf8;")
         top.addWidget(self.model_lbl)
         top.addStretch()
-        top.addWidget(BodyLabel("Оновлення:"))
+        top.addWidget(BodyLabel(_T("Оновлення:")))
         self.interval = ComboBox()
         self.interval.addItems([i[0] for i in self.INTERVALS])
         self.interval.setCurrentIndex(2)
         self.interval.currentIndexChanged.connect(self._apply_interval)
         top.addWidget(self.interval)
-        self.btn_refresh = PrimaryPushButton("🔄 Прочитати")
+        self.btn_refresh = PrimaryPushButton(_T("🔄 Прочитати"))
         self.btn_refresh.clicked.connect(lambda: self.refresh())
         top.addWidget(self.btn_refresh)
-        self.chk_sudo = QCheckBox("через sudo")
-        self.chk_sudo.setToolTip("Якщо без sudo з'являється «Permission denied» / «Unable to open /dev/gpiomem»")
+        self.chk_sudo = QCheckBox(_T("через sudo"))
+        self.chk_sudo.setToolTip(_T("Якщо без sudo з'являється «Permission denied» / «Unable to open /dev/gpiomem»"))
         self.chk_sudo.toggled.connect(lambda v: setattr(self, "_use_sudo", v))
         top.addWidget(self.chk_sudo)
         btn_copy = PushButton("📋")
-        btn_copy.setToolTip("Копіювати стан таблицею")
+        btn_copy.setToolTip(_T("Копіювати стан таблицею"))
         btn_copy.clicked.connect(self.copy_state)
         top.addWidget(btn_copy)
         root.addLayout(top)
@@ -306,23 +307,23 @@ class GpioPanel(QWidget):
         rl.setSpacing(6)
         flt = QHBoxLayout()
         self.filter = LineEdit()
-        self.filter.setPlaceholderText("🔎 Фільтр: GPIO17, alt, output, SDA…")
+        self.filter.setPlaceholderText(_T("🔎 Фільтр: GPIO17, alt, output, SDA…"))
         self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self._fill_table)
         flt.addWidget(self.filter, 1)
-        self.chk_active = QCheckBox("лише використовувані")
-        self.chk_active.setToolTip("Сховати піни у режимі input без підтяжки (типовий «вільний» стан)")
+        self.chk_active = QCheckBox(_T("лише використовувані"))
+        self.chk_active.setToolTip(_T("Сховати піни у режимі input без підтяжки (типовий «вільний» стан)"))
         self.chk_active.toggled.connect(self._fill_table)
         flt.addWidget(self.chk_active)
-        self.chk_internal = QCheckBox("внутрішні піни")
-        self.chk_internal.setToolTip("Показати піни, яких немає на 40-піновому роз'ємі: Pi 4 — GPIO28–57 (SD, Wi-Fi/BT),\n"
-                                     "Pi 5 — RP1 GPIO28–53 і контролери BCM2712 (номери 100+ / 200+). Зазвичай не потрібні.")
+        self.chk_internal = QCheckBox(_T("внутрішні піни"))
+        self.chk_internal.setToolTip(_T("Показати піни, яких немає на 40-піновому роз'ємі: Pi 4 — GPIO28–57 (SD, Wi-Fi/BT),\n"
+                                     "Pi 5 — RP1 GPIO28–53 і контролери BCM2712 (номери 100+ / 200+). Зазвичай не потрібні."))
         self.chk_internal.toggled.connect(self._fill_table)
         flt.addWidget(self.chk_internal)
         rl.addLayout(flt)
 
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["GPIO", "Пін", "Режим", "Функція", "Підтяжка", "Рівень", "Назва"])
+        self.table.setHorizontalHeaderLabels(["GPIO", _T("Пін"), _T("Режим"), _T("Функція"), _T("Підтяжка"), _T("Рівень"), _T("Назва")])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.verticalHeader().setVisible(False)
@@ -335,15 +336,15 @@ class GpioPanel(QWidget):
         self.iface_lbl = BodyLabel("")
         self.iface_lbl.setWordWrap(True)
         rl.addWidget(self.iface_lbl)
-        rl.addWidget(BodyLabel("🕒 Зміни рівнів"))
+        rl.addWidget(BodyLabel(_T("🕒 Зміни рівнів")))
         self.log = QListWidget()
         self.log.setMaximumHeight(120)
         rl.addWidget(self.log, 1)
         split.addWidget(right)
         split.setSizes([560, 520])
 
-        legend = BodyLabel("● синій — input (темний = 0, світлий = 1)  ● зелений — output  ● фіолетовий — альтернативна функція "
-                           "(I²C, SPI, UART…)  ● жовте кільце — рівень щойно змінився")
+        legend = BodyLabel(_T("● синій — input (темний = 0, світлий = 1)  ● зелений — output  ● фіолетовий — альтернативна функція "
+                           "(I²C, SPI, UART…)  ● жовте кільце — рівень щойно змінився"))
         legend.setStyleSheet("color:#7d8590; font-size:11px;")
         legend.setWordWrap(True)
         root.addWidget(legend)
@@ -435,27 +436,26 @@ class GpioPanel(QWidget):
             if not state:
                 low = raw.lower()
                 if "permission" in low or "unable to open" in low or "gpiomem" in low:
-                    msg = ("⚠️ Немає прав читати GPIO. Увімкніть «через sudo» або додайте користувача в групу gpio: "
-                           "sudo usermod -aG gpio $USER")
+                    msg = (_T("⚠️ Немає прав читати GPIO. Увімкніть «через sudo» або додайте користувача в групу gpio: "
+                           "sudo usermod -aG gpio $USER"))
                 elif not tools:
-                    msg = ("⚠️ Не знайдено `pinctrl` / `raspi-gpio`. Це не Raspberry Pi OS або інструмент не встановлено: "
-                           "sudo apt install raspi-gpio")
+                    msg = (_T("⚠️ Не знайдено `pinctrl` / `raspi-gpio`. Це не Raspberry Pi OS або інструмент не встановлено: "
+                           "sudo apt install raspi-gpio"))
                 else:
-                    msg = "⚠️ Не вдалося розібрати вивід GPIO: " + (raw.strip()[:200] or "порожньо")
+                    msg = _T("⚠️ Не вдалося розібрати вивід GPIO: ") + (raw.strip()[:200] or _T("порожньо"))
                 self.status.setText(msg)
                 self.status.setStyleSheet("color:#fbbf24;")
                 return
             self._update_state(state)
             n_head = sum(1 for i in state.values() if i.get("header", True))
             n_int = len(state) - n_head
-            self.chk_internal.setText(f"внутрішні піни ({n_int})" if n_int else "внутрішні піни")
-            self.status.setText(f"Інструмент: {'pinctrl' if 'pinctrl' in tools else 'raspi-gpio'} • "
-                                f"оновлено {time.strftime('%H:%M:%S')} • роз'єм: {n_head} пінів"
-                                + (f" • внутрішніх / інших контролерів: {n_int} (сховано)" if n_int and not
-                                   self.chk_internal.isChecked() else f" • внутрішніх: {n_int}" if n_int else ""))
+            self.chk_internal.setText(_TF('внутрішні піни ({0})', n_int) if n_int else _T("внутрішні піни"))
+            self.status.setText(_TF("Інструмент: {0} • оновлено {1} • роз'єм: {2} пінів", 'pinctrl' if 'pinctrl' in tools else 'raspi-gpio', time.strftime('%H:%M:%S'), n_head)
+                                + (_TF(' • внутрішніх / інших контролерів: {0} (сховано)', n_int) if n_int and not
+                                   self.chk_internal.isChecked() else _TF(' • внутрішніх: {0}', n_int) if n_int else ""))
             self.status.setStyleSheet("color:#7d8590;")
         except Exception as e:
-            self.status.setText(f"Помилка розбору: {e}")
+            self.status.setText(_TF('Помилка розбору: {0}', e))
 
     def _show_interfaces(self, ifaces):
         i2c = [i for i in ifaces if "/dev/i2c" in i]
@@ -465,10 +465,10 @@ class GpioPanel(QWidget):
 
         def mark(lst, label):
             return f"{'🟢' if lst else '⚪'} {label}" + (
-                f" ({', '.join(x.split('/')[-1] for x in lst[:3])})" if lst else " (вимкнено)")
-        self.iface_lbl.setText("Інтерфейси: " + "   ".join([
+                f" ({', '.join(x.split('/')[-1] for x in lst[:3])})" if lst else _T(" (вимкнено)"))
+        self.iface_lbl.setText(_T("Інтерфейси: ") + "   ".join([
             mark(i2c, "I²C"), mark(spi, "SPI"), mark(uart, "UART"),
-            f"{'🟢' if w1 else '⚪'} 1-Wire" + (f" ({len(w1)} пристр.)" if w1 else " (немає)")]))
+            f"{'🟢' if w1 else '⚪'} 1-Wire" + (_TF(' ({0} пристр.)', len(w1)) if w1 else _T(" (немає)"))]))
 
     def _update_state(self, state):
         now = time.time()
@@ -481,7 +481,7 @@ class GpioPanel(QWidget):
                 if old and (old.get("level") != info.get("level") or old.get("mode") != info.get("mode")):
                     self.changed[bcm] = now + 3.0
                     if old.get("mode") != info.get("mode"):
-                        txt = f"GPIO{bcm}: режим {old.get('mode')} → {info.get('mode')} ({info.get('func')})"
+                        txt = _TF('GPIO{0}: режим {1} → {2} ({3})', bcm, old.get('mode'), info.get('mode'), info.get('func'))
                     else:
                         txt = f"GPIO{bcm}: {old.get('level')} → {info.get('level')}  ({info.get('func')})"
                     self.log.insertItem(0, f"[{stamp}] {txt}")
@@ -513,7 +513,7 @@ class GpioPanel(QWidget):
         for r, bcm in enumerate(rows):
             info = self.state[bcm]
             lvl = info.get("level")
-            vals = [f"GPIO{bcm}", str(BCM_TO_PIN.get(bcm, "—")) if info.get("header", True) else "внутр.",
+            vals = [f"GPIO{bcm}", str(BCM_TO_PIN.get(bcm, "—")) if info.get("header", True) else _T("внутр."),
                     info["mode"], info["func"], info["pull"] or "—",
                     "—" if lvl is None else ("1 (HIGH)" if lvl else "0 (LOW)"), info.get("name", "")]
             for c, v in enumerate(vals):
@@ -543,11 +543,11 @@ class GpioPanel(QWidget):
                 return
 
     def copy_state(self):
-        lines = ["GPIO\tПін\tРежим\tФункція\tПідтяжка\tРівень"]
+        lines = [_T("GPIO\tПін\tРежим\tФункція\tПідтяжка\tРівень")]
         for bcm in sorted(self.state):
             i = self.state[bcm]
             if not i.get("header", True) and not self.chk_internal.isChecked():
                 continue
             lines.append(f"GPIO{bcm}\t{BCM_TO_PIN.get(bcm, '')}\t{i['mode']}\t{i['func']}\t{i['pull'] or ''}\t{i.get('level')}")
         QGuiApplication.clipboard().setText("\n".join(lines))
-        self.status.setText("Таблицю GPIO скопійовано в буфер обміну.")
+        self.status.setText(_T("Таблицю GPIO скопійовано в буфер обміну."))

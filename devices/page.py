@@ -1,5 +1,6 @@
 """Сторінка «USB і доступ»: дерево USB-пристроїв, драйвери, права на /dev-вузли, хто тримає порт,
 конфлікти (brltty / ModemManager) і генератор udev-правил з установкою через pkexec."""
+from core.i18n import _T, _TF
 import os
 import shlex
 import sys
@@ -48,19 +49,19 @@ class UsbPage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(10)
-        hdr = PageHeader("🔌", "USB і доступ",
-                         "Що підключено, який драйвер підхопився, чи є права на порт, хто його тримає — "
-                         "і udev-правила, щоб більше не бачити «Permission denied»")
-        self.chk_hubs = CheckBox("Показувати хаби")
+        hdr = PageHeader("🔌", _T("USB і доступ"),
+                         _T("Що підключено, який драйвер підхопився, чи є права на порт, хто його тримає — "
+                         "і udev-правила, щоб більше не бачити «Permission denied»"))
+        self.chk_hubs = CheckBox(_T("Показувати хаби"))
         self.chk_hubs.stateChanged.connect(lambda *_: self.refresh())
         hdr.right.addWidget(self.chk_hubs)
-        b = PushButton("⟳ Оновити")
+        b = PushButton(_T("⟳ Оновити"))
         b.clicked.connect(self.refresh)
         hdr.right.addWidget(b)
         lay.addWidget(hdr)
 
         # ---- стан доступу ----
-        self.access_card = Card("🛡 Доступ до портів", "Групи поточного користувача і сервіси, що можуть заважати")
+        self.access_card = Card(_T("🛡 Доступ до портів"), _T("Групи поточного користувача і сервіси, що можуть заважати"))
         self.groups_row = QHBoxLayout()
         self.groups_row.setSpacing(6)
         self.access_card.body.addLayout(self.groups_row)
@@ -75,9 +76,9 @@ class UsbPage(QWidget):
 
         split = QSplitter(Qt.Orientation.Horizontal)
         # ---- таблиця пристроїв ----
-        left = Card("🧷 USB-пристрої")
+        left = Card(_T("🧷 USB-пристрої"))
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Пристрій", "VID:PID", "Виробник", "Драйвер", "Вузли /dev"])
+        self.table.setHorizontalHeaderLabels([_T("Пристрій"), "VID:PID", _T("Виробник"), _T("Драйвер"), _T("Вузли /dev")])
         hh = self.table.horizontalHeader()
         for c in (0, 1, 2, 3):
             hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
@@ -102,13 +103,13 @@ class UsbPage(QWidget):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(8, 0, 0, 0)
         rl.setSpacing(10)
-        self.det_card = Card("ℹ️ Деталі")
+        self.det_card = Card(_T("ℹ️ Деталі"))
         self.det_grid = QGridLayout()
         self.det_grid.setHorizontalSpacing(14)
         self.det_grid.setVerticalSpacing(4)
         self.det_card.body.addLayout(self.det_grid)
         self.nodes = QTableWidget(0, 5)
-        self.nodes.setHorizontalHeaderLabels(["Вузол", "Права", "Власник:група", "Доступ", "Відкритий у"])
+        self.nodes.setHorizontalHeaderLabels([_T("Вузол"), _T("Права"), _T("Власник:група"), _T("Доступ"), _T("Відкритий у")])
         nh = self.nodes.horizontalHeader()
         for c in range(4):
             nh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
@@ -119,36 +120,36 @@ class UsbPage(QWidget):
         self.nodes.setMaximumHeight(150)
         self.det_card.body.addWidget(self.nodes)
         nb = QHBoxLayout()
-        self.btn_release = PushButton("🔓 Звільнити вибраний порт")
-        self.btn_release.setToolTip("Якщо порт тримає ця програма — монітор тимчасово його відпустить. "
-                                    "Якщо інша — запропоную її завершити")
+        self.btn_release = PushButton(_T("🔓 Звільнити вибраний порт"))
+        self.btn_release.setToolTip(_T("Якщо порт тримає ця програма — монітор тимчасово його відпустить. "
+                                    "Якщо інша — запропоную її завершити"))
         self.btn_release.clicked.connect(self.release_selected)
         nb.addWidget(self.btn_release)
-        b = PushButton("📋 Копіювати опис")
+        b = PushButton(_T("📋 Копіювати опис"))
         b.clicked.connect(lambda: copy_text(self._describe(self.cur)) if self.cur else None)
         nb.addWidget(b)
         nb.addStretch(1)
         self.det_card.body.addLayout(nb)
         rl.addWidget(self.det_card)
 
-        u = Card("📜 udev-правило", "Постійний доступ без sudo і стабільне ім'я порту (/dev/esp32 замість ttyACM0)")
+        u = Card(_T("📜 udev-правило"), _T("Постійний доступ без sudo і стабільне ім'я порту (/dev/esp32 замість ttyACM0)"))
         form = QHBoxLayout()
         self.cmb_mode = ComboBox()
-        for val, text in (("uaccess", "Поточному користувачу (uaccess)"), ("plugdev", "Групі plugdev (0660)"),
-                          ("all", "Усім (0666)")):
+        for val, text in (("uaccess", _T("Поточному користувачу (uaccess)")), ("plugdev", _T("Групі plugdev (0660)")),
+                          ("all", _T("Усім (0666)"))):
             self.cmb_mode.addItem(text, userData=val)
         self.cmb_mode.currentIndexChanged.connect(self._update_rule)
         form.addWidget(self.cmb_mode)
         self.ed_link = LineEdit()
-        self.ed_link.setPlaceholderText("симлінк, напр. esp32 (необов'язково)")
+        self.ed_link.setPlaceholderText(_T("симлінк, напр. esp32 (необов'язково)"))
         self.ed_link.textChanged.connect(self._update_rule)
         form.addWidget(self.ed_link, 1)
         u.body.addLayout(form)
         form = QHBoxLayout()
-        self.chk_any_pid = CheckBox("Усі PID виробника")
+        self.chk_any_pid = CheckBox(_T("Усі PID виробника"))
         self.chk_any_pid.stateChanged.connect(self._update_rule)
         form.addWidget(self.chk_any_pid)
-        self.chk_mm = CheckBox("Сховати від ModemManager")
+        self.chk_mm = CheckBox(_T("Сховати від ModemManager"))
         self.chk_mm.setChecked(True)
         self.chk_mm.stateChanged.connect(self._update_rule)
         form.addWidget(self.chk_mm)
@@ -159,19 +160,19 @@ class UsbPage(QWidget):
         self.rule.setMinimumHeight(140)
         u.body.addWidget(self.rule, 1)
         ub = QHBoxLayout()
-        b = PushButton("🧰 Набір для всього ембедед-заліза")
+        b = PushButton(_T("🧰 Набір для всього ембедед-заліза"))
         b.setToolTip("ST-Link, J-Link, CMSIS-DAP, ESP, CP210x, CH34x, FTDI, RP2040, Nordic, AVR, sigrok…")
         b.clicked.connect(self._preset_rules)
         ub.addWidget(b)
         ub.addStretch(1)
-        b = PushButton("📋 Копіювати")
+        b = PushButton(_T("📋 Копіювати"))
         b.clicked.connect(lambda: copy_text(self.rule.toPlainText()))
         ub.addWidget(b)
-        b = PushButton("💾 Зберегти…")
+        b = PushButton(_T("💾 Зберегти…"))
         b.clicked.connect(self._save_rule)
         ub.addWidget(b)
-        self.btn_install = PrimaryPushButton("⚙ Встановити (pkexec)")
-        self.btn_install.setToolTip("Скопіювати у /etc/udev/rules.d/ і перезавантажити udev. Система попросить пароль")
+        self.btn_install = PrimaryPushButton(_T("⚙ Встановити (pkexec)"))
+        self.btn_install.setToolTip(_T("Скопіювати у /etc/udev/rules.d/ і перезавантажити udev. Система попросить пароль"))
         self.btn_install.clicked.connect(self._install_rule)
         self.btn_install.setEnabled(IS_LINUX)
         ub.addWidget(self.btn_install)
@@ -212,20 +213,20 @@ class UsbPage(QWidget):
                                            kind_color("ok") if d.known else None, d.hint))
             self.table.setItem(r, 1, _item(d.vidpid))
             self.table.setItem(r, 2, _item(d.vendor))
-            drv = ", ".join(d.drivers) or "— немає"
+            drv = ", ".join(d.drivers) or _T("— немає")
             self.table.setItem(r, 3, _item(drv, None if d.drivers else kind_color("warn"),
-                                           "" if d.drivers else "Жоден драйвер ядра не прив'язаний — для ST-Link, "
-                                                                "DFU, J-Link це нормально (працюють через libusb)"))
+                                           "" if d.drivers else _T("Жоден драйвер ядра не прив'язаний — для ST-Link, "
+                                                                "DFU, J-Link це нормально (працюють через libusb)")))
             self.table.setItem(r, 4, _item(", ".join(os.path.basename(n) for n in d.nodes) or "—"))
             if d.path == keep:
                 sel = r
         self.table.blockSignals(False)
         if not IS_LINUX:
-            self.empty_lbl.setText("Повний перелік USB доступний на Linux. Тут — лише послідовні порти.")
+            self.empty_lbl.setText(_T("Повний перелік USB доступний на Linux. Тут — лише послідовні порти."))
         elif not self.devices:
-            self.empty_lbl.setText("USB-пристроїв не знайдено.")
+            self.empty_lbl.setText(_T("USB-пристроїв не знайдено."))
         else:
-            self.empty_lbl.setText(f"Пристроїв: {len(self.devices)}. ★ — відома програмі плата або адаптер.")
+            self.empty_lbl.setText(_TF('Пристроїв: {0}. ★ — відома програмі плата або адаптер.', len(self.devices)))
         if self.devices:
             self.table.selectRow(sel)
             self._on_select()
@@ -252,24 +253,22 @@ class UsbPage(QWidget):
     def _refresh_access(self):
         _clear_layout(self.groups_row)
         user = us.current_user()
-        self.groups_row.addWidget(QLabel(f"Користувач <b>{user}</b>:"))
+        self.groups_row.addWidget(QLabel(_TF('Користувач <b>{0}</b>:', user)))
         st = us.group_status(self._relevant_groups())
         hints = []
-        labels = {"active": ("✔ {}", "ok"), "relogin": ("⟳ {} — перелогіньтесь", "warn"),
-                  "missing": ("✖ {}", "err"), "nogroup": ("— {} (немає в системі)", "dim")}
+        labels = {"active": ("✔ {}", "ok"), "relogin": (_T("⟳ {} — перелогіньтесь"), "warn"),
+                  "missing": ("✖ {}", "err"), "nogroup": (_T("— {} (немає в системі)"), "dim")}
         for g, s in st.items():
             fmt, kind = labels[s]
             self.groups_row.addWidget(Chip(fmt.format(g), kind))
             if s == "missing" and g != "plugdev":
-                hints.append(f"Додайте себе в групу {g}: <code>sudo usermod -aG {g} {user}</code>, потім вийдіть "
-                             f"із системи і зайдіть знову.")
+                hints.append(_TF('Додайте себе в групу {0}: <code>sudo usermod -aG {1} {2}</code>, потім вийдіть із системи і зайдіть знову.', g, g, user))
             elif s == "relogin":
-                hints.append(f"Вас уже додано в {g}, але поточний сеанс старий — вийдіть і зайдіть знову "
-                             f"(або <code>newgrp {g}</code> у терміналі).")
+                hints.append(_TF('Вас уже додано в {0}, але поточний сеанс старий — вийдіть і зайдіть знову (або <code>newgrp {1}</code> у терміналі).', g, g))
         self.groups_row.addStretch(1)
         self.access_hint.setText("<br>".join(hints) if hints else
-                                 "Права на послідовні порти є. Для ST-Link / DFU / J-Link (працюють через libusb) "
-                                 "може знадобитися udev-правило — його можна згенерувати нижче.")
+                                 _T("Права на послідовні порти є. Для ST-Link / DFU / J-Link (працюють через libusb) "
+                                 "може знадобитися udev-правило — його можна згенерувати нижче."))
 
         _clear_layout(self.conflicts_box)
         for name, kind, text, cmd in us.conflicts():
@@ -278,8 +277,8 @@ class UsbPage(QWidget):
             lbl = QLabel(f"{text} <code>{cmd}</code>")
             lbl.setWordWrap(True)
             row.addWidget(lbl, 1)
-            b = PushButton("📋 Команда")
-            b.setToolTip(f"Скопіювати в буфер: {cmd}")
+            b = PushButton(_T("📋 Команда"))
+            b.setToolTip(_TF('Скопіювати в буфер: {0}', cmd))
             b.clicked.connect(lambda *_, c=cmd: copy_text(c))
             row.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
             self.conflicts_box.addLayout(row)
@@ -302,20 +301,20 @@ class UsbPage(QWidget):
     def _show_details(self, d):
         _clear_layout(self.det_grid)
         if not d:
-            self.det_grid.addWidget(QLabel("Оберіть пристрій у списку"), 0, 0)
+            self.det_grid.addWidget(QLabel(_T("Оберіть пристрій у списку")), 0, 0)
             self.nodes.setRowCount(0)
             return
-        rows = [("Назва", d.title), ("Виробник", d.vendor), ("VID:PID", d.vidpid),
-                ("За базою usb.ids", " · ".join(x for x in (d.vendor_name, d.product_name) if x) or "—"),
-                ("Серійний номер", d.serial or "—"), ("Швидкість", us.speed_text(d.speed) or "—"),
-                ("USB", d.usb_version or "—"), ("Клас", us.class_text(d.cls) or "—"),
-                ("Живлення", d.max_power or "—"), ("Шина / адреса", f"{d.busnum:03d} / {d.devnum:03d}  ({d.devnode})"),
-                ("Порт (sysfs)", d.path)]
+        rows = [(_T("Назва"), d.title), (_T("Виробник"), d.vendor), ("VID:PID", d.vidpid),
+                (_T("За базою usb.ids"), " · ".join(x for x in (d.vendor_name, d.product_name) if x) or "—"),
+                (_T("Серійний номер"), d.serial or "—"), (_T("Швидкість"), us.speed_text(d.speed) or "—"),
+                ("USB", d.usb_version or "—"), (_T("Клас"), us.class_text(d.cls) or "—"),
+                (_T("Живлення"), d.max_power or "—"), (_T("Шина / адреса"), f"{d.busnum:03d} / {d.devnum:03d}  ({d.devnode})"),
+                (_T("Порт (sysfs)"), d.path)]
         if d.hint:
-            rows.append(("Підказка", d.hint))
-        ifs = "; ".join(f"{i.name.split(':')[-1]} {us.class_text(i.cls)} → {i.driver or 'без драйвера'}"
+            rows.append((_T("Підказка"), d.hint))
+        ifs = "; ".join(f"{i.name.split(':')[-1]} {us.class_text(i.cls)} → {i.driver or _T('без драйвера')}"
                         for i in d.interfaces)
-        rows.append(("Інтерфейси", ifs or "—"))
+        rows.append((_T("Інтерфейси"), ifs or "—"))
         for r, (k, v) in enumerate(rows):
             kl = QLabel(k)
             kl.setStyleSheet("color: gray;")
@@ -335,14 +334,14 @@ class UsbPage(QWidget):
             a = us.node_access(n)
             hs = us.holders_of(n)
             if not a.exists:
-                access, col = "немає вузла", kind_color("warn")
+                access, col = _T("немає вузла"), kind_color("warn")
             elif a.readable and a.writable:
-                access, col = "✔ читання і запис", kind_color("ok")
+                access, col = _T("✔ читання і запис"), kind_color("ok")
             elif a.readable:
-                access, col = "◐ лише читання", kind_color("warn")
+                access, col = _T("◐ лише читання"), kind_color("warn")
             else:
-                access, col = "✖ немає доступу", kind_color("err")
-            who = ", ".join(("ця програма" + (f" ({reg.owner_of(n)})" if reg.owner_of(n) else "")) if h.is_self
+                access, col = _T("✖ немає доступу"), kind_color("err")
+            who = ", ".join((_T("ця програма") + (f" ({reg.owner_of(n)})" if reg.owner_of(n) else "")) if h.is_self
                             else f"{h.name} [{h.pid}]" for h in hs) or "—"
             self.nodes.setItem(r, 0, _item(n))
             self.nodes.setItem(r, 1, _item(a.mode or "—"))
@@ -354,9 +353,9 @@ class UsbPage(QWidget):
             self.nodes.selectRow(0)
 
     def _describe(self, d):
-        lines = [f"{d.title} ({d.vidpid})", f"Виробник: {d.vendor}", f"Серійний: {d.serial or '—'}",
-                 f"Швидкість: {us.speed_text(d.speed)}", f"Драйвери: {', '.join(d.drivers) or '—'}",
-                 f"Вузли: {', '.join(d.nodes) or '—'}", f"sysfs: {d.path}, {d.devnode}"]
+        lines = [f"{d.title} ({d.vidpid})", _TF('Виробник: {0}', d.vendor), _TF('Серійний: {0}', d.serial or '—'),
+                 _TF('Швидкість: {0}', us.speed_text(d.speed)), _TF('Драйвери: {0}', ', '.join(d.drivers) or '—'),
+                 _TF('Вузли: {0}', ', '.join(d.nodes) or '—'), f"sysfs: {d.path}, {d.devnode}"]
         return "\n".join(lines)
 
     def release_selected(self):
@@ -366,21 +365,20 @@ class UsbPage(QWidget):
         node = self.nodes.item(r, 0).text()
         hs = us.holders_of(node)
         if not hs:
-            QMessageBox.information(self, "Порт вільний", f"{node} зараз ніхто не тримає.")
+            QMessageBox.information(self, _T("Порт вільний"), _TF('{0} зараз ніхто не тримає.', node))
             return
         for h in hs:
             if h.is_self:
                 PortRegistry.instance().request_release(node)
                 continue
             ans = QMessageBox.question(
-                self, "Завершити процес?",
-                f"{node} відкритий у процесі «{h.name}» (PID {h.pid}):\n{h.cmdline[:300]}\n\n"
-                f"Надіслати йому SIGTERM? Незбережені дані в ньому можуть втратитися.")
+                self, _T("Завершити процес?"),
+                _TF('{0} відкритий у процесі «{1}» (PID {2}):\n{3}\n\nНадіслати йому SIGTERM? Незбережені дані в ньому можуть втратитися.', node, h.name, h.pid, h.cmdline[:300]))
             if ans == QMessageBox.StandardButton.Yes:
                 try:
                     us.terminate(h.pid)
                 except OSError as e:
-                    QMessageBox.warning(self, "Не вдалося", f"{e}")
+                    QMessageBox.warning(self, _T("Не вдалося"), f"{e}")
         QTimer.singleShot(700, self.refresh)
 
     # ------------------------------ udev ------------------------------
@@ -401,8 +399,8 @@ class UsbPage(QWidget):
         self.rule.setPlainText(us.udev_file(entries, self.cmb_mode.currentData(), self.chk_mm.isChecked()))
 
     def _save_rule(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти udev-правило", self._rule_file_name,
-                                              "udev rules (*.rules);;Усі (*)")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти udev-правило"), self._rule_file_name,
+                                              _T("udev rules (*.rules);;Усі (*)"))
         if path:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(self.rule.toPlainText())
@@ -412,9 +410,8 @@ class UsbPage(QWidget):
         if not text:
             return
         dst = self._rule_file_name
-        ans = QMessageBox.question(self, "Встановити udev-правило?",
-                                   f"Файл буде записано в /etc/udev/rules.d/{dst}, після чого udev перечитає "
-                                   f"правила. Система попросить пароль адміністратора.\n\nПродовжити?")
+        ans = QMessageBox.question(self, _T("Встановити udev-правило?"),
+                                   _TF('Файл буде записано в /etc/udev/rules.d/{0}, після чого udev перечитає правила. Система попросить пароль адміністратора.\n\nПродовжити?', dst))
         if ans != QMessageBox.StandardButton.Yes:
             return
         fd, tmp = tempfile.mkstemp(prefix="edt-udev-", suffix=".rules")
@@ -424,7 +421,7 @@ class UsbPage(QWidget):
         self._proc = QProcess(self)
         self._proc.finished.connect(self._install_done)
         self.btn_install.setEnabled(False)
-        self.install_status.setText("⏳ Очікую підтвердження пароля…")
+        self.install_status.setText(_T("⏳ Очікую підтвердження пароля…"))
         self._proc.start("pkexec", ["sh", "-c", us.install_command(tmp, dst)])
 
     def _install_done(self, code, _status):
@@ -435,11 +432,9 @@ class UsbPage(QWidget):
         except OSError:
             pass
         if code == 0:
-            self.install_status.setText(f"<span style='color:{kind_color('ok')}'>✔ Встановлено: "
-                                        f"/etc/udev/rules.d/{self._rule_file_name}. Перепідключіть пристрій.</span>")
+            self.install_status.setText(_TF("<span style='color:{0}'>✔ Встановлено: /etc/udev/rules.d/{1}. Перепідключіть пристрій.</span>", kind_color('ok'), self._rule_file_name))
             QTimer.singleShot(1500, self.refresh)
         elif code in (126, 127):
-            self.install_status.setText("Скасовано (пароль не введено).")
+            self.install_status.setText(_T("Скасовано (пароль не введено)."))
         else:
-            self.install_status.setText(f"<span style='color:{kind_color('err')}'>✖ Помилка ({code}): "
-                                        f"{shlex.quote(err)[:300]}</span>")
+            self.install_status.setText(_TF("<span style='color:{0}'>✖ Помилка ({1}): {2}</span>", kind_color('err'), code, shlex.quote(err)[:300]))

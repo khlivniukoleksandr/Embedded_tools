@@ -1,4 +1,5 @@
 """Сторінка «Конструктор плат»: проєкти, полотно зі схемою підключень, бібліотека, властивості, розпіновка, перевірка."""
+from core.i18n import _T, _TF
 import csv
 import glob
 import json
@@ -27,10 +28,10 @@ from .dialogs import CodeDialog, TargetDialog
 from .guide import EmptyState, HelpDialog, SidePanel, Tour, build_example
 
 KINDS = ["io", "in", "out", "analog", "power", "gnd", "ctrl", "passive", "nc"]
-KIND_UA = {"io": "вхід/вихід", "in": "вхід", "out": "вихід", "analog": "аналоговий", "power": "живлення", "gnd": "земля",
-           "ctrl": "керування (RST/EN)", "passive": "пасивний", "nc": "не підключено"}
+KIND_UA = {"io": _T("вхід/вихід"), "in": _T("вхід"), "out": _T("вихід"), "analog": _T("аналоговий"), "power": _T("живлення"), "gnd": _T("земля"),
+           "ctrl": _T("керування (RST/EN)"), "passive": _T("пасивний"), "nc": _T("не підключено")}
 ROLES = ["", "i2c_sda", "i2c_scl", "spi_sck", "spi_mosi", "spi_miso", "spi_cs", "uart_tx", "uart_rx", "pwm", "adc", "1wire"]
-FAMILIES = [("module", "Модуль / датчик"), ("esp32", "ESP32"), ("esp32s3", "ESP32-S3"), ("esp32c3", "ESP32-C3"),
+FAMILIES = [("module", _T("Модуль / датчик")), ("esp32", "ESP32"), ("esp32s3", "ESP32-S3"), ("esp32c3", "ESP32-C3"),
             ("esp8266", "ESP8266"), ("stm32", "STM32"), ("rp2040", "RP2040"), ("avr", "AVR (Arduino)")]
 
 
@@ -49,60 +50,60 @@ def _slug(s):
 class PartEditorDialog(QDialog):
     def __init__(self, part=None, parent=None, allow_library=True):
         super().__init__(parent)
-        self.setWindowTitle("Компонент — піни й опис")
+        self.setWindowTitle(_T("Компонент — піни й опис"))
         self.resize(980, 680)
-        part = part or library.generic_module(4, 0, "Мій модуль")
+        part = part or library.generic_module(4, 0, _T("Мій модуль"))
         self.part = part
         lay = QVBoxLayout(self)
         form = QFormLayout()
         self.name = LineEdit()
         self.name.setText(part.get("name", ""))
-        form.addRow("Назва:", self.name)
+        form.addRow(_T("Назва:"), self.name)
         row = QHBoxLayout()
         self.cat = EditableComboBox()
-        self.cat.addItems(["Плати МК", "Датчики", "Дисплеї", "Модулі зв'язку", "Виконавчі", "Живлення", "Пасивні", "Власні"])
-        self.cat.setText(part.get("category", "Власні"))
+        self.cat.addItems([_T("Плати МК"), _T("Датчики"), _T("Дисплеї"), _T("Модулі зв'язку"), _T("Виконавчі"), _T("Живлення"), _T("Пасивні"), _T("Власні")])
+        self.cat.setText(part.get("category", _T("Власні")))
         row.addWidget(self.cat)
         self.fam = ComboBox()
         for k, v in FAMILIES:
             self.fam.addItem(v, userData=k)
         self.fam.setCurrentIndex(max(0, [k for k, _ in FAMILIES].index(part.get("family", "module")) if part.get("family", "module") in [k for k, _ in FAMILIES] else 0))
-        self.fam.setToolTip("Для плат МК: вмикає перевірки (strapping, АЦП, апаратні інтерфейси) і генерацію pins.h")
-        row.addWidget(QLabel("Тип:"))
+        self.fam.setToolTip(_T("Для плат МК: вмикає перевірки (strapping, АЦП, апаратні інтерфейси) і генерацію pins.h"))
+        row.addWidget(QLabel(_T("Тип:")))
         row.addWidget(self.fam)
         self.color = part.get("color", "#374151")
-        self.btn_color = PushButton("🎨 Колір")
+        self.btn_color = PushButton(_T("🎨 Колір"))
         self.btn_color.clicked.connect(self._pick_color)
         self._paint_color()
         row.addWidget(self.btn_color)
-        form.addRow("Категорія:", row)
+        form.addRow(_T("Категорія:"), row)
         self.doc = LineEdit()
         self.doc.setText(part.get("doc", ""))
-        self.doc.setPlaceholderText("посилання на datasheet / документацію")
-        form.addRow("Документація:", self.doc)
+        self.doc.setPlaceholderText(_T("посилання на datasheet / документацію"))
+        form.addRow(_T("Документація:"), self.doc)
         self.notes = QPlainTextEdit(part.get("notes", ""))
         self.notes.setMaximumHeight(60)
-        form.addRow("Опис:", self.notes)
+        form.addRow(_T("Опис:"), self.notes)
         self.feats = QPlainTextEdit("\n".join(f"{a} = {b}" for a, b in part.get("features", [])))
-        self.feats.setPlaceholderText("Що є на платі, по рядку: 💡 LED = GPIO2   /   🔘 RESET = EN   /   🔘 BOOT = GPIO0")
+        self.feats.setPlaceholderText(_T("Що є на платі, по рядку: 💡 LED = GPIO2   /   🔘 RESET = EN   /   🔘 BOOT = GPIO0"))
         self.feats.setMaximumHeight(70)
-        form.addRow("На платі:", self.feats)
+        form.addRow(_T("На платі:"), self.feats)
         lay.addLayout(form)
 
         bar = QHBoxLayout()
-        for t, fn in (("＋ Пін", self._add), ("－ Видалити", self._del), ("↑", lambda: self._move(-1)), ("↓", lambda: self._move(1)),
-                      ("📋 Швидке заповнення…", self._bulk)):
+        for t, fn in ((_T("＋ Пін"), self._add), (_T("－ Видалити"), self._del), ("↑", lambda: self._move(-1)), ("↓", lambda: self._move(1)),
+                      (_T("📋 Швидке заповнення…"), self._bulk)):
             b = PushButton(t)
             b.clicked.connect(fn)
             bar.addWidget(b)
         bar.addStretch(1)
-        hint = QLabel("Сторона: L — зліва, R — справа, T — зверху, B — знизу")
+        hint = QLabel(_T("Сторона: L — зліва, R — справа, T — зверху, B — знизу"))
         hint.setStyleSheet("color: gray;")
         bar.addWidget(hint)
         lay.addLayout(bar)
         self.table = QTableWidget(0, 8)
-        self.table.setHorizontalHeaderLabels(["Сторона", "Назва", "Тип", "Функції / опис", "Роль (для перевірок)",
-                                              "Напруга, В", "GPIO №", "Примітка"])
+        self.table.setHorizontalHeaderLabels([_T("Сторона"), _T("Назва"), _T("Тип"), _T("Функції / опис"), _T("Роль (для перевірок)"),
+                                              _T("Напруга, В"), "GPIO №", _T("Примітка")])
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.table.setColumnWidth(1, 130)
         self.table.setColumnWidth(2, 140)
@@ -112,7 +113,7 @@ class PartEditorDialog(QDialog):
         for p in part.get("pins", []):
             self._add(p)
         bottom = QHBoxLayout()
-        self.chk_lib = CheckBox("Зберегти також у «Мої компоненти»")
+        self.chk_lib = CheckBox(_T("Зберегти також у «Мої компоненти»"))
         self.chk_lib.setChecked(allow_library)
         bottom.addWidget(self.chk_lib)
         bottom.addStretch(1)
@@ -126,7 +127,7 @@ class PartEditorDialog(QDialog):
         self.btn_color.setStyleSheet(f"PushButton {{ border-left: 14px solid {self.color}; }}")
 
     def _pick_color(self):
-        c = QColorDialog.getColor(QColor(self.color), self, "Колір корпусу")
+        c = QColorDialog.getColor(QColor(self.color), self, _T("Колір корпусу"))
         if c.isValid():
             self.color = c.name()
             self._paint_color()
@@ -195,11 +196,11 @@ class PartEditorDialog(QDialog):
 
     def _bulk(self):
         text, ok = QInputDialog.getMultiLineText(
-            self, "Швидке заповнення пінів",
-            "Кожен рядок — сторона і список пінів через кому, напр.:\n"
+            self, _T("Швидке заповнення пінів"),
+            _T("Кожен рядок — сторона і список пінів через кому, напр.:\n"
             "L: VCC, GND, SCL, SDA\nR: INT, AD0\n\nабо по одному піну в рядку:  назва ; сторона ; тип ; функції\n"
             "Тип визначається автоматично (VCC/3V3/5V → живлення, GND → земля, SDA/SCL/TX/RX… → роль).\n"
-            "Наявні піни буде замінено.", "L: VCC, GND, SCL, SDA")
+            "Наявні піни буде замінено."), "L: VCC, GND, SCL, SDA")
         if not ok or not text.strip():
             return
         pins = []
@@ -245,11 +246,11 @@ class PartEditorDialog(QDialog):
 
     def _accept(self):
         if not self.name.text().strip():
-            QMessageBox.warning(self, "Компонент", "Вкажіть назву.")
+            QMessageBox.warning(self, _T("Компонент"), _T("Вкажіть назву."))
             return
         pins = [self._row(r) for r in range(self.table.rowCount())]
         if not pins:
-            QMessageBox.warning(self, "Компонент", "Додайте хоча б один пін.")
+            QMessageBox.warning(self, _T("Компонент"), _T("Додайте хоча б один пін."))
             return
         feats = []
         for line in self.feats.toPlainText().splitlines():
@@ -258,7 +259,7 @@ class PartEditorDialog(QDialog):
                 feats.append([a.strip(), b.strip()])
             elif line.strip():
                 feats.append([line.strip(), ""])
-        self.result_part = dict(self.part, name=self.name.text().strip(), category=self.cat.text().strip() or "Власні",
+        self.result_part = dict(self.part, name=self.name.text().strip(), category=self.cat.text().strip() or _T("Власні"),
                                 family=self.fam.currentData(), color=self.color, doc=self.doc.text().strip(),
                                 notes=self.notes.toPlainText().strip(), features=feats, pins=pins)
         if not self.result_part.get("id"):
@@ -270,27 +271,27 @@ class PartEditorDialog(QDialog):
 class WireDialog(QDialog):
     def __init__(self, wire, title, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Дріт")
+        self.setWindowTitle(_T("Дріт"))
         self.wire = wire
         lay = QFormLayout(self)
         lay.addRow(QLabel(title))
         self.label = LineEdit()
         self.label.setText(wire.get("label", ""))
-        self.label.setPlaceholderText("напр. I2C_SDA, LED_STATUS (порожньо — автоматично)")
-        lay.addRow("Підпис / назва мережі:", self.label)
+        self.label.setPlaceholderText(_T("напр. I2C_SDA, LED_STATUS (порожньо — автоматично)"))
+        lay.addRow(_T("Підпис / назва мережі:"), self.label)
         self.color = wire.get("color", "")
-        self.btn = PushButton("🎨 Колір (авто)" if not self.color else "🎨 Колір")
+        self.btn = PushButton(_T("🎨 Колір (авто)") if not self.color else _T("🎨 Колір"))
         self.btn.clicked.connect(self._pick)
-        b2 = PushButton("Авто")
-        b2.clicked.connect(lambda: (setattr(self, "color", ""), self.btn.setText("🎨 Колір (авто)"), self.btn.setStyleSheet("")))
+        b2 = PushButton(_T("Авто"))
+        b2.clicked.connect(lambda: (setattr(self, "color", ""), self.btn.setText(_T("🎨 Колір (авто)")), self.btn.setStyleSheet("")))
         row = QHBoxLayout()
         row.addWidget(self.btn)
         row.addWidget(b2)
-        lay.addRow("Колір:", row)
+        lay.addRow(_T("Колір:"), row)
         if self.color:
             self.btn.setStyleSheet(f"PushButton {{ border-left: 14px solid {self.color}; }}")
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.btn_del = bb.addButton("🗑 Видалити дріт", QDialogButtonBox.ButtonRole.DestructiveRole)
+        self.btn_del = bb.addButton(_T("🗑 Видалити дріт"), QDialogButtonBox.ButtonRole.DestructiveRole)
         self.deleted = False
         self.btn_del.clicked.connect(lambda: (setattr(self, "deleted", True), self.accept()))
         bb.accepted.connect(self.accept)
@@ -298,10 +299,10 @@ class WireDialog(QDialog):
         lay.addRow(bb)
 
     def _pick(self):
-        c = QColorDialog.getColor(QColor(self.color or "#38bdf8"), self, "Колір дроту")
+        c = QColorDialog.getColor(QColor(self.color or "#38bdf8"), self, _T("Колір дроту"))
         if c.isValid():
             self.color = c.name()
-            self.btn.setText("🎨 Колір")
+            self.btn.setText(_T("🎨 Колір"))
             self.btn.setStyleSheet(f"PushButton {{ border-left: 14px solid {self.color}; }}")
 
 
@@ -337,10 +338,10 @@ def _hours(h):
     if h is None:
         return "—"
     if h >= 48:
-        return f"{h / 24:.1f} доби"
+        return _TF('{0:.1f} доби', h / 24)
     if h >= 1:
-        return f"{h:.1f} год"
-    return f"{h * 60:.0f} хв"
+        return _TF('{0:.1f} год', h)
+    return _TF('{0:.0f} хв', h * 60)
 
 
 class BoardDesignerPage(QWidget):
@@ -355,8 +356,8 @@ class BoardDesignerPage(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
         root.setSpacing(8)
-        hdr = PageHeader("🧩", "Конструктор плат",
-                         "Проєкти підключень: плата МК, датчики й модулі, дроти між пінами, підписи, перевірка помилок, pins.h")
+        hdr = PageHeader("🧩", _T("Конструктор плат"),
+                         _T("Проєкти підключень: плата МК, датчики й модулі, дроти між пінами, підписи, перевірка помилок, pins.h"))
         self.chip = Chip("", "dim")
         hdr.right.addWidget(self.chip)
         root.addWidget(hdr)
@@ -380,7 +381,7 @@ class BoardDesignerPage(QWidget):
         self.status = QLabel(self.HINT)
         self.status.setStyleSheet("color: gray; font-size: 12px; padding: 2px 4px;")
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.status.setToolTip("Підказка / стан. Повна довідка — кнопка «❓» вгорі праворуч.")
+        self.status.setToolTip(_T("Підказка / стан. Повна довідка — кнопка «❓» вгорі праворуч."))
         cl.addWidget(self.status)
         self.center.addWidget(canvas)
         self.canvas_box = canvas
@@ -429,20 +430,20 @@ class BoardDesignerPage(QWidget):
         l.setContentsMargins(0, 0, 4, 0)
         l.setSpacing(6)
         r = QHBoxLayout()
-        t = QLabel("Проєкти")
+        t = QLabel(_T("Проєкти"))
         t.setStyleSheet("font-weight: 700; font-size: 13px;")
         r.addWidget(t)
         r.addStretch(1)
         b = TransparentToolButton(FIF.FOLDER)
-        b.setToolTip("Відкрити файл проєкту (.board.json) з будь-якої папки")
+        b.setToolTip(_T("Відкрити файл проєкту (.board.json) з будь-якої папки"))
         b.clicked.connect(self._open_file)
         r.addWidget(b)
         b = TransparentToolButton(FIF.SHARE)
-        b.setToolTip("Зберегти копію поточного проєкту у файл (щоб передати колезі)")
+        b.setToolTip(_T("Зберегти копію поточного проєкту у файл (щоб передати колезі)"))
         b.clicked.connect(self._export_project)
         r.addWidget(b)
         l.addLayout(r)
-        b = PrimaryPushButton("＋ Новий проєкт")
+        b = PrimaryPushButton(_T("＋ Новий проєкт"))
         b.clicked.connect(self.new_project)
         l.addWidget(b)
         self.proj_list = QListWidget()
@@ -454,10 +455,10 @@ class BoardDesignerPage(QWidget):
         self.proj_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.proj_list.customContextMenuRequested.connect(self._proj_menu)
         l.addWidget(self.proj_list, 1)
-        info = QLabel("💾 Зберігається автоматично · правий клік — меню")
+        info = QLabel(_T("💾 Зберігається автоматично · правий клік — меню"))
         info.setStyleSheet("color: gray; font-size: 11px;")
         info.setWordWrap(True)
-        info.setToolTip(f"Папка проєктів: {projects_dir()}")
+        info.setToolTip(_TF('Папка проєктів: {0}', projects_dir()))
         l.addWidget(info)
         w.setMinimumWidth(170)
         return w
@@ -473,9 +474,8 @@ class BoardDesignerPage(QWidget):
                 n_inst = len(d.get("instances", []))
                 boards = [p.get("name", "") for k, p in d.get("parts", {}).items() if library.is_mcu(p)]
             except Exception:
-                name, n_inst, boards = os.path.basename(f) + " (пошкоджений)", 0, []
-            it = QListWidgetItem(f"{name}\n   {time.strftime('%d.%m %H:%M', time.localtime(os.path.getmtime(f)))} · "
-                                 f"{n_inst} комп." + (f" · {boards[0][:22]}" if boards else ""))
+                name, n_inst, boards = os.path.basename(f) + _T(" (пошкоджений)"), 0, []
+            it = QListWidgetItem(_TF('{0}\n   {1} · {2} комп.', name, time.strftime('%d.%m %H:%M', time.localtime(os.path.getmtime(f))), n_inst) + (f" · {boards[0][:22]}" if boards else ""))
             it.setData(Qt.ItemDataRole.UserRole, f)
             it.setToolTip(f)
             if f == self.path:
@@ -491,26 +491,26 @@ class BoardDesignerPage(QWidget):
             return
         path = it.data(Qt.ItemDataRole.UserRole)
         m = QMenu(self)
-        m.addAction("✏ Перейменувати", lambda: self._rename(path))
-        m.addAction("⧉ Дублювати", lambda: self._duplicate(path))
-        m.addAction("📂 Показати у папці", lambda: __import__("PyQt6.QtGui", fromlist=["QDesktopServices"]).QDesktopServices.openUrl(
+        m.addAction(_T("✏ Перейменувати"), lambda: self._rename(path))
+        m.addAction(_T("⧉ Дублювати"), lambda: self._duplicate(path))
+        m.addAction(_T("📂 Показати у папці"), lambda: __import__("PyQt6.QtGui", fromlist=["QDesktopServices"]).QDesktopServices.openUrl(
             __import__("PyQt6.QtCore", fromlist=["QUrl"]).QUrl.fromLocalFile(os.path.dirname(path))))
         m.addSeparator()
-        m.addAction("🗑 Видалити", lambda: self._delete(path))
+        m.addAction(_T("🗑 Видалити"), lambda: self._delete(path))
         m.exec(self.proj_list.mapToGlobal(pos))
 
     def new_project(self):
         dlg = QDialog(self)
-        dlg.setWindowTitle("Новий проєкт")
+        dlg.setWindowTitle(_T("Новий проєкт"))
         f = QFormLayout(dlg)
         name = LineEdit()
-        name.setText(f"Проєкт {time.strftime('%d.%m %H:%M')}")
-        f.addRow("Назва:", name)
+        name.setText(_TF('Проєкт {0}', time.strftime('%d.%m %H:%M')))
+        f.addRow(_T("Назва:"), name)
         board = ComboBox()
-        board.addItem("— порожній —", userData="")
+        board.addItem(_T("— порожній —"), userData="")
         for p in library.BOARDS + [p for p in library.user_parts() if library.is_mcu(p)]:
             board.addItem(p["name"], userData=p["id"])
-        f.addRow("Плата:", board)
+        f.addRow(_T("Плата:"), board)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(dlg.accept)
         bb.rejected.connect(dlg.reject)
@@ -524,7 +524,7 @@ class BoardDesignerPage(QWidget):
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         self.save()
-        p = model.new_project(name.text().strip() or "Проєкт")
+        p = model.new_project(name.text().strip() or _T("Проєкт"))
         path = os.path.join(projects_dir(), _slug(p["name"]) + ".board.json")
         k = 2
         while os.path.exists(path):
@@ -571,47 +571,47 @@ class BoardDesignerPage(QWidget):
             return lambda: self.side.setCurrentWidget(w)
         has = bool(self.path)
         steps = [
-            {"title": "👋 Конструктор плат",
-             "text": "Тут ви збираєте схему підключення: плата мікроконтролера, датчики, модулі й дроти між пінами.<br><br>"
+            {"title": _T("👋 Конструктор плат"),
+             "text": _T("Тут ви збираєте схему підключення: плата мікроконтролера, датчики, модулі й дроти між пінами.<br><br>"
                      "Конструктор <b>перевіряє помилки</b> (конфлікти пінів, живлення, I2C), робить <b>pins.h і заготовку "
                      "коду</b>, а прошивку можна <b>запустити в емуляторі</b>.<br><br>Екскурсія — 1 хвилина. "
-                     "Клавіші: → / Enter — далі, Esc — вийти."},
-            {"target": lambda: self.proj_panel, "before": show_proj, "title": "📁 Проєкти",
-             "text": "Список ваших схем. Кожен проєкт <b>зберігається автоматично</b>.<br>"
+                     "Клавіші: → / Enter — далі, Esc — вийти.")},
+            {"target": lambda: self.proj_panel, "before": show_proj, "title": _T("📁 Проєкти"),
+             "text": _T("Список ваших схем. Кожен проєкт <b>зберігається автоматично</b>.<br>"
                      "Правий клік — перейменувати, дублювати, видалити. Кнопкою <b>☰</b> зліва вгорі панель можна сховати, "
-                     "щоб було більше місця для схеми."},
-            {"target": lambda: self.side, "before": page("lib"), "title": "📚 Бібліотека компонентів",
-             "text": "Плати (ESP32, STM32, Arduino, RP2040…), датчики, дисплеї, реле, живлення.<br>"
+                     "щоб було більше місця для схеми.")},
+            {"target": lambda: self.side, "before": page("lib"), "title": _T("📚 Бібліотека компонентів"),
+             "text": _T("Плати (ESP32, STM32, Arduino, RP2040…), датчики, дисплеї, реле, живлення.<br>"
                      "<b>Перетягніть</b> компонент на полотно або <b>двічі клікніть</b>. Пошук розуміє «BME», «реле», «LoRa».<br>"
-                     "Правий клік — створити свою копію компонента."},
-            {"target": lambda: self.center, "title": "🧩 Полотно",
-             "text": "<b>Дріт:</b> клік по піну → клік по іншому піну (Esc — скасувати).<br>"
+                     "Правий клік — створити свою копію компонента.")},
+            {"target": lambda: self.center, "title": _T("🧩 Полотно"),
+             "text": _T("<b>Дріт:</b> клік по піну → клік по іншому піну (Esc — скасувати).<br>"
                      "<b>Властивості:</b> подвійний клік по компоненту чи дроту.<br>"
                      "<b>Рух:</b> колесо — масштаб, Shift+перетягування або середня кнопка — зсув, Delete — видалити.<br>"
                      "Кант навколо піна: <span style='color:#ef4444'>червоний</span> — помилка, "
-                     "<span style='color:#f59e0b'>жовтий</span> — увага.<br>"
-                     + ("" if has else "<br>Зараз проєкту немає — створіть новий або відкрийте навчальний приклад.")},
-            {"target": lambda: self.toolbar, "title": "🛠 Панель інструментів",
-             "text": "Зліва — редагування: скасувати / повторити, вписати все, нотатка, назви мереж, свій компонент.<br>"
+                     "<span style='color:#f59e0b'>жовтий</span> — увага.<br>")
+                     + ("" if has else _T("<br>Зараз проєкту немає — створіть новий або відкрийте навчальний приклад."))},
+            {"target": lambda: self.toolbar, "title": _T("🛠 Панель інструментів"),
+             "text": _T("Зліва — редагування: скасувати / повторити, вписати все, нотатка, назви мереж, свій компонент.<br>"
                      "Справа — результат роботи: <b>🧾 Код</b>, <b>🔗 Залізо</b> (прошити й відкрити монітор), "
-                     "<b>▶ Симуляція</b>, <b>📁 Файл</b> (імпорт CubeMX, експорт PNG/PDF, BOM, KiCad)."},
-            {"target": lambda: self.side, "before": page("props"), "title": "✏ Властивості",
-             "text": "Виділіть компонент — тут його підпис, параметри (колір і резистор LED, ємність батареї, ККД DC-DC) "
+                     "<b>▶ Симуляція</b>, <b>📁 Файл</b> (імпорт CubeMX, експорт PNG/PDF, BOM, KiCad).")},
+            {"target": lambda: self.side, "before": page("props"), "title": _T("✏ Властивості"),
+             "text": _T("Виділіть компонент — тут його підпис, параметри (колір і резистор LED, ємність батареї, ККД DC-DC) "
                      "і таблиця пінів.<br>У колонці <b>«Мітка»</b> дайте пінам імена (LED_STATUS, RELAY_FAN) — "
-                     "вони потраплять у pins.h і заготовку коду."},
-            {"target": lambda: self.side, "before": analysis(self.check_page), "title": "🔎 Аналіз",
-             "text": "Три вкладки:<br>• <b>📌 Розпіновка</b> — усі піни МК і куди вони йдуть, pins.h;<br>"
+                     "вони потраплять у pins.h і заготовку коду.")},
+            {"target": lambda: self.side, "before": analysis(self.check_page), "title": _T("🔎 Аналіз"),
+             "text": _T("Три вкладки:<br>• <b>📌 Розпіновка</b> — усі піни МК і куди вони йдуть, pins.h;<br>"
                      "• <b>⚡ Живлення</b> — струм по шинах, запас перетворювачів, час роботи від батареї;<br>"
                      "• <b>✅ Перевірка</b> — список помилок. Клік по рядку — показати на схемі.<br>"
-                     "Кількість помилок видно прямо на кнопці «Аналіз»."},
-            {"target": lambda: self.side, "before": page("sim"), "title": "▶ Симуляція без плати",
-             "text": "Вкажіть зібрану прошивку (.elf / .bin або папку збірки) і натисніть «Запустити».<br>"
+                     "Кількість помилок видно прямо на кнопці «Аналіз».")},
+            {"target": lambda: self.side, "before": page("sim"), "title": _T("▶ Симуляція без плати"),
+             "text": _T("Вкажіть зібрану прошивку (.elf / .bin або папку збірки) і натисніть «Запустити».<br>"
                      "<b>STM32</b> працює в Renode: UART, рівні пінів, світлодіоди на схемі, кнопки.<br>"
-                     "<b>ESP32</b> — у QEMU: видно лог запуску й падіння.<br>Емулятор встановлюється однією кнопкою."},
-            {"target": lambda: self.btn_help, "before": page("lib"), "title": "❓ Повернутися до навчання",
-             "text": "Тут — ця екскурсія, довідка з усіма клавішами і <b>навчальний приклад</b> "
-                     "(метеостанція на ESP32: датчик, світлодіод, кнопка, реле), який можна вільно змінювати."
-                     + ("" if has else "<br><br>Спробуйте: «＋ Новий проєкт» або «🎓 Відкрити навчальний приклад».")},
+                     "<b>ESP32</b> — у QEMU: видно лог запуску й падіння.<br>Емулятор встановлюється однією кнопкою.")},
+            {"target": lambda: self.btn_help, "before": page("lib"), "title": _T("❓ Повернутися до навчання"),
+             "text": _T("Тут — ця екскурсія, довідка з усіма клавішами і <b>навчальний приклад</b> "
+                     "(метеостанція на ESP32: датчик, світлодіод, кнопка, реле), який можна вільно змінювати.")
+                     + ("" if has else _T("<br><br>Спробуйте: «＋ Новий проєкт» або «🎓 Відкрити навчальний приклад»."))},
         ]
         self._tour = Tour(self, steps)
         self._tour.finished.connect(lambda: setattr(self, "_tour", None))
@@ -627,9 +627,9 @@ class BoardDesignerPage(QWidget):
         try:
             p = model.load(path)
         except Exception as e:
-            QMessageBox.warning(self, "Проєкт", str(e))
+            QMessageBox.warning(self, _T("Проєкт"), str(e))
             return
-        name, ok = QInputDialog.getText(self, "Перейменувати", "Нова назва:", text=p["name"])
+        name, ok = QInputDialog.getText(self, _T("Перейменувати"), _T("Нова назва:"), text=p["name"])
         if not ok or not name.strip():
             return
         if path == self.path:
@@ -643,13 +643,13 @@ class BoardDesignerPage(QWidget):
 
     def _duplicate(self, path):
         p = model.load(path)
-        p["name"] += " (копія)"
+        p["name"] += _T(" (копія)")
         np = os.path.join(projects_dir(), _slug(p["name"]) + f"_{uuid.uuid4().hex[:4]}.board.json")
         model.save(p, np)
         self.reload_projects()
 
     def _delete(self, path):
-        if QMessageBox.question(self, "Видалити", f"Видалити проєкт?\n{path}") != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, _T("Видалити"), _TF('Видалити проєкт?\n{0}', path)) != QMessageBox.StandardButton.Yes:
             return
         os.remove(path)
         if path == self.path:
@@ -659,14 +659,14 @@ class BoardDesignerPage(QWidget):
         self.reload_projects()
 
     def _open_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Відкрити проєкт", projects_dir(), "Проєкт плати (*.board.json *.json)")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Відкрити проєкт"), projects_dir(), _T("Проєкт плати (*.board.json *.json)"))
         if path:
             self.open_path(path)
 
     def _export_project(self):
         if not self.path:
             return
-        dst, _ = QFileDialog.getSaveFileName(self, "Експорт проєкту", os.path.basename(self.path), "Проєкт плати (*.board.json)")
+        dst, _ = QFileDialog.getSaveFileName(self, _T("Експорт проєкту"), os.path.basename(self.path), _T("Проєкт плати (*.board.json)"))
         if dst:
             model.save(model.clone(self.scene.project), dst)
 
@@ -676,7 +676,7 @@ class BoardDesignerPage(QWidget):
         try:
             p = model.load(path)
         except Exception as e:
-            QMessageBox.warning(self, "Проєкт", f"Не вдалося відкрити:\n{e}")
+            QMessageBox.warning(self, _T("Проєкт"), _TF('Не вдалося відкрити:\n{0}', e))
             return
         if self.path != path and getattr(self, "sim_panel", None) and self.sim_panel.sess:
             self.sim_panel.stop()
@@ -688,7 +688,7 @@ class BoardDesignerPage(QWidget):
         self.redo = []
         settings.put(board_last_project=path)
         self._set_enabled(True)
-        self.chip.set("✓ збережено", "ok")
+        self.chip.set(_T("✓ збережено"), "ok")
         self.reload_projects()
         self._refresh_side()
         self._update_title()
@@ -699,11 +699,11 @@ class BoardDesignerPage(QWidget):
             return
         try:
             model.save(self.scene.project, self.path)
-            self.chip.set("✓ збережено", "ok")
+            self.chip.set(_T("✓ збережено"), "ok")
             self.reload_projects()
         except Exception as e:
-            self.chip.set("помилка збереження", "err")
-            self.status.setText(f"Не вдалося зберегти: {e}")
+            self.chip.set(_T("помилка збереження"), "err")
+            self.status.setText(_TF('Не вдалося зберегти: {0}', e))
 
     def _set_enabled(self, on):
         self.view.setEnabled(on)
@@ -711,7 +711,7 @@ class BoardDesignerPage(QWidget):
         for b in self.tb_widgets:
             b.setEnabled(on)
         if not on:
-            self.chip.set("Створіть або відкрийте проєкт", "dim")
+            self.chip.set(_T("Створіть або відкрийте проєкт"), "dim")
 
     def _update_title(self):
         p = self.scene.project
@@ -719,8 +719,8 @@ class BoardDesignerPage(QWidget):
         self.proj_name.setToolTip(f"{p['name']}\n{self.path or ''}")
 
     # ------------------------------ панель інструментів ------------------------------
-    HINT = ("Перетягніть компонент з бібліотеки · клік по піну → клік по піну = дріт · подвійний клік — властивості · "
-            "колесо — масштаб · Shift+перетягування — рух")
+    HINT = (_T("Перетягніть компонент з бібліотеки · клік по піну → клік по піну = дріт · подвійний клік — властивості · "
+            "колесо — масштаб · Shift+перетягування — рух"))
 
     def _build_toolbar(self):
         bar = QFrame()
@@ -765,7 +765,7 @@ class BoardDesignerPage(QWidget):
                 self.tb_widgets.append(b)
             return b
 
-        self.btn_projects = tool(FIF.MENU, "Показати / сховати список проєктів", self._toggle_projects, False, True)
+        self.btn_projects = tool(FIF.MENU, _T("Показати / сховати список проєктів"), self._toggle_projects, False, True)
         self.proj_name = QLabel("")
         self.proj_name.setStyleSheet("font-weight: 700; font-size: 14px; padding: 0 6px;")
         self.proj_name.setMinimumWidth(60)
@@ -774,46 +774,46 @@ class BoardDesignerPage(QWidget):
         r.addWidget(self.proj_name)
         sep()
         # редагування
-        tool(FIF.RETURN, "Скасувати (Ctrl+Z)", self.do_undo)
-        tool(_mirrored(FIF.RETURN), "Повторити (Ctrl+Y)", self.do_redo)
-        tool(FIF.FIT_PAGE, "Вписати все (Ctrl+0)", self.view.fit)
-        tool(FIF.EDIT, "Нотатка на полотні (подвійний клік — редагувати)",
+        tool(FIF.RETURN, _T("Скасувати (Ctrl+Z)"), self.do_undo)
+        tool(_mirrored(FIF.RETURN), _T("Повторити (Ctrl+Y)"), self.do_redo)
+        tool(FIF.FIT_PAGE, _T("Вписати все (Ctrl+0)"), self.view.fit)
+        tool(FIF.EDIT, _T("Нотатка на полотні (подвійний клік — редагувати)"),
              lambda: self.scene.add_note(self.view.mapToScene(self.view.viewport().rect().center())))
-        self.chk_names = tool(FIF.TAG, "Показувати назви мереж біля пінів", self._toggle_net_names, True, True)
+        self.chk_names = tool(FIF.TAG, _T("Показувати назви мереж біля пінів"), self._toggle_net_names, True, True)
         self.chk_names.setChecked(True)
-        btn("🧩 Свій компонент", "Створити модуль або плату, якої немає в бібліотеці: назва, піни, функції", self._new_custom)
+        btn(_T("🧩 Свій компонент"), _T("Створити модуль або плату, якої немає в бібліотеці: назва, піни, функції"), self._new_custom)
         r.addStretch(1)
         # результат
-        btn("🧾 Код", "Заготовка прошивки з розпіновки: Arduino / ESP-IDF / MicroPython / pins.h", self._show_code)
-        btn("🔗 Залізо", "Порт, прошивка і ELF проєкту: прошити плату, відкрити монітор з розшифровкою падінь", self._target)
-        btn("▶ Симуляція", "Запустити прошивку в емуляторі (STM32 — Renode, ESP32 — QEMU) і побачити роботу на схемі",
+        btn(_T("🧾 Код"), _T("Заготовка прошивки з розпіновки: Arduino / ESP-IDF / MicroPython / pins.h"), self._show_code)
+        btn(_T("🔗 Залізо"), _T("Порт, прошивка і ELF проєкту: прошити плату, відкрити монітор з розшифровкою падінь"), self._target)
+        btn(_T("▶ Симуляція"), _T("Запустити прошивку в емуляторі (STM32 — Renode, ESP32 — QEMU) і побачити роботу на схемі"),
             lambda: self.side.show_page("sim"))
         m = QMenu(self)
-        m.addAction("📥 Імпорт розпіновки з STM32CubeMX (.ioc)…", self._import_ioc)
+        m.addAction(_T("📥 Імпорт розпіновки з STM32CubeMX (.ioc)…"), self._import_ioc)
         m.addSeparator()
-        m.addAction("🖼 Схема — PNG", lambda: self._export_image("png"))
-        m.addAction("📐 Схема — SVG (векторна)", lambda: self._export_image("svg"))
-        m.addAction("📄 Схема — PDF", lambda: self._export_image("pdf"))
+        m.addAction(_T("🖼 Схема — PNG"), lambda: self._export_image("png"))
+        m.addAction(_T("📐 Схема — SVG (векторна)"), lambda: self._export_image("svg"))
+        m.addAction(_T("📄 Схема — PDF"), lambda: self._export_image("pdf"))
         m.addSeparator()
-        m.addAction("📝 Розпіновка — Markdown", self._save_md)
-        m.addAction("📊 Розпіновка — CSV", self._save_csv)
-        m.addAction("🧾 pins.h для прошивки", self._save_header)
+        m.addAction(_T("📝 Розпіновка — Markdown"), self._save_md)
+        m.addAction(_T("📊 Розпіновка — CSV"), self._save_csv)
+        m.addAction(_T("🧾 pins.h для прошивки"), self._save_header)
         m.addSeparator()
-        m.addAction("🧮 BOM — перелік компонентів (CSV)", lambda: self._save_text(export.bom_csv(self.scene.project, model),
+        m.addAction(_T("🧮 BOM — перелік компонентів (CSV)"), lambda: self._save_text(export.bom_csv(self.scene.project, model),
                                                                                 f"{self._base_name()}_bom.csv", "CSV (*.csv)"))
-        m.addAction("🧮 BOM + живлення (Markdown)", lambda: self._save_text(export.bom_markdown(self.scene.project, model),
+        m.addAction(_T("🧮 BOM + живлення (Markdown)"), lambda: self._save_text(export.bom_markdown(self.scene.project, model),
                                                                           f"{self._base_name()}_bom.md", "Markdown (*.md)"))
         m.addAction("🔌 KiCad netlist (.net)", lambda: self._save_text(export.kicad_netlist(self.scene.project, model),
                                                                      f"{self._base_name()}.net", "KiCad netlist (*.net)"))
         m.addSeparator()
-        m.addAction("📤 Копія проєкту (.board.json)…", self._export_project)
-        btn("📁 Файл", "Імпорт з CubeMX, експорт схеми (PNG/SVG/PDF), розпіновки, BOM, KiCad", menu=m)
+        m.addAction(_T("📤 Копія проєкту (.board.json)…"), self._export_project)
+        btn(_T("📁 Файл"), _T("Імпорт з CubeMX, експорт схеми (PNG/SVG/PDF), розпіновки, BOM, KiCad"), menu=m)
         sep()
         hm = QMenu(self)
-        hm.addAction("🧭 Екскурсія інтерфейсом", self.start_tour)
-        hm.addAction("📖 Довідка й гарячі клавіші", self.show_help)
-        hm.addAction("🎓 Відкрити навчальний приклад", self.open_example)
-        self.btn_help = btn("❓", "Навчання: екскурсія, довідка, приклад проєкту", menu=hm, needs_project=False)
+        hm.addAction(_T("🧭 Екскурсія інтерфейсом"), self.start_tour)
+        hm.addAction(_T("📖 Довідка й гарячі клавіші"), self.show_help)
+        hm.addAction(_T("🎓 Відкрити навчальний приклад"), self.open_example)
+        self.btn_help = btn("❓", _T("Навчання: екскурсія, довідка, приклад проєкту"), menu=hm, needs_project=False)
         self.toolbar = bar
         return bar
 
@@ -835,7 +835,7 @@ class BoardDesignerPage(QWidget):
         ll = QVBoxLayout(lib)
         ll.setContentsMargins(0, 6, 0, 0)
         self.lib_search = LineEdit()
-        self.lib_search.setPlaceholderText("🔎 Пошук: ESP32, BME280, LoRa, реле…")
+        self.lib_search.setPlaceholderText(_T("🔎 Пошук: ESP32, BME280, LoRa, реле…"))
         self.lib_search.textChanged.connect(self._filter_library)
         ll.addWidget(self.lib_search)
         self.lib = LibTree()
@@ -843,37 +843,37 @@ class BoardDesignerPage(QWidget):
         self.lib.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.lib.customContextMenuRequested.connect(self._lib_menu)
         ll.addWidget(self.lib, 1)
-        self.lib_info = QLabel("Подвійний клік або перетягування на полотно — додати.")
+        self.lib_info = QLabel(_T("Подвійний клік або перетягування на полотно — додати."))
         self.lib_info.setWordWrap(True)
         self.lib_info.setStyleSheet("color: gray;")
         self.lib.currentItemChanged.connect(self._lib_preview)
         ll.addWidget(self.lib_info)
-        self.side.add_page("lib", "Бібліотека", lib)
+        self.side.add_page("lib", _T("Бібліотека"), lib)
         # властивості
         self.props = QWidget()
         pl = QVBoxLayout(self.props)
         pl.setContentsMargins(0, 6, 0, 0)
-        self.props_title = QLabel("Нічого не виділено")
+        self.props_title = QLabel(_T("Нічого не виділено"))
         self.props_title.setStyleSheet("font-weight: 700;")
         self.props_title.setWordWrap(True)
         pl.addWidget(self.props_title)
         f = QFormLayout()
         self.p_label = LineEdit()
-        self.p_label.setPlaceholderText("підпис на схемі, напр. «Головна плата», «Датчик у теплиці»")
+        self.p_label.setPlaceholderText(_T("підпис на схемі, напр. «Головна плата», «Датчик у теплиці»"))
         self.p_label.editingFinished.connect(self._apply_props)
-        f.addRow("Підпис:", self.p_label)
+        f.addRow(_T("Підпис:"), self.p_label)
         self.p_notes = QPlainTextEdit()
         self.p_notes.setMaximumHeight(60)
-        self.p_notes.setPlaceholderText("нотатки: адреса I2C, налаштування, де стоїть…")
+        self.p_notes.setPlaceholderText(_T("нотатки: адреса I2C, налаштування, де стоїть…"))
         self.p_notes.textChanged.connect(self._apply_notes)
-        f.addRow("Нотатки:", self.p_notes)
+        f.addRow(_T("Нотатки:"), self.p_notes)
         pl.addLayout(f)
         r = QHBoxLayout()
-        self.chk_mirror = CheckBox("Віддзеркалити")
+        self.chk_mirror = CheckBox(_T("Віддзеркалити"))
         self.chk_mirror.toggled.connect(self._apply_props)
         r.addWidget(self.chk_mirror)
-        self.btn_edit_part = PushButton("🛠 Редагувати піни компонента…")
-        self.btn_edit_part.setToolTip("Змінити назви/кількість пінів, функції, що є на платі (для цього проєкту і/або в бібліотеку)")
+        self.btn_edit_part = PushButton(_T("🛠 Редагувати піни компонента…"))
+        self.btn_edit_part.setToolTip(_T("Змінити назви/кількість пінів, функції, що є на платі (для цього проєкту і/або в бібліотеку)"))
         self.btn_edit_part.clicked.connect(self._edit_part_def)
         r.addWidget(self.btn_edit_part)
         pl.addLayout(r)
@@ -885,12 +885,12 @@ class BoardDesignerPage(QWidget):
         self.p_power.setWordWrap(True)
         self.p_power.setStyleSheet("color: gray;")
         pl.addWidget(self.p_power)
-        hint = QLabel("Піни: «Мітка» — ваше призначення (LED_STATUS, RELAY…), «Назва» — перейменувати пін згідно документації.")
+        hint = QLabel(_T("Піни: «Мітка» — ваше призначення (LED_STATUS, RELAY…), «Назва» — перейменувати пін згідно документації."))
         hint.setWordWrap(True)
         hint.setStyleSheet("color: gray; font-size: 11px;")
         pl.addWidget(hint)
         self.pins = QTableWidget(0, 5)
-        self.pins.setHorizontalHeaderLabels(["Пін", "Мітка", "Підключено до", "Функції", "Назва"])
+        self.pins.setHorizontalHeaderLabels([_T("Пін"), _T("Мітка"), _T("Підключено до"), _T("Функції"), _T("Назва")])
         self.pins.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.pins.verticalHeader().setVisible(False)
         self.pins.itemChanged.connect(self._pin_edited)
@@ -905,13 +905,13 @@ class BoardDesignerPage(QWidget):
         props_scroll.setFrameShape(QFrame.Shape.NoFrame)
         props_scroll.setWidget(self.props)
         self.props_page = props_scroll
-        self.side.add_page("props", "Властивості", props_scroll)
+        self.side.add_page("props", _T("Властивості"), props_scroll)
         # розпіновка
         po = QWidget()
         ol = QVBoxLayout(po)
         ol.setContentsMargins(0, 6, 0, 0)
         self.pinout = QTableWidget(0, 6)
-        self.pinout.setHorizontalHeaderLabels(["МК", "Пін", "Мережа", "Підключено до", "Мітка", "Функції"])
+        self.pinout.setHorizontalHeaderLabels([_T("МК"), _T("Пін"), _T("Мережа"), _T("Підключено до"), _T("Мітка"), _T("Функції")])
         self.pinout.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.pinout.verticalHeader().setVisible(False)
         self.pinout.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -929,7 +929,7 @@ class BoardDesignerPage(QWidget):
         self.header_view.setReadOnly(True)
         self.header_view.setFont(mono_font(9))
         ol.addWidget(self.header_view, 1)
-        self.side.add_analysis(po, "📌 Розпіновка")
+        self.side.add_analysis(po, _T("📌 Розпіновка"))
         # живлення
         pw = QWidget()
         wl = QVBoxLayout(pw)
@@ -938,18 +938,18 @@ class BoardDesignerPage(QWidget):
         self.pw_sum.setWordWrap(True)
         wl.addWidget(self.pw_sum)
         self.pw_tree = QTreeWidget()
-        self.pw_tree.setHeaderLabels(["Шина / споживач", "Напруга", "Струм тип./пік.", "Запас"])
+        self.pw_tree.setHeaderLabels([_T("Шина / споживач"), _T("Напруга"), _T("Струм тип./пік."), _T("Запас")])
         self.pw_tree.setColumnWidth(0, 190)
         self.pw_tree.setWordWrap(True)
         self.pw_tree.header().setStretchLastSection(True)
         self.pw_tree.itemDoubleClicked.connect(self._power_jump)
         wl.addWidget(self.pw_tree, 1)
-        hint = QLabel("Струми — орієнтовні (типові/пікові з документації модулів). Перетворювачі враховано: через DC-DC "
-                      "струм на вході = Pвих / (Vвх·ККД), через LDO — такий самий. Параметри батареї, DC-DC, LED — у «Властивостях».")
+        hint = QLabel(_T("Струми — орієнтовні (типові/пікові з документації модулів). Перетворювачі враховано: через DC-DC "
+                      "струм на вході = Pвих / (Vвх·ККД), через LDO — такий самий. Параметри батареї, DC-DC, LED — у «Властивостях»."))
         hint.setWordWrap(True)
         hint.setStyleSheet("color: gray; font-size: 11px;")
         wl.addWidget(hint)
-        self.side.add_analysis(pw, "⚡ Живлення")
+        self.side.add_analysis(pw, _T("⚡ Живлення"))
         # перевірка
         ck = QWidget()
         kl = QVBoxLayout(ck)
@@ -961,13 +961,13 @@ class BoardDesignerPage(QWidget):
         self.checks.itemClicked.connect(self._check_jump)
         kl.addWidget(self.checks, 1)
         self.check_page = ck
-        self.side.add_analysis(ck, "✅ Перевірка")
-        self.side.add_page("analysis", "Аналіз", self.side.analysis)
+        self.side.add_analysis(ck, _T("✅ Перевірка"))
+        self.side.add_page("analysis", _T("Аналіз"), self.side.analysis)
         from .sim_panel import SimPanel
         self.sim_panel = SimPanel(self)
         self.sim_panel.open_monitor.connect(self.open_monitor)
-        self.sim_panel.changed.connect(lambda: self._on_changed("Прошивка"))
-        self.side.add_page("sim", "Симуляція", self.sim_panel)
+        self.sim_panel.changed.connect(lambda: self._on_changed(_T("Прошивка")))
+        self.side.add_page("sim", _T("Симуляція"), self.sim_panel)
         self.side.setMinimumWidth(380)
         return self.side
 
@@ -975,9 +975,9 @@ class BoardDesignerPage(QWidget):
     def _fill_library(self):
         self.lib.clear()
         cats = {}
-        order = ["Плати МК", "Датчики", "Дисплеї", "Модулі зв'язку", "Виконавчі", "Живлення", "Пасивні"]
+        order = [_T("Плати МК"), _T("Датчики"), _T("Дисплеї"), _T("Модулі зв'язку"), _T("Виконавчі"), _T("Живлення"), _T("Пасивні")]
         for pid, p in library.all_parts().items():
-            cat = "⭐ Мої компоненти" if p.get("user") else p.get("category", "Інше")
+            cat = _T("⭐ Мої компоненти") if p.get("user") else p.get("category", _T("Інше"))
             if cat not in cats:
                 ci = QTreeWidgetItem([cat])
                 f = ci.font(0)
@@ -992,7 +992,7 @@ class BoardDesignerPage(QWidget):
         for cat in sorted(cats, key=lambda c: (c.startswith("⭐") is False, order.index(c) if c in order else 99)):
             self.lib.addTopLevelItem(cats[cat])
             cats[cat].setExpanded(True)
-        gen = QTreeWidgetItem(["➕ Порожній модуль (свої піни)…"])
+        gen = QTreeWidgetItem([_T("➕ Порожній модуль (свої піни)…")])
         gen.setData(0, Qt.ItemDataRole.UserRole, "")
         self.lib.addTopLevelItem(gen)
         self._filter_library()
@@ -1013,10 +1013,10 @@ class BoardDesignerPage(QWidget):
         pid = cur.data(0, Qt.ItemDataRole.UserRole) if cur else None
         p = library.all_parts().get(pid) if pid else None
         if not p:
-            self.lib_info.setText("Подвійний клік або перетягування на полотно — додати.")
+            self.lib_info.setText(_T("Подвійний клік або перетягування на полотно — додати."))
             return
         feats = "<br>".join(f"{a}: {b}" for a, b in p.get("features", []))
-        self.lib_info.setText(f"<b>{p['name']}</b> — {len(p['pins'])} пінів<br>{p.get('notes', '')}"
+        self.lib_info.setText(_TF('<b>{0}</b> — {1} пінів<br>{2}', p['name'], len(p['pins']), p.get('notes', ''))
                               + (f"<br>{feats}" if feats else ""))
 
     def _lib_double(self, it, _col):
@@ -1035,16 +1035,16 @@ class BoardDesignerPage(QWidget):
             return
         p = library.all_parts().get(pid)
         m = QMenu(self)
-        m.addAction("➕ Додати на полотно", lambda: self.add_part(pid, None))
-        m.addAction("⧉ Створити свій на основі…", lambda: self._new_custom(base=library.get(pid)))
+        m.addAction(_T("➕ Додати на полотно"), lambda: self.add_part(pid, None))
+        m.addAction(_T("⧉ Створити свій на основі…"), lambda: self._new_custom(base=library.get(pid)))
         if p and p.get("user"):
-            m.addAction("🛠 Редагувати", lambda: self._edit_user_part(pid))
-            m.addAction("🗑 Видалити з бібліотеки", lambda: (library.delete_user_part(pid), self._fill_library()))
+            m.addAction(_T("🛠 Редагувати"), lambda: self._edit_user_part(pid))
+            m.addAction(_T("🗑 Видалити з бібліотеки"), lambda: (library.delete_user_part(pid), self._fill_library()))
         m.exec(self.lib.mapToGlobal(pos))
 
     def add_part(self, pid, pos):
         if not self.path:
-            QMessageBox.information(self, "Конструктор", "Спершу створіть або відкрийте проєкт.")
+            QMessageBox.information(self, _T("Конструктор"), _T("Спершу створіть або відкрийте проєкт."))
             return
         part = self.scene.project["parts"].get(pid) or library.get(pid)
         if not part:
@@ -1060,7 +1060,7 @@ class BoardDesignerPage(QWidget):
 
     def _new_custom(self, base=None):
         if base:
-            base = dict(base, id="", name=base["name"] + " (мій)")
+            base = dict(base, id="", name=base["name"] + _T(" (мій)"))
         dlg = PartEditorDialog(base, self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
@@ -1100,7 +1100,7 @@ class BoardDesignerPage(QWidget):
         self.pins.blockSignals(True)
         if not inst:
             p = self.scene.project
-            self.props_title.setText(f"Проєкт «{p['name']}» — виділіть компонент, щоб редагувати піни")
+            self.props_title.setText(_TF('Проєкт «{0}» — виділіть компонент, щоб редагувати піни', p['name']))
             self.pins.setRowCount(0)
             for w in (self.p_label, self.p_notes, self.chk_mirror, self.btn_edit_part):
                 w.setEnabled(False)
@@ -1145,7 +1145,7 @@ class BoardDesignerPage(QWidget):
         self.pins.resizeColumnToContents(0)
         self._fill_params(inst, part)
         doc = part.get("doc")
-        self.props_doc.setText((part.get("notes", "") + (f"<br><a href='{doc}'>📖 Документація</a>" if doc else "")))
+        self.props_doc.setText((part.get("notes", "") + (_TF("<br><a href='{0}'>📖 Документація</a>", doc) if doc else "")))
         self.pins.blockSignals(False)
         self._filling = False
 
@@ -1153,7 +1153,7 @@ class BoardDesignerPage(QWidget):
         inst = self._selected_inst()
         if inst and not getattr(self, "_filling", False) and inst.get("notes", "") != self.p_notes.toPlainText():
             inst["notes"] = self.p_notes.toPlainText()
-            self.chip.set("● зміни…", "warn")
+            self.chip.set(_T("● зміни…"), "warn")
             self._save_timer.start()
 
     def _apply_props(self, *_):
@@ -1169,7 +1169,7 @@ class BoardDesignerPage(QWidget):
             changed = True
         if changed:
             self.scene.relayout(inst["id"])
-            self._on_changed("Властивості")
+            self._on_changed(_T("Властивості"))
 
     def _pin_edited(self, it):
         inst = self._selected_inst()
@@ -1185,7 +1185,7 @@ class BoardDesignerPage(QWidget):
         else:
             d.pop(str(it.row()), None)
         self.scene.relayout(inst["id"])
-        self._on_changed("Мітка піна")
+        self._on_changed(_T("Мітка піна"))
 
     def _edit_instance(self, iid):
         c = self.scene.comps.get(iid)
@@ -1214,7 +1214,7 @@ class BoardDesignerPage(QWidget):
         self.scene.project["wires"] = [w for w in self.scene.project["wires"]
                                        if not ((w["a"][0] == inst["id"] and w["a"][1] >= n) or (w["b"][0] == inst["id"] and w["b"][1] >= n))]
         self.scene.load_project(self.scene.project)
-        self._on_changed("Компонент змінено")
+        self._on_changed(_T("Компонент змінено"))
         c = self.scene.comps.get(inst["id"])
         if c:
             c.setSelected(True)
@@ -1234,7 +1234,7 @@ class BoardDesignerPage(QWidget):
         w["color"] = dlg.color
         self.scene.annotate()
         self.scene.update()
-        self._on_changed("Дріт")
+        self._on_changed(_T("Дріт"))
 
     # ------------------------------ зміни / undo ------------------------------
     def _on_changed(self, what=""):
@@ -1245,7 +1245,7 @@ class BoardDesignerPage(QWidget):
             self.undo.append(snap)
             self.undo = self.undo[-80:]
             self.redo.clear()
-        self.chip.set("● зміни…", "warn")
+        self.chip.set(_T("● зміни…"), "warn")
         self._save_timer.start()
         self._refresh_side()
 
@@ -1263,7 +1263,7 @@ class BoardDesignerPage(QWidget):
         if len(self.undo) > 1:
             self.redo.append(self.undo.pop())
             self._restore(self.undo[-1])
-            self.status.setText("Скасовано")
+            self.status.setText(_T("Скасовано"))
 
     def do_redo(self):
         if self.redo:
@@ -1297,11 +1297,11 @@ class BoardDesignerPage(QWidget):
                 it.setForeground(QColor(col))
             self.checks.addItem(it)
         if not issues:
-            self.checks.addItem("✅ Проблем не знайдено")
-        self.check_sum.setText(f"Помилок: {cnt['err']}   Попереджень: {cnt['warn']}   Підказок: {cnt['info']}")
+            self.checks.addItem(_T("✅ Проблем не знайдено"))
+        self.check_sum.setText(_TF('Помилок: {0}   Попереджень: {1}   Підказок: {2}', cnt['err'], cnt['warn'], cnt['info']))
         idx = self.side.analysis.indexOf(self.check_page)
-        self.side.analysis.setTabText(idx, "✅ Перевірка" + (f" ({cnt['err']}❌ {cnt['warn']}⚠)" if cnt["err"] or cnt["warn"] else ""))
-        self.side.set_title("analysis", "Аналіз" + (f" · {cnt['err']}❌" if cnt["err"] else (f" · {cnt['warn']}⚠" if cnt["warn"] else "")))
+        self.side.analysis.setTabText(idx, _T("✅ Перевірка") + (f" ({cnt['err']}❌ {cnt['warn']}⚠)" if cnt["err"] or cnt["warn"] else ""))
+        self.side.set_title("analysis", _T("Аналіз") + (f" · {cnt['err']}❌" if cnt["err"] else (f" · {cnt['warn']}⚠" if cnt["warn"] else "")))
         self._update_title()
 
     # ------------------------------ параметри / живлення ------------------------------
@@ -1353,14 +1353,14 @@ class BoardDesignerPage(QWidget):
         if info and (info["in"][0] or info["in"][1]):
             fd = info["feed"]
             src = "USB" if fd == "USB" else model.pin_title(self.scene.project, fd) if isinstance(fd, tuple) else "—"
-            extra.append(f"⚡ Споживання: {info['in'][0]:.1f} мА типово / {info['in'][1]:.0f} мА пік (через {src})")
+            extra.append(_TF('⚡ Споживання: {0:.1f} мА типово / {1:.0f} мА пік (через {2})', info['in'][0], info['in'][1], src))
         if part.get("derive") == "battery":
-            extra.append(f"🔋 Напруга: {vals['volt']:g} В номінал, {vals['vmin']:g} В розряджена – {vals['vmax']:g} В заряджена")
+            extra.append(_TF('🔋 Напруга: {0:g} В номінал, {1:g} В розряджена – {2:g} В заряджена', vals['volt'], vals['vmin'], vals['vmax']))
         if part.get("derive") == "battery" and pa:
             for r in pa["rails"]:
                 b = r.get("battery")
                 if b and b["iid"] == inst["id"] and b.get("hours"):
-                    extra.append(f"🔋 Орієнтовний час роботи: {_hours(b['hours'])} (85% ємності при {r['load'][0]:.0f} мА)")
+                    extra.append(_TF('🔋 Орієнтовний час роботи: {0} (85% ємності при {1:.0f} мА)', _hours(b['hours']), r['load'][0]))
         self.p_power.setText("\n".join(extra))
 
     def _set_param(self, key, value):
@@ -1372,14 +1372,14 @@ class BoardDesignerPage(QWidget):
             return
         ps[key] = value
         self.scene.relayout(inst["id"])
-        self._on_changed("Параметр")
+        self._on_changed(_T("Параметр"))
 
     def _refresh_power(self):
         p = self.scene.project
         try:
             pa = power.analyze(p, model)
         except Exception as e:
-            self.pw_sum.setText(f"⚠ Помилка аналізу живлення: {type(e).__name__}: {e}")
+            self.pw_sum.setText(_TF('⚠ Помилка аналізу живлення: {0}: {1}', type(e).__name__, e))
             return
         self._pa = pa
         self.pw_tree.clear()
@@ -1388,10 +1388,10 @@ class BoardDesignerPage(QWidget):
             cap = r.get("cap")
             pct = (r["load"][0] / cap * 100) if cap else None
             peak = (r["load"][1] / cap * 100) if cap else None
-            src = ", ".join(s["title"] for s in r["sources"]) or "немає джерела"
-            it = QTreeWidgetItem([f"{r['name']}  ←  {src}", f"{r['volt']:g} В" if r["volt"] is not None else "?",
-                                  f"{r['load'][0]:.0f} / {r['load'][1]:.0f} мА",
-                                  f"{pct:.0f}% (пік {peak:.0f}%) з {cap:.0f} мА" if cap else "—"])
+            src = ", ".join(s["title"] for s in r["sources"]) or _T("немає джерела")
+            it = QTreeWidgetItem([f"{r['name']}  ←  {src}", _TF('{0:g} В', r['volt']) if r["volt"] is not None else "?",
+                                  _TF('{0:.0f} / {1:.0f} мА', r['load'][0], r['load'][1]),
+                                  _TF('{0:.0f}% (пік {1:.0f}%) з {2:.0f} мА', pct, peak, cap) if cap else "—"])
             col = None
             if pct is not None:
                 col = "err" if pct > 100 else "warn" if peak > 100 or pct > 80 else "ok"
@@ -1406,12 +1406,12 @@ class BoardDesignerPage(QWidget):
             for iid, t, pk in sorted(r["consumers"], key=lambda x: -x[1]):
                 inst = model.inst_by_id(p, iid)
                 part = model.part_of(p, inst) if inst else {"name": "?"}
-                ch = QTreeWidgetItem([f"{iid} · {part['name']}", "", f"{t:.1f} / {pk:.0f} мА", ""])
+                ch = QTreeWidgetItem([f"{iid} · {part['name']}", "", _TF('{0:.1f} / {1:.0f} мА', t, pk), ""])
                 ch.setData(0, Qt.ItemDataRole.UserRole, [iid])
                 it.addChild(ch)
             b = r.get("battery")
             if b:
-                ch = QTreeWidgetItem([f"🔋 {b['iid']}: {b['capacity']} мА·год, {b['vmin']:g}–{b['vmax']:g} В",
+                ch = QTreeWidgetItem([_TF('🔋 {0}: {1} мА·год, {2:g}–{3:g} В', b['iid'], b['capacity'], b['vmin'], b['vmax']),
                                       "", "", f"≈ {_hours(b['hours'])}" if b.get("hours") else "—"])
                 ch.setData(0, Qt.ItemDataRole.UserRole, [b["iid"]])
                 it.addChild(ch)
@@ -1421,11 +1421,11 @@ class BoardDesignerPage(QWidget):
             self.pw_tree.resizeColumnToContents(c)
         n = len(pa["rails"])
         bats = [r["battery"] for r in pa["rails"] if r.get("battery") and r["battery"].get("hours")]
-        txt = f"Шин живлення: {n}" if n else "Додайте джерело живлення (батарея, БЖ, USB, DC-DC) і з'єднайте піни живлення."
+        txt = _TF('Шин живлення: {0}', n) if n else _T("Додайте джерело живлення (батарея, БЖ, USB, DC-DC) і з'єднайте піни живлення.")
         if bats:
             txt += "   ·   🔋 " + ", ".join(f"{b['iid']}: ≈ {_hours(b['hours'])}" for b in bats)
         if bad:
-            txt += f"   ·   ❌ перевантажено: {bad}"
+            txt += _TF('   ·   ❌ перевантажено: {0}', bad)
         self.pw_sum.setText(txt)
 
     def _power_jump(self, it, _col):
@@ -1455,18 +1455,18 @@ class BoardDesignerPage(QWidget):
         before = dict(self.scene.project.get("target") or {})
         dlg.exec()
         if (self.scene.project.get("target") or {}) != before:
-            self._on_changed("Залізо")
+            self._on_changed(_T("Залізо"))
 
     def _import_ioc(self):
         if not self.path:
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Проєкт STM32CubeMX", "", "CubeMX (*.ioc)")
+        path, _ = QFileDialog.getOpenFileName(self, _T("Проєкт STM32CubeMX"), "", "CubeMX (*.ioc)")
         if not path:
             return
         with open(path, encoding="utf-8", errors="replace") as f:
             mcu, pins = export.parse_ioc(f.read())
         if not pins:
-            QMessageBox.information(self, "CubeMX", "У файлі не знайдено налаштованих пінів.")
+            QMessageBox.information(self, "CubeMX", _T("У файлі не знайдено налаштованих пінів."))
             return
         p = self.scene.project
         inst = self._selected_inst()
@@ -1475,14 +1475,13 @@ class BoardDesignerPage(QWidget):
         if inst is None:
             pid = export.board_for_mcu(mcu)
             if not pid:
-                QMessageBox.information(self, "CubeMX", f"МК {mcu}: додайте в проєкт плату STM32 (або свою) і повторіть імпорт.")
+                QMessageBox.information(self, "CubeMX", _TF('МК {0}: додайте в проєкт плату STM32 (або свою) і повторіть імпорт.', mcu))
                 return
             inst = self.scene.add_instance(library.get(pid), QPointF(0, 0))
         n = export.apply_ioc(p, model, inst, pins)
         self.scene.relayout(inst["id"])
-        self._on_changed("Імпорт .ioc")
-        QMessageBox.information(self, "CubeMX", f"{mcu}: застосовано мітки до {n} пінів {inst['id']} "
-                                                f"(з {len(pins)} налаштованих у .ioc).")
+        self._on_changed(_T("Імпорт .ioc"))
+        QMessageBox.information(self, "CubeMX", _TF('{0}: застосовано мітки до {1} пінів {2} (з {3} налаштованих у .ioc).', mcu, n, inst['id'], len(pins)))
 
     def _check_jump(self, it):
         refs = it.data(Qt.ItemDataRole.UserRole) or []
@@ -1512,7 +1511,7 @@ class BoardDesignerPage(QWidget):
         rect = self.scene.itemsBoundingRect().adjusted(-30, -30, 30, 30)
         if rect.isEmpty():
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Експорт схеми", f"{self._base_name()}.{kind}", f"*.{kind}")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Експорт схеми"), f"{self._base_name()}.{kind}", f"*.{kind}")
         if not path:
             return
         self.scene.clearSelection()
@@ -1557,14 +1556,14 @@ class BoardDesignerPage(QWidget):
             text = model.pinout_markdown(self.scene.project)
             p.drawText(target.adjusted(40, 40, -40, -40), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap), text)
             p.end()
-        self.status.setText(f"Збережено: {path}")
+        self.status.setText(_TF('Збережено: {0}', path))
 
     def _save_text(self, text, default, filt):
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти", default, filt)
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти"), default, filt)
         if path:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
-            self.status.setText(f"Збережено: {path}")
+            self.status.setText(_TF('Збережено: {0}', path))
 
     def _save_md(self):
         self._save_text(model.pinout_markdown(self.scene.project), f"{self._base_name()}_pinout.md", "Markdown (*.md)")
@@ -1573,12 +1572,12 @@ class BoardDesignerPage(QWidget):
         self._save_text(model.pins_header(self.scene.project), "pins.h", "C header (*.h)")
 
     def _save_csv(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Зберегти CSV", f"{self._base_name()}_pinout.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти CSV"), f"{self._base_name()}_pinout.csv", "CSV (*.csv)")
         if not path:
             return
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
-            w.writerow(["МК", "Пін", "GPIO", "Функції", "Мережа", "Підключено до", "Мітка"])
+            w.writerow([_T("МК"), _T("Пін"), "GPIO", _T("Функції"), _T("Мережа"), _T("Підключено до"), _T("Мітка")])
             for r in model.pinout_rows(self.scene.project):
                 w.writerow([r["mcu"], r["pin"], r["gpio"], r["funcs"], r["net"], r["to"], r["label"]])
 

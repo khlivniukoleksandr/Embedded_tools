@@ -1,5 +1,6 @@
 """Сторінка «🧪 Симулятор пристроїв»: сценарії (GPS, CRSF, MAVLink, MSP, Modbus, CAN, власний протокол…),
 запуск у Serial-моніторі або як TCP/UDP/віртуальний COM-порт для інших програм."""
+from core.i18n import _T, _TF
 import copy
 import json
 import os
@@ -15,8 +16,8 @@ from core.ui import Card, Chip, PageHeader, human_size, kind_color, mono_font
 from .engine import OUT_MODES, SimServer, new_scenario
 from .generators import BY_KEY, GENERATORS
 
-DEFAULTS = [("kv", "Метеостанція (key=value)"), ("nmea", "GPS NEO-6M"), ("crsf", "ELRS-приймач"),
-            ("mavlink", "Коптер ArduPilot"), ("log", "ESP32 з падінням")]
+DEFAULTS = [("kv", _T("Метеостанція (key=value)")), ("nmea", "GPS NEO-6M"), ("crsf", _T("ELRS-приймач")),
+            ("mavlink", _T("Коптер ArduPilot")), ("log", _T("ESP32 з падінням"))]
 
 
 def _scenarios():
@@ -39,9 +40,9 @@ class SimulatorPage(QWidget):
             _save([new_scenario(k, n) for k, n in DEFAULTS])
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
-        hdr = PageHeader("🧪", "Симулятор пристроїв",
-                         "Віртуальні GPS, приймачі RC, польотники, Modbus-датчики, CAN-адаптери і ваш власний протокол — "
-                         "без заліза. Дані йдуть у Serial-монітор або назовні: TCP, UDP, віртуальний COM-порт.")
+        hdr = PageHeader("🧪", _T("Симулятор пристроїв"),
+                         _T("Віртуальні GPS, приймачі RC, польотники, Modbus-датчики, CAN-адаптери і ваш власний протокол — "
+                         "без заліза. Дані йдуть у Serial-монітор або назовні: TCP, UDP, віртуальний COM-порт."))
         self.chip = Chip("", "dim")
         hdr.right.addWidget(self.chip)
         root.addWidget(hdr)
@@ -50,7 +51,7 @@ class SimulatorPage(QWidget):
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        b = PrimaryPushButton("＋ Новий сценарій")
+        b = PrimaryPushButton(_T("＋ Новий сценарій"))
         m = QMenu(self)
         for g in GENERATORS:
             m.addAction(g.name, lambda k=g.key: self._new(k))
@@ -61,8 +62,8 @@ class SimulatorPage(QWidget):
         self.list.itemDoubleClicked.connect(lambda _: self._to_monitor())
         ll.addWidget(self.list, 1)
         r = QHBoxLayout()
-        for t, fn, tip in (("⧉", self._dup, "Дублювати"), ("🗑", self._delete, "Видалити"),
-                           ("📥", self._import, "Імпорт сценаріїв (JSON)"), ("📤", self._export, "Експорт сценарію (JSON)")):
+        for t, fn, tip in (("⧉", self._dup, _T("Дублювати")), ("🗑", self._delete, _T("Видалити")),
+                           ("📥", self._import, _T("Імпорт сценаріїв (JSON)")), ("📤", self._export, _T("Експорт сценарію (JSON)"))):
             bb = PushButton(t)
             bb.setToolTip(tip)
             bb.clicked.connect(fn)
@@ -73,50 +74,50 @@ class SimulatorPage(QWidget):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(8, 0, 0, 0)
-        card = Card("Сценарій")
+        card = Card(_T("Сценарій"))
         f = QFormLayout()
         self.name = LineEdit()
         self.name.editingFinished.connect(self._store)
-        f.addRow("Назва:", self.name)
+        f.addRow(_T("Назва:"), self.name)
         self.gen_lbl = QLabel("")
         self.gen_lbl.setWordWrap(True)
         self.gen_lbl.setStyleSheet("color: gray;")
-        f.addRow("Пристрій:", self.gen_lbl)
+        f.addRow(_T("Пристрій:"), self.gen_lbl)
         self.rate = LineEdit()
-        self.rate.setToolTip("Скільки разів на секунду пристрій надсилає дані (такт генератора)")
+        self.rate.setToolTip(_T("Скільки разів на секунду пристрій надсилає дані (такт генератора)"))
         self.rate.editingFinished.connect(self._store)
-        f.addRow("Частота, Гц:", self.rate)
+        f.addRow(_T("Частота, Гц:"), self.rate)
         card.body.addLayout(f)
         rl.addWidget(card)
-        pcard = Card("Параметри пристрою",
-                     "Числові поля приймають вирази від часу t (с): 22 + 3*sin(t/10), rand(10, 20), noise(0.5), "
-                     "ramp(0, 100, 30), square(0, 1, 10), step(0, 0, 30, 1).")
+        pcard = Card(_T("Параметри пристрою"),
+                     _T("Числові поля приймають вирази від часу t (с): 22 + 3*sin(t/10), rand(10, 20), noise(0.5), "
+                     "ramp(0, 100, 30), square(0, 1, 10), step(0, 0, 30, 1)."))
         self.params_box = QWidget()
         self.params_form = QFormLayout(self.params_box)
         self.params_form.setContentsMargins(0, 0, 0, 0)
         pcard.body.addWidget(self.params_box)
         rl.addWidget(pcard)
-        ncard = Card("Перешкоди і вихід")
+        ncard = Card(_T("Перешкоди і вихід"))
         f = QFormLayout()
         r = QHBoxLayout()
         self.corrupt = LineEdit()
         self.corrupt.setPlaceholderText("0")
-        self.corrupt.setToolTip("Ймовірність зіпсувати кожен байт (бітова помилка), %")
+        self.corrupt.setToolTip(_T("Ймовірність зіпсувати кожен байт (бітова помилка), %"))
         self.corrupt.editingFinished.connect(self._store)
-        r.addWidget(QLabel("Биті байти, %:"))
+        r.addWidget(QLabel(_T("Биті байти, %:")))
         r.addWidget(self.corrupt)
         self.drop = LineEdit()
         self.drop.setPlaceholderText("0")
-        self.drop.setToolTip("Ймовірність втратити цілий такт (пакет), %")
+        self.drop.setToolTip(_T("Ймовірність втратити цілий такт (пакет), %"))
         self.drop.editingFinished.connect(self._store)
-        r.addWidget(QLabel("Втрачені пакети, %:"))
+        r.addWidget(QLabel(_T("Втрачені пакети, %:")))
         r.addWidget(self.drop)
-        f.addRow("Перешкоди:", r)
+        f.addRow(_T("Перешкоди:"), r)
         self.out = ComboBox()
         for k, v in OUT_MODES.items():
             self.out.addItem(v, userData=k)
         self.out.currentIndexChanged.connect(self._out_changed)
-        f.addRow("Куди слати:", self.out)
+        f.addRow(_T("Куди слати:"), self.out)
         r = QHBoxLayout()
         self.host = LineEdit()
         self.host.setPlaceholderText("127.0.0.1")
@@ -127,17 +128,17 @@ class SimulatorPage(QWidget):
         self.local = SpinBox()
         self.local.setRange(0, 65535)
         self.local.valueChanged.connect(self._store)
-        self.lbl_host, self.lbl_port, self.lbl_local = QLabel("Адреса:"), QLabel("Порт:"), QLabel("Слухати:")
+        self.lbl_host, self.lbl_port, self.lbl_local = QLabel(_T("Адреса:")), QLabel(_T("Порт:")), QLabel(_T("Слухати:"))
         for w in (self.lbl_host, self.host, self.lbl_port, self.port, self.lbl_local, self.local):
             r.addWidget(w)
         f.addRow("", r)
         ncard.body.addLayout(f)
         rl.addWidget(ncard)
         r = QHBoxLayout()
-        self.btn_mon = PrimaryPushButton("📟 Запустити в Serial-моніторі")
+        self.btn_mon = PrimaryPushButton(_T("📟 Запустити в Serial-моніторі"))
         self.btn_mon.clicked.connect(self._to_monitor)
         r.addWidget(self.btn_mon)
-        self.btn_srv = PushButton("▶ Запустити як сервер / порт")
+        self.btn_srv = PushButton(_T("▶ Запустити як сервер / порт"))
         self.btn_srv.clicked.connect(self._toggle_server)
         r.addWidget(self.btn_srv)
         r.addStretch(1)
@@ -152,7 +153,7 @@ class SimulatorPage(QWidget):
         self.preview.setReadOnly(True)
         self.preview.setFont(mono_font(9))
         self.preview.setMaximumBlockCount(200)
-        self.preview.setPlaceholderText("Тут видно, що пристрій надсилає (коли запущено як сервер / порт)")
+        self.preview.setPlaceholderText(_T("Тут видно, що пристрій надсилає (коли запущено як сервер / порт)"))
         rl.addWidget(self.preview, 1)
         sp.addWidget(right)
         sp.setSizes([280, 900])
@@ -178,7 +179,7 @@ class SimulatorPage(QWidget):
         self.list.blockSignals(False)
         ids = [s["id"] for s in _scenarios()]
         self.list.setCurrentRow(ids.index(sel) if sel in ids else 0 if ids else -1)
-        self.chip.set(f"запущено: {len(self.servers)}" if self.servers else "", "ok" if self.servers else "dim")
+        self.chip.set(_TF('запущено: {0}', len(self.servers)) if self.servers else "", "ok" if self.servers else "dim")
 
     def _new(self, key):
         sc = new_scenario(key)
@@ -191,14 +192,14 @@ class SimulatorPage(QWidget):
             return
         sc = copy.deepcopy(self.cur)
         sc["id"] = uuid.uuid4().hex[:10]
-        sc["name"] += " (копія)"
+        sc["name"] += _T(" (копія)")
         _save(_scenarios() + [sc])
         self._reload(sc["id"])
 
     def _delete(self):
         if not self.cur:
             return
-        if QMessageBox.question(self, "Видалити", f"Видалити сценарій «{self.cur['name']}»?") != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, _T("Видалити"), _TF('Видалити сценарій «{0}»?', self.cur['name'])) != QMessageBox.StandardButton.Yes:
             return
         self._stop_server(self.cur["id"])
         _save([s for s in _scenarios() if s["id"] != self.cur["id"]])
@@ -206,7 +207,7 @@ class SimulatorPage(QWidget):
         self._reload()
 
     def _import(self):
-        p, _ = QFileDialog.getOpenFileName(self, "Імпорт сценаріїв", "", "JSON (*.json)")
+        p, _ = QFileDialog.getOpenFileName(self, _T("Імпорт сценаріїв"), "", "JSON (*.json)")
         if not p:
             return
         try:
@@ -221,12 +222,12 @@ class SimulatorPage(QWidget):
             _save(lst)
             self._reload()
         except (OSError, ValueError) as e:
-            QMessageBox.warning(self, "Імпорт", str(e))
+            QMessageBox.warning(self, _T("Імпорт"), str(e))
 
     def _export(self):
         if not self.cur:
             return
-        p, _ = QFileDialog.getSaveFileName(self, "Експорт сценарію", f"{self.cur['name']}.json", "JSON (*.json)")
+        p, _ = QFileDialog.getSaveFileName(self, _T("Експорт сценарію"), f"{self.cur['name']}.json", "JSON (*.json)")
         if p:
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(self.cur, f, ensure_ascii=False, indent=2)
@@ -242,7 +243,7 @@ class SimulatorPage(QWidget):
         g = BY_KEY[sc["gen"]]
         self._filling = True
         self.name.setText(sc["name"])
-        self.gen_lbl.setText(f"<b>{g.name}</b><br>{g.descr}" + (f"<br>Типова швидкість реального порту: {g.baud} бод"
+        self.gen_lbl.setText(f"<b>{g.name}</b><br>{g.descr}" + (_TF('<br>Типова швидкість реального порту: {0} бод', g.baud)
                                                                  if g.baud else ""))
         self.rate.setText(f"{sc.get('rate', g.rate):g}")
         self.corrupt.setText(f"{sc.get('corrupt_pct', 0):g}")
@@ -283,7 +284,7 @@ class SimulatorPage(QWidget):
                 for spc in protos:
                     w.addItem(spc["name"], userData=spc["id"])
                 if not protos:
-                    w.addItem("(немає — створіть у Serial-моніторі → Протоколи → 🛠 Власні…)", userData="")
+                    w.addItem(_T("(немає — створіть у Serial-моніторі → Протоколи → 🛠 Власні…)"), userData="")
                 w.setCurrentIndex(max(0, w.findData(v)))
                 w.currentIndexChanged.connect(self._store)
             elif t == "bool":
@@ -312,7 +313,7 @@ class SimulatorPage(QWidget):
             self.pw[k] = (w, t)
 
     def _pick_file(self, ed):
-        p, _ = QFileDialog.getOpenFileName(self, "Файл", os.path.dirname(ed.text()))
+        p, _ = QFileDialog.getOpenFileName(self, _T("Файл"), os.path.dirname(ed.text()))
         if p:
             ed.setText(p)
             self._store()
@@ -366,7 +367,7 @@ class SimulatorPage(QWidget):
         self.lbl_port.setVisible(m in ("udp", "tcpserver"))
         self.local.setVisible(m == "udp")
         self.lbl_local.setVisible(m == "udp")
-        self.lbl_port.setText("Порт призначення:" if m == "udp" else "Слухати порт:")
+        self.lbl_port.setText(_T("Порт призначення:") if m == "udp" else _T("Слухати порт:"))
         self._store()
         self._update_buttons()
 
@@ -375,7 +376,7 @@ class SimulatorPage(QWidget):
             return
         running = self.cur["id"] in self.servers
         self.btn_srv.setEnabled(self.cur.get("out") != "monitor" or running)
-        self.btn_srv.setText("⏹ Зупинити" if running else "▶ Запустити як сервер / порт")
+        self.btn_srv.setText(_T("⏹ Зупинити") if running else _T("▶ Запустити як сервер / порт"))
         for w in (self.out, self.port, self.host, self.local):
             w.setEnabled(not running)
 
@@ -423,7 +424,7 @@ class SimulatorPage(QWidget):
 
     def _on_stats(self, sid, tx, rx, n):
         if self.cur and self.cur["id"] == sid:
-            self.stat.setText(f"↑ {human_size(tx)}  ↓ {human_size(rx)}" + (f"  клієнтів: {n}" if self.cur.get("out") == "tcpserver" else ""))
+            self.stat.setText(f"↑ {human_size(tx)}  ↓ {human_size(rx)}" + (_TF('  клієнтів: {0}', n) if self.cur.get("out") == "tcpserver" else ""))
 
     def _on_sample(self, sid, data):
         if self.cur and self.cur["id"] == sid and len(self._preview_buf) < 200:

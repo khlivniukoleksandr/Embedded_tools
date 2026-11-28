@@ -5,6 +5,7 @@
     data = collect(store, jobs, profiles_meta)
     export_xlsx(data, path, options) / export_pdf(data, path, options)
 """
+from core.i18n import _T, _TF
 import json
 import math
 import time
@@ -13,11 +14,11 @@ from datetime import datetime
 
 METRICS = [
     # ключ, назва, одиниця, колір, десяткові, агрегація для графіка, (жовтий поріг, червоний поріг)
-    ("temp", "Температура CPU", "°C", "#f97316", 1, "max", (70, 80)),
+    ("temp", _T("Температура CPU"), "°C", "#f97316", 1, "max", (70, 80)),
     ("mem", "RAM", "%", "#0ea5e9", 0, "mean", (80, 90)),
-    ("load", "Навантаження (load 1 хв)", "", "#8b5cf6", 2, "max", (None, None)),
-    ("ping", "Пінг", "мс", "#16a34a", 0, "max", (150, 400)),
-    ("disk", "Диск /", "%", "#db2777", 0, "mean", (80, 90)),
+    ("load", _T("Навантаження (load 1 хв)"), "", "#8b5cf6", 2, "max", (None, None)),
+    ("ping", _T("Пінг"), _T("мс"), "#16a34a", 0, "max", (150, 400)),
+    ("disk", _T("Диск /"), "%", "#db2777", 0, "mean", (80, 90)),
 ]
 METRIC_BY_KEY = {m[0]: m for m in METRICS}
 
@@ -112,45 +113,44 @@ def compute_stats(rows, t0, t1):
 def verdict(st):
     """→ ('ok'|'warn'|'bad'|'nodata', [пояснення])."""
     if not st["samples"]:
-        return "nodata", ["За обраний період немає жодного вимірювання (моніторинг був вимкнений?)."]
+        return "nodata", [_T("За обраний період немає жодного вимірювання (моніторинг був вимкнений?).")]
     bad, warn = [], []
     av = st["availability"]
     if av is not None:
         if av < 95:
-            bad.append(f"Низька доступність: {av:.1f}% (offline-епізодів: {st['offline_episodes']}, "
-                       f"простій {fmt_duration(st['downtime'])}).")
+            bad.append(_TF('Низька доступність: {0:.1f}% (offline-епізодів: {1}, простій {2}).', av, st['offline_episodes'], fmt_duration(st['downtime'])))
         elif av < 99.5:
-            warn.append(f"Доступність {av:.1f}% — були короткі зникнення зі зв'язку ({st['offline_episodes']}).")
+            warn.append(_TF("Доступність {0:.1f}% — були короткі зникнення зі зв'язку ({1}).", av, st['offline_episodes']))
     for key, name, unit, _c, d, _a, (y, r) in METRICS:
         s = st.get(key)
         if not s or y is None:
             continue
         v = s["p95"] if key == "ping" else s["max"]
-        label = "95-й перцентиль" if key == "ping" else "максимум"
+        label = _T("95-й перцентиль") if key == "ping" else _T("максимум")
         if r is not None and v >= r:
-            bad.append(f"{name}: {label} {v:.{d}f}{unit} (поріг {r}{unit}).")
+            bad.append(_TF("{0}: {1} {2}{3} (поріг {4}{3}).", name, label, f"{v:.{d}f}", unit, r))
         elif v >= y:
-            warn.append(f"{name}: {label} {v:.{d}f}{unit} (вище {y}{unit}).")
+            warn.append(_TF("{0}: {1} {2}{3} (вище {4}{3}).", name, label, f"{v:.{d}f}", unit, y))
     if st.get("undervolt_pct"):
-        bad.append(f"Недостатня напруга живлення у {st['undervolt_pct']:.1f}% вимірювань — перевірте БЖ і кабель.")
+        bad.append(_TF('Недостатня напруга живлення у {0:.1f}% вимірювань — перевірте БЖ і кабель.', st['undervolt_pct']))
     elif st.get("power_hist"):
-        warn.append("З моменту завантаження фіксувались проблеми живлення/перегріву (історичні прапори vcgencmd).")
+        warn.append(_T("З моменту завантаження фіксувались проблеми живлення/перегріву (історичні прапори vcgencmd)."))
     if st.get("throttle_pct"):
-        warn.append(f"Тротлінг / обмеження частоти у {st['throttle_pct']:.1f}% вимірювань.")
+        warn.append(_TF('Тротлінг / обмеження частоти у {0:.1f}% вимірювань.', st['throttle_pct']))
     if st.get("failed_max"):
-        warn.append(f"Збійні systemd-сервіси: до {st['failed_max']} одночасно.")
+        warn.append(_TF('Збійні systemd-сервіси: до {0} одночасно.', st['failed_max']))
     if st.get("coverage") is not None and st["coverage"] < 50:
-        warn.append(f"Дані покривають лише {st['coverage']:.0f}% періоду — статистика може бути неповною.")
+        warn.append(_TF('Дані покривають лише {0:.0f}% періоду — статистика може бути неповною.', st['coverage']))
     if st.get("offline_now"):
-        bad.append("Пристрій offline на момент останнього вимірювання.")
+        bad.append(_T("Пристрій offline на момент останнього вимірювання."))
     if bad:
         return "bad", bad + warn
     if warn:
         return "warn", warn
-    return "ok", ["Усі показники в нормі."]
+    return "ok", [_T("Усі показники в нормі.")]
 
 
-VERDICT_TEXT = {"ok": "Норма", "warn": "Увага", "bad": "Проблема", "nodata": "Немає даних"}
+VERDICT_TEXT = {"ok": _T("Норма"), "warn": _T("Увага"), "bad": _T("Проблема"), "nodata": _T("Немає даних")}
 VERDICT_COLOR = {"ok": "#16a34a", "warn": "#d97706", "bad": "#dc2626", "nodata": "#6b7280"}
 
 
@@ -243,7 +243,7 @@ def collect(store, items, meta=None, progress=None):
         out.append(DeviceReport(it.device, it.t0, it.t1, rows, evs, st, meta.get(it.device, {}),
                                 bucketize(rows, it.t0, it.t1, sec), sec))
         if progress:
-            progress(int((i + 1) * 30 / max(1, len(items))), f"Дані: {it.device}")
+            progress(int((i + 1) * 30 / max(1, len(items))), _TF('Дані: {0}', it.device))
     return out
 
 
@@ -251,15 +251,15 @@ def collect(store, items, meta=None, progress=None):
 def fmt_duration(sec):
     sec = int(sec or 0)
     if sec < 60:
-        return f"{sec} с"
+        return _TF('{0} с', sec)
     m, s = divmod(sec, 60)
     if m < 60:
-        return f"{m} хв" + (f" {s} с" if s and m < 10 else "")
+        return _TF('{0} хв', m) + (_TF(' {0} с', s) if s and m < 10 else "")
     h, m = divmod(m, 60)
     if h < 24:
-        return f"{h} год {m} хв"
+        return _TF('{0} год {1} хв', h, m)
     d, h = divmod(h, 24)
-    return f"{d} д {h} год"
+    return _TF('{0} д {1} год', d, h)
 
 
 def fmt_dt(ts, with_sec=False):
@@ -280,16 +280,16 @@ def fmt_v(v, d=1, unit=""):
 
 def bucket_label(sec):
     if sec < 3600:
-        return f"{sec // 60} хв"
+        return _TF('{0} хв', sec // 60)
     if sec < 86400:
-        return f"{sec // 3600} год"
-    return "1 доба"
+        return _TF('{0} год', sec // 3600)
+    return _T("1 доба")
 
 
 # =============================== Excel ===============================
 def _safe_sheet(name, used):
     bad = '[]:*?/\\'
-    s = "".join("_" if c in bad else c for c in name)[:28] or "Пристрій"
+    s = "".join("_" if c in bad else c for c in name)[:28] or _T("Пристрій")
     base, k = s, 2
     while s.lower() in used:
         s = f"{base[:25]}_{k}"
@@ -342,15 +342,15 @@ def export_xlsx(reports, path, opts=None, progress=None):
 
     # ---------------------------- Зведення ----------------------------
     ws = wb.active
-    ws.title = _safe_sheet("Зведення", used)
-    ws["A1"] = "Звіт метрик пристроїв"
+    ws.title = _safe_sheet(_T("Зведення"), used)
+    ws["A1"] = _T("Звіт метрик пристроїв")
     ws["A1"].font = title_font
-    ws["A2"] = f"Сформовано {fmt_dt(time.time())} · пристроїв: {len(reports)}"
+    ws["A2"] = _TF('Сформовано {0} · пристроїв: {1}', fmt_dt(time.time()), len(reports))
     ws["A2"].font = sub_font
-    cols = ["Пристрій", "Хост", "Група", "Період з", "Період по", "Вимірювань", "Покриття, %", "Доступність, %",
-            "Offline-епізодів", "Простій", "Темп. сер, °C", "Темп. макс, °C", "RAM сер, %", "RAM макс, %",
-            "Load сер", "Load макс", "Пінг сер, мс", "Пінг p95, мс", "Диск, %", "Недост. напруга, %", "Тротлінг, %",
-            "Збійних сервісів (макс)", "Подій", "Оцінка", "Пояснення"]
+    cols = [_T("Пристрій"), _T("Хост"), _T("Група"), _T("Період з"), _T("Період по"), _T("Вимірювань"), _T("Покриття, %"), _T("Доступність, %"),
+            _T("Offline-епізодів"), _T("Простій"), _T("Темп. сер, °C"), _T("Темп. макс, °C"), _T("RAM сер, %"), _T("RAM макс, %"),
+            _T("Load сер"), _T("Load макс"), _T("Пінг сер, мс"), _T("Пінг p95, мс"), _T("Диск, %"), _T("Недост. напруга, %"), _T("Тротлінг, %"),
+            _T("Збійних сервісів (макс)"), _T("Подій"), _T("Оцінка"), _T("Пояснення")]
     widths = [20, 16, 12, 16, 16, 11, 11, 13, 10, 12, 10, 10, 10, 10, 9, 9, 10, 10, 9, 12, 10, 11, 8, 12, 60]
     header(ws, 4, cols, widths)
     for i, rep in enumerate(reports):
@@ -399,7 +399,7 @@ def export_xlsx(reports, path, opts=None, progress=None):
     if reports and opts.get("charts", True):
         bc = BarChart()
         bc.type = "bar"
-        bc.title = "Доступність, %"
+        bc.title = _T("Доступність, %")
         bc.style = 10
         bc.y_axis.scaling.min = 0
         bc.y_axis.scaling.max = 100
@@ -413,7 +413,7 @@ def export_xlsx(reports, path, opts=None, progress=None):
         if any((rp.stats.get("temp") or {}).get("max") is not None for rp in reports):
             tc = BarChart()
             tc.type = "bar"
-            tc.title = "Температура CPU: середня і максимальна, °C"
+            tc.title = _T("Температура CPU: середня і максимальна, °C")
             tc.style = 12
             tc.add_data(Reference(ws, min_col=11, max_col=12, min_row=4, max_row=last), titles_from_data=True)
             tc.set_categories(Reference(ws, min_col=1, min_row=5, max_row=last))
@@ -429,9 +429,9 @@ def export_xlsx(reports, path, opts=None, progress=None):
         ws["A1"] = rep.device
         ws["A1"].font = title_font
         bits = [x for x in (rep.meta.get("host"), rep.meta.get("group")) if x]
-        ws["A2"] = (" · ".join(bits) + " · " if bits else "") + "Період: " + fmt_period(rep.t0, rep.t1)
+        ws["A2"] = (" · ".join(bits) + " · " if bits else "") + _T("Період: ") + fmt_period(rep.t0, rep.t1)
         ws["A2"].font = sub_font
-        ws["A3"] = f"Оцінка: {VERDICT_TEXT[st['verdict']]}"
+        ws["A3"] = _TF('Оцінка: {0}', VERDICT_TEXT[st['verdict']])
         ws["A3"].font = Font(bold=True, size=12, color=VERDICT_COLOR[st["verdict"]].lstrip("#"))
         ws["A3"].fill = fills[st["verdict"]]
         row = 4
@@ -439,7 +439,7 @@ def export_xlsx(reports, path, opts=None, progress=None):
             ws.cell(row=row, column=1, value="• " + reason).alignment = Alignment(wrap_text=False)
             row += 1
         row += 1
-        header(ws, row, ["Показник", "Мін", "Середнє", "Макс", "95%", "Останнє"], [26, 11, 11, 11, 11, 11])
+        header(ws, row, [_T("Показник"), _T("Мін"), _T("Середнє"), _T("Макс"), "95%", _T("Останнє")], [26, 11, 11, 11, 11, 11])
         row += 1
         for key, name, unit, _c, d, _a, _t in METRICS:
             s = st.get(key)
@@ -449,27 +449,26 @@ def export_xlsx(reports, path, opts=None, progress=None):
                 v = s[f] if s else None
                 num(ws, row, c, v, fmt, level(key, v) if f in ("max", "p95", "last") else None)
             row += 1
-        for label, v, fmtx, lv in (("Доступність, %", st["availability"], "0.00", level("availability", st["availability"])),
-                                   ("Вимірювань", st["samples"], "0", None),
-                                   ("Покриття періоду, %", st["coverage"], "0", None),
-                                   ("Offline-епізодів", st["offline_episodes"], "0", None),
-                                   ("Недостатня напруга, % вимір.", st["undervolt_pct"], "0.0", level("undervolt_pct", st["undervolt_pct"])),
-                                   ("Тротлінг, % вимір.", st["throttle_pct"], "0.0", level("throttle_pct", st["throttle_pct"])),
-                                   ("Мін. напруга ядра, В", st["volts_min"], "0.000", None),
-                                   ("Сер. частота ARM, МГц", st["clock_avg"], "0", None)):
+        for label, v, fmtx, lv in ((_T("Доступність, %"), st["availability"], "0.00", level("availability", st["availability"])),
+                                   (_T("Вимірювань"), st["samples"], "0", None),
+                                   (_T("Покриття періоду, %"), st["coverage"], "0", None),
+                                   (_T("Offline-епізодів"), st["offline_episodes"], "0", None),
+                                   (_T("Недостатня напруга, % вимір."), st["undervolt_pct"], "0.0", level("undervolt_pct", st["undervolt_pct"])),
+                                   (_T("Тротлінг, % вимір."), st["throttle_pct"], "0.0", level("throttle_pct", st["throttle_pct"])),
+                                   (_T("Мін. напруга ядра, В"), st["volts_min"], "0.000", None),
+                                   (_T("Сер. частота ARM, МГц"), st["clock_avg"], "0", None)):
             ws.cell(row=row, column=1, value=label).border = border
             num(ws, row, 2, v, fmtx, lv)
             row += 1
-        ws.cell(row=row, column=1, value="Простій").border = border
+        ws.cell(row=row, column=1, value=_T("Простій")).border = border
         ws.cell(row=row, column=2, value=fmt_duration(st["downtime"])).border = border
         row += 2
 
         # агреговані дані + діаграми
         tbl_row = row
-        ws.cell(row=row, column=1, value=f"Дані з інтервалом {bucket_label(rep.bucket_sec)} "
-                                         f"(для температури/пінгу/load — максимум, для RAM/диска — середнє)").font = sub_font
+        ws.cell(row=row, column=1, value=_TF('Дані з інтервалом {0} (для температури/пінгу/load — максимум, для RAM/диска — середнє)', bucket_label(rep.bucket_sec))).font = sub_font
         row += 1
-        heads = ["Час", "Online, %"] + [f"{m[1]}" + (f", {m[2]}" if m[2] else "") for m in METRICS]
+        heads = [_T("Час"), "Online, %"] + [f"{m[1]}" + (f", {m[2]}" if m[2] else "") for m in METRICS]
         header(ws, row, heads)
         ws.column_dimensions["A"].width = 26
         first_data = row + 1
@@ -514,9 +513,9 @@ def export_xlsx(reports, path, opts=None, progress=None):
                 pos += 15
         if opts.get("events", True) and rep.events:
             row = max(row, 1) + 2
-            ws.cell(row=row, column=1, value="Події").font = Font(bold=True, size=12)
+            ws.cell(row=row, column=1, value=_T("Події")).font = Font(bold=True, size=12)
             row += 1
-            header(ws, row, ["Час", "Тип", "Подія"])
+            header(ws, row, [_T("Час"), _T("Тип"), _T("Подія")])
             ws.column_dimensions["C"].width = max(ws.column_dimensions["C"].width or 0, 11)
             for ts, dev, kind, text in rep.events:
                 row += 1
@@ -530,8 +529,8 @@ def export_xlsx(reports, path, opts=None, progress=None):
 
     # ---------------------------- події / сирі дані ----------------------------
     if opts.get("events", True):
-        ws = wb.create_sheet(_safe_sheet("Усі події", used))
-        header(ws, 1, ["Час", "Пристрій", "Тип", "Подія"], [20, 20, 12, 90])
+        ws = wb.create_sheet(_safe_sheet(_T("Усі події"), used))
+        header(ws, 1, [_T("Час"), _T("Пристрій"), _T("Тип"), _T("Подія")], [20, 20, 12, 90])
         r = 1
         allev = sorted((e for rep in reports for e in rep.events), key=lambda e: e[0])
         for ts, dev, kind, text in allev:
@@ -545,9 +544,9 @@ def export_xlsx(reports, path, opts=None, progress=None):
         if r > 1:
             ws.auto_filter.ref = f"A1:D{r}"
     if opts.get("raw", False):
-        ws = wb.create_sheet(_safe_sheet("Сирі дані", used))
-        cols = ["Пристрій", "Час", "Online", "Пінг, мс", "Темп., °C", "Load", "RAM, %", "Диск, %", "throttled",
-                "Збійних сервісів", "Частота, МГц", "Напруга, В"]
+        ws = wb.create_sheet(_safe_sheet(_T("Сирі дані"), used))
+        cols = [_T("Пристрій"), _T("Час"), "Online", _T("Пінг, мс"), _T("Темп., °C"), "Load", "RAM, %", _T("Диск, %"), "throttled",
+                _T("Збійних сервісів"), _T("Частота, МГц"), _T("Напруга, В")]
         header(ws, 1, cols, [18, 20, 8, 10, 10, 8, 8, 8, 11, 10, 11, 10])
         r = 1
         for rep in reports:
@@ -565,7 +564,7 @@ def export_xlsx(reports, path, opts=None, progress=None):
             ws.auto_filter.ref = f"A1:L{r}"
     wb.save(path)
     if progress:
-        progress(100, "Excel збережено")
+        progress(100, _T("Excel збережено"))
     return path
 
 
@@ -579,7 +578,7 @@ def export_pdf(reports, path, opts=None, progress=None):
     pdf.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
     pdf.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
     pdf.setResolution(96)
-    pdf.setTitle("Звіт метрик пристроїв")
+    pdf.setTitle(_T("Звіт метрик пристроїв"))
     pdf.setCreator("Embedded Dev Toolkit")
     W, H = pdf.width(), pdf.height()
     M = 42
@@ -599,8 +598,8 @@ def export_pdf(reports, path, opts=None, progress=None):
         p.setFont(font(7.5))
         p.setPen(MUTED)
         p.drawText(QRectF(M, H - 28, W - 2 * M, 14), Qt.AlignmentFlag.AlignLeft,
-                   f"Звіт метрик · сформовано {fmt_dt(time.time())}")
-        p.drawText(QRectF(M, H - 28, W - 2 * M, 14), Qt.AlignmentFlag.AlignRight, f"стор. {state['page']}")
+                   _TF('Звіт метрик · сформовано {0}', fmt_dt(time.time())))
+        p.drawText(QRectF(M, H - 28, W - 2 * M, 14), Qt.AlignmentFlag.AlignRight, _TF('стор. {0}', state['page']))
 
     def new_page():
         footer()
@@ -653,14 +652,14 @@ def export_pdf(reports, path, opts=None, progress=None):
         p.drawRoundedRect(rect, 6, 6)
         text(x0 + 10, y0 + 4, w * 0.5, 18, name + (f", {unit}" if unit else ""), 9.5, True, QColor(color))
         if s:
-            info = (f"мін {s['min']:.{d}f}   сер {s['avg']:.{d}f}   макс {s['max']:.{d}f}" +
+            info = (_TF("мін {0}   сер {1}   макс {2}", f"{s['min']:.{d}f}", f"{s['avg']:.{d}f}", f"{s['max']:.{d}f}") +
                     (f"   p95 {s['p95']:.{d}f}" if key == "ping" else ""))
             text(x0 + w * 0.4, y0 + 4, w * 0.6 - 10, 18, info, 8, False, MUTED, Qt.AlignmentFlag.AlignRight)
         pr = QRectF(x0 + 46, y0 + 28, w - 58, h - 50)
         pts = [(b["ts"], b[key]) for b in rep.buckets]
         vals = [v for _, v in pts if v is not None]
         if not vals:
-            text(pr.x(), pr.y(), pr.width(), pr.height(), "немає даних за період", 9, False, MUTED,
+            text(pr.x(), pr.y(), pr.width(), pr.height(), _T("немає даних за період"), 9, False, MUTED,
                  Qt.AlignmentFlag.AlignCenter)
             return
         lo, hi = min(vals), max(vals)
@@ -748,7 +747,7 @@ def export_pdf(reports, path, opts=None, progress=None):
         p.setPen(QPen(LINE, 1))
         p.setBrush(QColor("#FFFFFF"))
         p.drawRoundedRect(rect, 6, 6)
-        text(rect.x() + 10, rect.y() + 4, 300, 16, "Доступність у часі", 9.5, True, ACC)
+        text(rect.x() + 10, rect.y() + 4, 300, 16, _T("Доступність у часі"), 9.5, True, ACC)
         bar = QRectF(rect.x() + 46, rect.y() + 26, rect.width() - 58, 14)
         p.fillRect(bar, QColor("#EAECF0"))
         n = len(rep.buckets)
@@ -760,12 +759,12 @@ def export_pdf(reports, path, opts=None, progress=None):
             c = QColor("#16a34a") if b["online_pct"] >= 99.9 else QColor("#d97706") if b["online_pct"] > 0 else QColor("#dc2626")
             p.fillRect(QRectF(x, bar.top(), w, bar.height()), c)
         text(rect.x() + 46, rect.y() + 42, rect.width() - 58, 14,
-             "зелений — онлайн · жовтий — частково · червоний — offline · сірий — немає даних", 7, False, MUTED)
+             _T("зелений — онлайн · жовтий — частково · червоний — offline · сірий — немає даних"), 7, False, MUTED)
 
     # ---------------------------- титульна сторінка ----------------------------
     p.fillRect(QRectF(0, 0, W, 120), ACC)
-    text(M, 30, W - 2 * M, 34, "Звіт метрик пристроїв", 22, True, QColor("#FFFFFF"))
-    text(M, 70, W - 2 * M, 20, f"Сформовано {fmt_dt(time.time())}  ·  пристроїв: {len(reports)}", 10, False,
+    text(M, 30, W - 2 * M, 34, _T("Звіт метрик пристроїв"), 22, True, QColor("#FFFFFF"))
+    text(M, 70, W - 2 * M, 20, _TF('Сформовано {0}  ·  пристроїв: {1}', fmt_dt(time.time()), len(reports)), 10, False,
          QColor("#D6E4FF"))
     state["y"] = 140
     counts = {k: sum(1 for r in reports if r.stats["verdict"] == k) for k in VERDICT_TEXT}
@@ -774,11 +773,11 @@ def export_pdf(reports, path, opts=None, progress=None):
         if counts[k]:
             x += pill(x, state["y"], f"{VERDICT_TEXT[k]}: {counts[k]}", VERDICT_COLOR[k]) + 8
     state["y"] += 36
-    text(M, state["y"], W - 2 * M, 20, "Зведення", 13, True, ACC)
+    text(M, state["y"], W - 2 * M, 20, _T("Зведення"), 13, True, ACC)
     state["y"] += 26
-    cols = [("Пристрій", 112), ("Період", 100), ("Доступ-\nність", 58), ("Простій", 74), ("Темп.\nмакс", 56),
-            ("RAM\nсер.", 46), ("Пінг\np95", 52), ("Недост.\nнапруга", 54), ("Оцінка", 0)]
-    cols[-1] = ("Оцінка", W - 2 * M - sum(w for _, w in cols[:-1]))
+    cols = [(_T("Пристрій"), 112), (_T("Період"), 100), (_T("Доступ-\nність"), 58), (_T("Простій"), 74), (_T("Темп.\nмакс"), 56),
+            (_T("RAM\nсер."), 46), (_T("Пінг\np95"), 52), (_T("Недост.\nнапруга"), 54), (_T("Оцінка"), 0)]
+    cols[-1] = (_T("Оцінка"), W - 2 * M - sum(w for _, w in cols[:-1]))
 
     def table_head():
         p.fillRect(QRectF(M, state["y"], W - 2 * M, 30), ACC)
@@ -804,8 +803,8 @@ def export_pdf(reports, path, opts=None, progress=None):
             (fmt_duration(st["downtime"]) if st["downtime"] else "—", INK, False),
             (fmt_v(g("temp", "max"), 1, "°C"), lvl_color(level("temp", g("temp", "max"))), False),
             (fmt_v(g("mem", "avg"), 0, "%"), lvl_color(level("mem", g("mem", "avg"))), False),
-            (fmt_v(g("ping", "p95"), 0, "мс"), lvl_color(level("ping", g("ping", "p95"))), False),
-            ("—" if st["undervolt_pct"] is None else ("так" if st["undervolt_pct"] else "ні"),
+            (fmt_v(g("ping", "p95"), 0, _T("мс")), lvl_color(level("ping", g("ping", "p95"))), False),
+            ("—" if st["undervolt_pct"] is None else (_T("так") if st["undervolt_pct"] else _T("ні")),
              lvl_color(level("undervolt_pct", st["undervolt_pct"])), False),
         ]
         x = M
@@ -823,7 +822,7 @@ def export_pdf(reports, path, opts=None, progress=None):
         need = 40 + len(reports) * (bar_h + 6)
         state["y"] += 20
         ensure(min(need, H - 2 * M))
-        text(M, state["y"], W - 2 * M, 20, "Доступність за період, %", 11, True, ACC)
+        text(M, state["y"], W - 2 * M, 20, _T("Доступність за період, %"), 11, True, ACC)
         state["y"] += 26
         lw = 140
         bw = W - 2 * M - lw - 60
@@ -838,7 +837,7 @@ def export_pdf(reports, path, opts=None, progress=None):
                  lvl_color(level("availability", av)))
             state["y"] += bar_h + 6
     if progress:
-        progress(40, "PDF: зведення")
+        progress(40, _T("PDF: зведення"))
 
     # ---------------------------- сторінки пристроїв ----------------------------
     for idx, rep in enumerate(reports):
@@ -849,7 +848,7 @@ def export_pdf(reports, path, opts=None, progress=None):
         text(M, y, W - 2 * M - 120, 30, rep.device, 18, True, INK)
         pill(W - M - 110, y + 4, VERDICT_TEXT[st["verdict"]], VERDICT_COLOR[st["verdict"]])
         y += 32
-        bits = [x for x in (rep.meta.get("host"), rep.meta.get("group") and f"група {rep.meta['group']}") if x]
+        bits = [x for x in (rep.meta.get("host"), rep.meta.get("group") and _TF('група {0}', rep.meta['group'])) if x]
         text(M, y, W - 2 * M, 16, " · ".join(bits + [fmt_period(rep.t0, rep.t1)]), 9, False, MUTED)
         y += 20
         if rep.meta.get("notes"):
@@ -857,17 +856,17 @@ def export_pdf(reports, path, opts=None, progress=None):
             y += 18
         # KPI-плитки
         g = lambda k, f: (st.get(k) or {}).get(f)
-        tiles = [("Доступність", fmt_v(st["availability"], 2, "%"), level("availability", st["availability"]),
-                  f"{st['offline_episodes']} відключ. · простій {fmt_duration(st['downtime'])}" if st["offline_episodes"] else "без відключень"),
-                 ("Температура макс", fmt_v(g("temp", "max"), 1, "°C"), level("temp", g("temp", "max")),
-                  f"сер {fmt_v(g('temp', 'avg'), 1, '°C')}"),
-                 ("RAM середня", fmt_v(g("mem", "avg"), 0, "%"), level("mem", g("mem", "avg")),
-                  f"макс {fmt_v(g('mem', 'max'), 0, '%')}"),
-                 ("Пінг p95", fmt_v(g("ping", "p95"), 0, "мс"), level("ping", g("ping", "p95")),
-                  f"сер {fmt_v(g('ping', 'avg'), 0, 'мс')}"),
-                 ("Load макс", fmt_v(g("load", "max"), 2), None, f"сер {fmt_v(g('load', 'avg'), 2)}"),
-                 ("Вимірювань", str(st["samples"]), None,
-                  f"покриття {fmt_v(st['coverage'], 0, '%')}")]
+        tiles = [(_T("Доступність"), fmt_v(st["availability"], 2, "%"), level("availability", st["availability"]),
+                  _TF('{0} відключ. · простій {1}', st['offline_episodes'], fmt_duration(st['downtime'])) if st["offline_episodes"] else _T("без відключень")),
+                 (_T("Температура макс"), fmt_v(g("temp", "max"), 1, "°C"), level("temp", g("temp", "max")),
+                  _TF('сер {0}', fmt_v(g('temp', 'avg'), 1, '°C'))),
+                 (_T("RAM середня"), fmt_v(g("mem", "avg"), 0, "%"), level("mem", g("mem", "avg")),
+                  _TF('макс {0}', fmt_v(g('mem', 'max'), 0, '%'))),
+                 (_T("Пінг p95"), fmt_v(g("ping", "p95"), 0, _T("мс")), level("ping", g("ping", "p95")),
+                  _TF('сер {0}', fmt_v(g('ping', 'avg'), 0, _T('мс')))),
+                 (_T("Load макс"), fmt_v(g("load", "max"), 2), None, _TF('сер {0}', fmt_v(g('load', 'avg'), 2))),
+                 (_T("Вимірювань"), str(st["samples"]), None,
+                  _TF('покриття {0}', fmt_v(st['coverage'], 0, '%')))]
         tw = (W - 2 * M - 5 * 8) / 6
         for i, (title, val, lv, sub) in enumerate(tiles):
             r = QRectF(M + i * (tw + 8), y, tw, 64)
@@ -879,7 +878,7 @@ def export_pdf(reports, path, opts=None, progress=None):
             text(r.x() + 8, r.y() + 44, r.width() - 12, 16, sub, 6.8, False, MUTED)
         y += 74
         # висновки
-        text(M, y, W - 2 * M, 18, "Висновки", 11, True, ACC)
+        text(M, y, W - 2 * M, 18, _T("Висновки"), 11, True, ACC)
         y += 20
         for reason in st["reasons"]:
             h = text_height("• " + reason, W - 2 * M - 10, 9)
@@ -900,19 +899,18 @@ def export_pdf(reports, path, opts=None, progress=None):
             if st.get("power_last") is not None:
                 ensure(40)
                 text(M, state["y"], W - 2 * M, 34,
-                     f"Живлення (vcgencmd get_throttled): останнє 0x{st['power_last']:X}; недостатня напруга у "
-                     f"{fmt_v(st['undervolt_pct'], 1, '%')} вимірювань, тротлінг у {fmt_v(st['throttle_pct'], 1, '%')}"
-                     + (f"; мін. напруга ядра {st['volts_min']:.3f} В" if st.get("volts_min") else ""),
+                     _TF('Живлення (vcgencmd get_throttled): останнє 0x{0:X}; недостатня напруга у {1} вимірювань, тротлінг у {2}', st['power_last'], fmt_v(st['undervolt_pct'], 1, '%'), fmt_v(st['throttle_pct'], 1, '%'))
+                     + (_TF('; мін. напруга ядра {0:.3f} В', st['volts_min']) if st.get("volts_min") else ""),
                      8.5, False, MUTED, wrap=True)
                 state["y"] += 38
         if opts.get("events", True) and rep.events:
             ensure(60)
-            text(M, state["y"], W - 2 * M, 20, f"Події ({len(rep.events)})", 11, True, ACC)
+            text(M, state["y"], W - 2 * M, 20, _TF('Події ({0})', len(rep.events)), 11, True, ACC)
             state["y"] += 24
             limit = int(opts.get("max_events", 60))
             shown = rep.events[-limit:]
             if len(rep.events) > limit:
-                text(M, state["y"], W - 2 * M, 14, f"показано останні {limit} з {len(rep.events)} (усі — в Excel)",
+                text(M, state["y"], W - 2 * M, 14, _TF('показано останні {0} з {1} (усі — в Excel)', limit, len(rep.events)),
                      7.5, False, MUTED)
                 state["y"] += 16
             for j, (ts, dev, kind, txt) in enumerate(shown):
@@ -929,5 +927,5 @@ def export_pdf(reports, path, opts=None, progress=None):
     footer()
     p.end()
     if progress:
-        progress(100, "PDF збережено")
+        progress(100, _T("PDF збережено"))
     return path

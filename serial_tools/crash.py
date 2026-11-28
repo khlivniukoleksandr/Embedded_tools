@@ -7,6 +7,7 @@
   Спершу шукає addr2line з тулчейну (ESP-IDF, PlatformIO, Arduino, STM32CubeIDE, PATH) — він швидкий і знає inline-функції;
   якщо немає — розбирає DWARF сам (pyelftools), тож працює і без встановлених тулчейнів.
 """
+from core.i18n import _T, _TF
 import bisect
 import glob
 import os
@@ -40,40 +41,40 @@ END_PATTERNS = re.compile(r"Rebooting\.\.\.|^ets [A-Z][a-z]{2}|^rst:0x|ESP-ROM:|
                           r"CPU halted|Entering gdb stub")
 
 REASONS = {
-    "LoadProhibited": "Читання з недозволеної адреси (найчастіше NULL-покажчик або звільнена пам'ять). Див. EXCVADDR.",
-    "StoreProhibited": "Запис за недозволеною адресою (NULL-покажчик, вихід за межі масиву). Див. EXCVADDR.",
-    "InstrFetchProhibited": "Перехід на невалідну адресу коду (зіпсований покажчик на функцію, переповнення стеку).",
-    "IllegalInstruction": "Невалідна інструкція — пошкоджений стек/покажчик на функцію або код не у флеші.",
-    "IntegerDivideByZero": "Ділення на нуль.",
-    "LoadStoreAlignment": "Невирівняний доступ до пам'яті (наприклад, uint32 за непарною адресою у IRAM).",
-    "LoadStoreError": "Байтовий доступ до IRAM/IROM — масив розміщено не в тій пам'яті.",
-    "Unhandled debug exception": "Спрацював watchpoint: найчастіше переповнення стеку задачі (Stack canary).",
-    "Double exception": "Збій під час обробки іншого збою — майже завжди переповнення стеку.",
-    "Cache disabled but cached memory region accessed": "Переривання/функція не в IRAM звернулась до флешу під час запису у флеш. "
-                                                        "Позначте обробник IRAM_ATTR.",
-    "Interrupt wdt timeout on CPU0": "Переривання або критична секція виконувались занадто довго (обробник ISR, portENTER_CRITICAL).",
-    "Interrupt wdt timeout on CPU1": "Переривання або критична секція виконувались занадто довго.",
-    "Load access fault": "RISC-V: читання за невалідною адресою (NULL-покажчик). Див. MTVAL.",
-    "Store access fault": "RISC-V: запис за невалідною адресою. Див. MTVAL.",
-    "Illegal instruction": "RISC-V: невалідна інструкція — пошкоджений стек або покажчик на функцію.",
-    "Instruction access fault": "RISC-V: перехід на невалідну адресу коду.",
-    "Breakpoint": "Спрацювала точка зупинки / assert / abort().",
-    "abort()": "Програма викликала abort(): assert, ESP_ERROR_CHECK з помилкою, виняток C++ без catch, std::bad_alloc.",
-    "assert": "Не виконалась перевірка assert().",
-    "Stack overflow": "Переповнення стеку задачі FreeRTOS — збільште розмір стеку в xTaskCreate або зменшіть локальні масиви.",
-    "Stack canary": "Переповнення стеку задачі — збільште стек (для loop() в Arduino: SET_LOOP_TASK_STACK_SIZE).",
-    "CORRUPT HEAP": "Пошкоджена купа: запис за межі malloc-буфера, подвійний free, використання після free.",
-    "Task watchdog": "Задача довго не віддавала процесор (нескінченний цикл без delay/vTaskDelay, блокування).",
-    "Interrupt watchdog": "Переривання або критична секція тривали надто довго.",
-    "Brownout": "Просіла напруга живлення: слабкий USB/кабель, пікові струми Wi-Fi. Додайте конденсатор 100–470 мкФ.",
-    "HardFault": "Cortex-M HardFault: NULL-покажчик, невирівняний доступ, переповнення стеку або ескалація іншої помилки.",
-    "MemManage": "Cortex-M: порушення захисту пам'яті (MPU) або виконання з забороненої області.",
-    "BusFault": "Cortex-M: доступ до неіснуючої адреси/периферії (вимкнений тактинг периферії, невалідний покажчик).",
-    "UsageFault": "Cortex-M: невалідна інструкція, ділення на нуль (якщо увімкнено), невирівняний доступ.",
-    "ESP8266 Exception": "ESP8266: виняток CPU (номер див. нижче).",
+    "LoadProhibited": _T("Читання з недозволеної адреси (найчастіше NULL-покажчик або звільнена пам'ять). Див. EXCVADDR."),
+    "StoreProhibited": _T("Запис за недозволеною адресою (NULL-покажчик, вихід за межі масиву). Див. EXCVADDR."),
+    "InstrFetchProhibited": _T("Перехід на невалідну адресу коду (зіпсований покажчик на функцію, переповнення стеку)."),
+    "IllegalInstruction": _T("Невалідна інструкція — пошкоджений стек/покажчик на функцію або код не у флеші."),
+    "IntegerDivideByZero": _T("Ділення на нуль."),
+    "LoadStoreAlignment": _T("Невирівняний доступ до пам'яті (наприклад, uint32 за непарною адресою у IRAM)."),
+    "LoadStoreError": _T("Байтовий доступ до IRAM/IROM — масив розміщено не в тій пам'яті."),
+    "Unhandled debug exception": _T("Спрацював watchpoint: найчастіше переповнення стеку задачі (Stack canary)."),
+    "Double exception": _T("Збій під час обробки іншого збою — майже завжди переповнення стеку."),
+    "Cache disabled but cached memory region accessed": _T("Переривання/функція не в IRAM звернулась до флешу під час запису у флеш. "
+                                                        "Позначте обробник IRAM_ATTR."),
+    "Interrupt wdt timeout on CPU0": _T("Переривання або критична секція виконувались занадто довго (обробник ISR, portENTER_CRITICAL)."),
+    "Interrupt wdt timeout on CPU1": _T("Переривання або критична секція виконувались занадто довго."),
+    "Load access fault": _T("RISC-V: читання за невалідною адресою (NULL-покажчик). Див. MTVAL."),
+    "Store access fault": _T("RISC-V: запис за невалідною адресою. Див. MTVAL."),
+    "Illegal instruction": _T("RISC-V: невалідна інструкція — пошкоджений стек або покажчик на функцію."),
+    "Instruction access fault": _T("RISC-V: перехід на невалідну адресу коду."),
+    "Breakpoint": _T("Спрацювала точка зупинки / assert / abort()."),
+    "abort()": _T("Програма викликала abort(): assert, ESP_ERROR_CHECK з помилкою, виняток C++ без catch, std::bad_alloc."),
+    "assert": _T("Не виконалась перевірка assert()."),
+    "Stack overflow": _T("Переповнення стеку задачі FreeRTOS — збільште розмір стеку в xTaskCreate або зменшіть локальні масиви."),
+    "Stack canary": _T("Переповнення стеку задачі — збільште стек (для loop() в Arduino: SET_LOOP_TASK_STACK_SIZE)."),
+    "CORRUPT HEAP": _T("Пошкоджена купа: запис за межі malloc-буфера, подвійний free, використання після free."),
+    "Task watchdog": _T("Задача довго не віддавала процесор (нескінченний цикл без delay/vTaskDelay, блокування)."),
+    "Interrupt watchdog": _T("Переривання або критична секція тривали надто довго."),
+    "Brownout": _T("Просіла напруга живлення: слабкий USB/кабель, пікові струми Wi-Fi. Додайте конденсатор 100–470 мкФ."),
+    "HardFault": _T("Cortex-M HardFault: NULL-покажчик, невирівняний доступ, переповнення стеку або ескалація іншої помилки."),
+    "MemManage": _T("Cortex-M: порушення захисту пам'яті (MPU) або виконання з забороненої області."),
+    "BusFault": _T("Cortex-M: доступ до неіснуючої адреси/периферії (вимкнений тактинг периферії, невалідний покажчик)."),
+    "UsageFault": _T("Cortex-M: невалідна інструкція, ділення на нуль (якщо увімкнено), невирівняний доступ."),
+    "ESP8266 Exception": _T("ESP8266: виняток CPU (номер див. нижче)."),
 }
 ESP8266_EXC = {0: "IllegalInstruction", 2: "InstructionFetchError", 3: "LoadStoreError", 6: "IntegerDivideByZero",
-               9: "LoadStoreAlignment", 28: "LoadProhibited (NULL-покажчик)", 29: "StoreProhibited (NULL-покажчик)"}
+               9: "LoadStoreAlignment", 28: _T("LoadProhibited (NULL-покажчик)"), 29: _T("StoreProhibited (NULL-покажчик)")}
 
 # мітки регістрів, які вказують на місце збою / адресу повернення
 PC_LABELS = re.compile(r"\b(PC|MEPC|epc1|pc|abort\(\) was called at PC)\s*[:=]?\s*$")
@@ -154,7 +155,7 @@ class CrashDetector:
                     n = int(m.group(1))
                     return f"ESP8266 Exception {n}: {ESP8266_EXC.get(n, '?')}"
                 if name in ("Stack overflow", "Stack canary") and m.groups():
-                    return f"{name} (задача {m.group(1)})"
+                    return _TF('{0} (задача {1})', name, m.group(1))
                 return name
         return None
 
@@ -288,7 +289,7 @@ class Symbolizer:
         with open(path, "rb") as f:
             hdr = f.read(64)
         if hdr[:4] != b"\x7fELF":
-            raise ValueError("Це не ELF-файл")
+            raise ValueError(_T("Це не ELF-файл"))
         le = hdr[5] == 1
         self.machine = EM.get(struct.unpack_from("<H" if le else ">H", hdr, 18)[0], "unknown")
         self.tool = find_addr2line(self.machine)
@@ -491,11 +492,11 @@ def decode(report, sym):
     report.frames = frames
     report.decoded = True
     if report.excvaddr is not None and report.excvaddr < 0x1000:
-        report.note = f"Адреса доступу 0x{report.excvaddr:08x} — майже напевно NULL-покажчик (+ зсув поля структури)."
+        report.note = _TF('Адреса доступу 0x{0:08x} — майже напевно NULL-покажчик (+ зсув поля структури).', report.excvaddr)
     return report
 
 
-KIND_NAME = {"pc": "місце збою", "bt": "виклик", "ret": "повернення", "stack": "у стеку (можливо)", "other": "згадано"}
+KIND_NAME = {"pc": _T("місце збою"), "bt": _T("виклик"), "ret": _T("повернення"), "stack": _T("у стеку (можливо)"), "other": _T("згадано")}
 
 
 def format_frame(i, fr):
@@ -504,7 +505,7 @@ def format_frame(i, fr):
         loc = f" — {fr['file']}" + (f":{fr['line']}" if fr.get("line") else "")
     s = f"#{i:<2} 0x{fr['addr']:08x}  {fr.get('func') or '??'}{loc}"
     for func, file, ln in fr.get("inlined") or []:
-        s += f"\n      ↳ вбудовано в {func or '??'}" + (f" — {file}:{ln}" if file else "")
+        s += _TF('\n      ↳ вбудовано в {0}', func or '??') + (f" — {file}:{ln}" if file else "")
     return s
 
 
@@ -516,5 +517,5 @@ def report_markdown(rep):
         out += [rep.note, ""]
     if rep.frames:
         out += ["```"] + [format_frame(i, f) for i, f in enumerate(rep.frames)] + ["```", ""]
-    out += ["<details><summary>Лог</summary>", "", "```", rep.text, "```", "</details>"]
+    out += [_T("<details><summary>Лог</summary>"), "", "```", rep.text, "```", "</details>"]
     return "\n".join(out)

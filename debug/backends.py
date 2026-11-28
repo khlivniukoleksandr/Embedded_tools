@@ -1,5 +1,6 @@
 """Доступ до МК через SWD/JTAG: спільний інтерфейс для pyOCD (бібліотека, без системних утиліт) і OpenOCD (TCL-порт).
 Також SimTarget — пам'ять у RAM для тестів."""
+from core.i18n import _T, _TF
 import re
 import shutil
 import socket
@@ -57,7 +58,7 @@ def pyocd_probes():
         return [(p.unique_id, f"{p.vendor_name} {p.product_name} ({p.unique_id})")
                 for p in ConnectHelper.get_all_connected_probes(blocking=False, print_wait_message=False)]
     except Exception as e:     # libusb відсутній, немає прав тощо
-        raise DebugError(f"pyOCD не може перелічити програматори: {e}") from None
+        raise DebugError(_TF('pyOCD не може перелічити програматори: {0}', e)) from None
 
 
 def pyocd_targets():
@@ -84,7 +85,7 @@ class PyOcdTarget(Target):
                 options={"frequency": self.freq, "connect_mode": self.mode, "resume_on_disconnect": True,
                          "auto_unlock": False})
             if self.session is None:
-                raise DebugError("Програматор не знайдено")
+                raise DebugError(_T("Програматор не знайдено"))
             self.session.open()
         except DebugError:
             raise
@@ -142,13 +143,13 @@ class PyOcdTarget(Target):
 def _explain(msg):
     low = msg.lower()
     if "no available debug probes" in low or "no connected debug probes" in low:
-        return "Програматор не знайдено. Підключіть ST-Link / CMSIS-DAP / J-Link і перевірте udev-правило " \
-               "(сторінка «USB і доступ»)"
+        return _T("Програматор не знайдено. Підключіть ST-Link / CMSIS-DAP / J-Link і перевірте udev-правило " \
+               "(сторінка «USB і доступ»)")
     if "access denied" in low or "permission" in low or "libusb_error_access" in low:
-        return "Немає прав на USB-програматор — згенеруйте udev-правило на сторінці «USB і доступ»"
+        return _T("Немає прав на USB-програматор — згенеруйте udev-правило на сторінці «USB і доступ»")
     if "no ack" in low or "fault ack" in low or "transfererror" in low:
-        return "Немає відповіді від МК: перевірте SWDIO/SWCLK/GND, живлення плати, спробуйте режим under-reset " \
-               "і нижчу частоту"
+        return _T("Немає відповіді від МК: перевірте SWDIO/SWCLK/GND, живлення плати, спробуйте режим under-reset " \
+               "і нижчу частоту")
     return msg
 
 
@@ -171,9 +172,9 @@ class OpenOcdTarget(Target):
     def _spawn(self):
         exe = openocd()
         if not exe:
-            raise DebugError("OpenOCD не встановлено: sudo apt install openocd")
+            raise DebugError(_T("OpenOCD не встановлено: sudo apt install openocd"))
         if not (self.interface_cfg and self.target_cfg):
-            raise DebugError("OpenOCD не запущено — вкажіть interface і target конфіги, щоб запустити його")
+            raise DebugError(_T("OpenOCD не запущено — вкажіть interface і target конфіги, щоб запустити його"))
         cmd = [exe, "-f", self.interface_cfg, "-f", self.target_cfg, "-c", f"tcl_port {self.port}"]
         if self.extra:
             cmd += ["-c", self.extra]
@@ -181,13 +182,13 @@ class OpenOcdTarget(Target):
         for _ in range(50):
             time.sleep(0.1)
             if self.proc.poll() is not None:
-                raise DebugError("OpenOCD завершився: " + (self.proc.stdout.read() or "")[-600:])
+                raise DebugError(_T("OpenOCD завершився: ") + (self.proc.stdout.read() or "")[-600:])
             try:
                 socket.create_connection((self.host, self.port), timeout=0.2).close()
                 return
             except OSError:
                 continue
-        raise DebugError("OpenOCD не відкрив TCL-порт")
+        raise DebugError(_T("OpenOCD не відкрив TCL-порт"))
 
     def connect(self):
         try:
@@ -216,7 +217,7 @@ class OpenOcdTarget(Target):
             while not buf.endswith(b"\x1a"):
                 chunk = self.sock.recv(65536)
                 if not chunk:
-                    raise DebugError("OpenOCD закрив з'єднання")
+                    raise DebugError(_T("OpenOCD закрив з'єднання"))
                 buf += chunk
             return buf[:-1].decode(errors="replace").strip()
 
@@ -270,7 +271,7 @@ class SimTarget(Target):
         for base, mem in self.regions.items():
             if base <= addr and addr + size <= base + len(mem):
                 return mem, addr - base
-        raise DebugError(f"Адреса 0x{addr:08X} поза пам'яттю")
+        raise DebugError(_TF("Адреса 0x{0:08X} поза пам'яттю", addr))
 
     def read(self, addr, size):
         with self.lock:

@@ -2,6 +2,7 @@
 
 Linux: дані беруться з sysfs (/sys/bus/usb/devices) і /proc; назви виробників — з usb.ids (пакет hwdata/usbutils).
 На інших ОС scan_usb() повертає порожній список, а сторінка показує лише послідовні порти з pyserial."""
+from core.i18n import _T, _TF
 import glob
 import os
 import re
@@ -22,30 +23,30 @@ SYSFS = "/sys/bus/usb/devices"
 USB_IDS_PATHS = ("/usr/share/hwdata/usb.ids", "/usr/share/misc/usb.ids", "/var/lib/usbutils/usb.ids",
                  "/usr/share/usb.ids")
 
-USB_CLASSES = {0x00: "за інтерфейсами", 0x01: "Audio", 0x02: "CDC (зв'язок)", 0x03: "HID", 0x05: "Physical",
+USB_CLASSES = {0x00: _T("за інтерфейсами"), 0x01: "Audio", 0x02: _T("CDC (зв'язок)"), 0x03: "HID", 0x05: "Physical",
                0x06: "Image", 0x07: "Printer", 0x08: "Mass Storage", 0x09: "Hub", 0x0A: "CDC Data",
                0x0B: "Smart Card", 0x0D: "Content Security", 0x0E: "Video", 0x0F: "Healthcare",
                0x10: "Audio/Video", 0x11: "Billboard", 0xDC: "Diagnostic", 0xE0: "Wireless (BT)",
                0xEF: "Miscellaneous", 0xFE: "Application (DFU)", 0xFF: "Vendor-specific"}
-SPEEDS = {"1.5": "Low 1.5 Мбіт/с", "12": "Full 12 Мбіт/с", "480": "High 480 Мбіт/с", "5000": "Super 5 Гбіт/с",
-          "10000": "Super+ 10 Гбіт/с", "20000": "Super+ 20 Гбіт/с"}
+SPEEDS = {"1.5": _T("Low 1.5 Мбіт/с"), "12": _T("Full 12 Мбіт/с"), "480": _T("High 480 Мбіт/с"), "5000": _T("Super 5 Гбіт/с"),
+          "10000": _T("Super+ 10 Гбіт/с"), "20000": _T("Super+ 20 Гбіт/с")}
 
 # Готові правила для типового ембедед-заліза: (vid, pid або None, назва)
 EMBEDDED_PRESETS = [
     (0x0483, None, "STMicroelectronics: ST-LINK, DFU, Virtual COM"),
     (0x303A, None, "Espressif: USB-JTAG/Serial, DFU"),
     (0x10C4, 0xEA60, "Silicon Labs CP210x"),
-    (0x1A86, None, "QinHeng CH340/CH341/CH9102, CH341A програматор"),
+    (0x1A86, None, _T("QinHeng CH340/CH341/CH9102, CH341A програматор")),
     (0x0403, None, "FTDI FT232/FT2232/FT232H"),
     (0x2E8A, None, "Raspberry Pi RP2040/RP2350, Picoprobe"),
     (0x1366, None, "SEGGER J-Link"),
     (0x0D28, 0x0204, "ARM DAPLink / CMSIS-DAP"),
-    (0x1D50, None, "OpenMoko: Black Magic Probe, GreatFET та ін."),
-    (0x1209, None, "pid.codes (open-source залізо)"),
+    (0x1D50, None, _T("OpenMoko: Black Magic Probe, GreatFET та ін.")),
+    (0x1209, None, _T("pid.codes (open-source залізо)")),
     (0x2341, None, "Arduino"),
     (0x2A03, None, "Arduino (arduino.org)"),
     (0x1915, None, "Nordic Semiconductor (nRF, PPK2)"),
-    (0x0925, 0x3881, "Логічний аналізатор FX2 (Saleae-клон)"),
+    (0x0925, 0x3881, _T("Логічний аналізатор FX2 (Saleae-клон)")),
     (0x1D50, 0x608C, "fx2lafw (sigrok)"),
     (0x16C0, 0x05DC, "USBasp (AVR)"),
     (0x03EB, None, "Atmel/Microchip: AVRISP, EDBG, DFU"),
@@ -101,7 +102,7 @@ class UsbDevice:
 
     @property
     def title(self):
-        return self.known or self.product or self.product_name or "USB-пристрій"
+        return self.known or self.product or self.product_name or _T("USB-пристрій")
 
     @property
     def vendor(self):
@@ -238,7 +239,7 @@ def scan_usb(include_hubs=False, base=SYSFS):
 
 
 def speed_text(speed):
-    return SPEEDS.get(speed, f"{speed} Мбіт/с" if speed else "")
+    return SPEEDS.get(speed, _TF('{0} Мбіт/с', speed) if speed else "")
 
 
 def class_text(cls):
@@ -373,18 +374,18 @@ def conflicts():
     if brltty:
         running = process_running("brltty")
         out.append(("brltty", "err" if running else "warn",
-                    "Сервіс для брайлівських дисплеїв. Захоплює адаптери CH340/CH341 і CP210x: порт ttyUSB "
-                    "з'являється і за секунду зникає. Якщо брайлівський дисплей вам не потрібен — видаліть."
-                    + (" Зараз запущений." if running else " Встановлений, зараз не запущений."),
+                    _T("Сервіс для брайлівських дисплеїв. Захоплює адаптери CH340/CH341 і CP210x: порт ttyUSB "
+                    "з'являється і за секунду зникає. Якщо брайлівський дисплей вам не потрібен — видаліть.")
+                    + (_T(" Зараз запущений.") if running else _T(" Встановлений, зараз не запущений.")),
                     "sudo apt remove brltty"))
     mm = any(os.path.exists(p) for p in ("/usr/sbin/ModemManager", "/usr/bin/ModemManager"))
     if mm:
         running = process_running("ModemManager")
         out.append(("ModemManager", "warn" if running else "info",
-                    "Перші секунди після підключення надсилає AT-команди в /dev/ttyACM* — це заважає прошивці "
+                    _T("Перші секунди після підключення надсилає AT-команди в /dev/ttyACM* — це заважає прошивці "
                     "і може «зависити» плату. Можна вимкнути зовсім або додати udev-правило з "
-                    "ID_MM_DEVICE_IGNORE (воно вже є в згенерованих правилах нижче)."
-                    + (" Зараз запущений." if running else ""),
+                    "ID_MM_DEVICE_IGNORE (воно вже є в згенерованих правилах нижче).")
+                    + (_T(" Зараз запущений.") if running else ""),
                     "sudo systemctl disable --now ModemManager"))
     return out
 
@@ -415,10 +416,10 @@ def udev_rule(vid, pid=None, mode="uaccess", symlink="", name="", mm_ignore=True
 
 def udev_file(entries, mode="uaccess", mm_ignore=True):
     """entries: [(vid, pid|None, назва, symlink)]."""
-    head = ("# Згенеровано Embedded Dev Toolkit.\n"
+    head = (_T("# Згенеровано Embedded Dev Toolkit.\n"
             "# Встановлення: sudo cp цей_файл /etc/udev/rules.d/ && sudo udevadm control --reload-rules "
             "&& sudo udevadm trigger\n"
-            "# Після цього перепідключіть пристрій.\n")
+            "# Після цього перепідключіть пристрій.\n"))
     body = "\n\n".join(udev_rule(v, p, mode, s, n, mm_ignore) for v, p, n, s in entries)
     return head + "\n" + body + "\n"
 

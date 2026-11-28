@@ -1,4 +1,5 @@
 """Вкладка «Налаштування»: тема, кольори, шрифти, поведінка. Усе зберігається в config."""
+from core.i18n import _T, _TF
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QFontDatabase
 from PyQt6.QtWidgets import (
@@ -21,7 +22,7 @@ def _swatch_css(color, size=28, selected=False):
 class ColorButton(QPushButton):
     """Кнопка-зразок кольору; клік відкриває вибір кольору."""
 
-    def __init__(self, on_pick, title="Оберіть колір"):
+    def __init__(self, on_pick, title=_T("Оберіть колір")):
         super().__init__("")
         self._on_pick = on_pick
         self._title = title
@@ -59,7 +60,7 @@ class SettingsPanel(QWidget):
         lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(14)
 
-        lay.addWidget(SubtitleLabel("⚙️ Налаштування"))
+        lay.addWidget(SubtitleLabel(_T("⚙️ Налаштування")))
 
         # ---------------- вигляд ----------------
         card = CardWidget()
@@ -67,16 +68,16 @@ class SettingsPanel(QWidget):
         g.setContentsMargins(18, 16, 18, 16)
         g.setHorizontalSpacing(14)
         g.setVerticalSpacing(12)
-        g.addWidget(SubtitleLabel("Загальний вигляд"), 0, 0, 1, 3)
+        g.addWidget(SubtitleLabel(_T("Загальний вигляд")), 0, 0, 1, 3)
 
-        g.addWidget(BodyLabel("Тема"), 1, 0)
+        g.addWidget(BodyLabel(_T("Тема")), 1, 0)
         self.theme_combo = ComboBox()
-        self.theme_combo.addItems(["Темна", "Світла"])
+        self.theme_combo.addItems([_T("Темна"), _T("Світла")])
         self.theme_combo.currentIndexChanged.connect(
             lambda i: settings.update(theme="dark" if i == 0 else "light"))
         g.addWidget(self.theme_combo, 1, 1)
 
-        g.addWidget(BodyLabel("Акцентний колір"), 2, 0)
+        g.addWidget(BodyLabel(_T("Акцентний колір")), 2, 0)
         sw = QHBoxLayout()
         sw.setSpacing(8)
         self.accent_btns = []
@@ -87,7 +88,7 @@ class SettingsPanel(QWidget):
             b.setProperty("accent", col)
             self.accent_btns.append(b)
             sw.addWidget(b)
-        self.accent_custom = ColorButton(lambda c: settings.update(accent=c), "Акцентний колір")
+        self.accent_custom = ColorButton(lambda c: settings.update(accent=c), _T("Акцентний колір"))
         sw.addWidget(self.accent_custom)
         sw.addStretch()
         g.addLayout(sw, 2, 1, 1, 2)
@@ -99,23 +100,24 @@ class SettingsPanel(QWidget):
         g2.setContentsMargins(18, 16, 18, 16)
         g2.setHorizontalSpacing(14)
         g2.setVerticalSpacing(12)
-        g2.addWidget(SubtitleLabel("Консоль, термінал і редактор файлів"), 0, 0, 1, 3)
+        g2.addWidget(SubtitleLabel(_T("Консоль, термінал і редактор файлів")), 0, 0, 1, 3)
 
-        g2.addWidget(BodyLabel("Готова схема"), 1, 0)
+        g2.addWidget(BodyLabel(_T("Готова схема")), 1, 0)
         self.preset_combo = ComboBox()
-        self.preset_combo.addItems(list(CONSOLE_PRESETS.keys()) + ["Власна"])
+        for key in list(CONSOLE_PRESETS) + ["Власна"]:     # ключ зберігається в конфігу — показуємо переклад
+            self.preset_combo.addItem(_T(key), userData=key)
         self.preset_combo.currentIndexChanged.connect(self._on_preset)
         g2.addWidget(self.preset_combo, 1, 1)
 
-        g2.addWidget(BodyLabel("Колір фону"), 2, 0)
-        self.bg_btn = ColorButton(lambda c: settings.update(console_bg=c, console_preset="Власна"), "Колір фону консолі")
+        g2.addWidget(BodyLabel(_T("Колір фону")), 2, 0)
+        self.bg_btn = ColorButton(lambda c: settings.update(console_bg=c, console_preset="Власна"), _T("Колір фону консолі"))
         g2.addWidget(self.bg_btn, 2, 1, Qt.AlignmentFlag.AlignLeft)
 
-        g2.addWidget(BodyLabel("Колір тексту"), 3, 0)
-        self.fg_btn = ColorButton(lambda c: settings.update(console_fg=c, console_preset="Власна"), "Колір тексту консолі")
+        g2.addWidget(BodyLabel(_T("Колір тексту")), 3, 0)
+        self.fg_btn = ColorButton(lambda c: settings.update(console_fg=c, console_preset="Власна"), _T("Колір тексту консолі"))
         g2.addWidget(self.fg_btn, 3, 1, Qt.AlignmentFlag.AlignLeft)
 
-        g2.addWidget(BodyLabel("Шрифт"), 4, 0)
+        g2.addWidget(BodyLabel(_T("Шрифт")), 4, 0)
         self.font_combo = QFontComboBox()
         self.font_combo.setFontFilters(QFontComboBox.FontFilter.MonospacedFonts)
         self.font_combo.setMinimumWidth(260)
@@ -123,7 +125,7 @@ class SettingsPanel(QWidget):
         self.font_combo.currentFontChanged.connect(lambda f: settings.update(console_font=f.family()))
         g2.addWidget(self.font_combo, 4, 1, Qt.AlignmentFlag.AlignLeft)
 
-        g2.addWidget(BodyLabel("Розмір шрифту"), 5, 0)
+        g2.addWidget(BodyLabel(_T("Розмір шрифту")), 5, 0)
         self.size_spin = QSpinBox()
         self.size_spin.setMinimumHeight(32)
         self.size_spin.setMinimumWidth(110)
@@ -143,13 +145,13 @@ class SettingsPanel(QWidget):
         g3 = QGridLayout(card3)
         g3.setContentsMargins(18, 16, 18, 16)
         g3.setHorizontalSpacing(14)
-        g3.addWidget(SubtitleLabel("Файловий менеджер"), 0, 0, 1, 3)
-        g3.addWidget(BodyLabel("Утримання перед перенесенням файлу/папки"), 1, 0)
+        g3.addWidget(SubtitleLabel(_T("Файловий менеджер")), 0, 0, 1, 3)
+        g3.addWidget(BodyLabel(_T("Утримання перед перенесенням файлу/папки")), 1, 0)
         self.hold_spin = QSpinBox()
         self.hold_spin.setMinimumHeight(32)
         self.hold_spin.setMinimumWidth(110)
         self.hold_spin.setRange(1, 10)
-        self.hold_spin.setSuffix(" с")
+        self.hold_spin.setSuffix(_T(" с"))
         self.hold_spin.valueChanged.connect(lambda v: settings.update(hold_seconds=v))
         g3.addWidget(self.hold_spin, 1, 1, Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(card3)
@@ -160,14 +162,14 @@ class SettingsPanel(QWidget):
         g4.setContentsMargins(18, 16, 18, 16)
         g4.setHorizontalSpacing(14)
         g4.setVerticalSpacing(10)
-        g4.addWidget(SubtitleLabel("🔐 Безпека"), 0, 0, 1, 3)
-        self.chk_secure = QCheckBox("Зберігати паролі профілів у системному сховищі (а не у файлі)")
+        g4.addWidget(SubtitleLabel(_T("🔐 Безпека")), 0, 0, 1, 3)
+        self.chk_secure = QCheckBox(_T("Зберігати паролі профілів у системному сховищі (а не у файлі)"))
         self.chk_secure.toggled.connect(self._on_secure_toggled)
         g4.addWidget(self.chk_secure, 1, 0, 1, 3)
         self.secure_status = BodyLabel("")
         self.secure_status.setWordWrap(True)
         g4.addWidget(self.secure_status, 2, 0, 1, 3)
-        self.btn_migrate = PushButton("🔐 Перенести паролі зараз")
+        self.btn_migrate = PushButton(_T("🔐 Перенести паролі зараз"))
         self.btn_migrate.clicked.connect(self._migrate_now)
         g4.addWidget(self.btn_migrate, 3, 0)
         lay.addWidget(card4)
@@ -180,13 +182,24 @@ class SettingsPanel(QWidget):
         g5.setContentsMargins(18, 16, 18, 16)
         g5.setHorizontalSpacing(14)
         g5.setVerticalSpacing(10)
-        g5.addWidget(SubtitleLabel("📦 Програма"), 0, 0, 1, 3)
-        g5.addWidget(BodyLabel(f"Версія {VERSION}"), 1, 0)
-        self.chk_updates = QCheckBox("Перевіряти оновлення раз на добу (запит до GitHub Releases, без ваших даних)")
+        g5.addWidget(SubtitleLabel(_T("📦 Програма")), 0, 0, 1, 3)
+        g5.addWidget(BodyLabel(_TF('Версія {0}', VERSION)), 1, 0)
+        self.chk_updates = QCheckBox(_T("Перевіряти оновлення раз на добу (запит до GitHub Releases, без ваших даних)"))
         self.chk_updates.toggled.connect(lambda on: settings.update(check_updates=on))
         g5.addWidget(self.chk_updates, 2, 0, 1, 3)
+        from core import i18n
+        g5.addWidget(BodyLabel("Мова / Language"), 4, 0)
+        self.lang_combo = ComboBox()
+        for code, name in (("auto", _T("Авто (як у системі)")), ("uk", "Українська"), ("en", "English")):
+            self.lang_combo.addItem(name, userData=code)
+        self.lang_combo.currentIndexChanged.connect(self._on_language)
+        g5.addWidget(self.lang_combo, 4, 1)
+        self.lang_note = BodyLabel("")
+        self.lang_note.setStyleSheet("color:#7d8590;")
+        g5.addWidget(self.lang_note, 4, 2)
+        self._lang_at_start = i18n.LANG
         btns = QHBoxLayout()
-        b_check = PushButton("🔄 Перевірити зараз")
+        b_check = PushButton(_T("🔄 Перевірити зараз"))
         b_check.clicked.connect(self._check_updates_now)
         btns.addWidget(b_check)
         self.btn_menu = PushButton("")
@@ -199,10 +212,10 @@ class SettingsPanel(QWidget):
         self._refresh_menu_btn()
 
         row = QHBoxLayout()
-        btn_reset = PushButton("↩ Скинути до стандартних")
+        btn_reset = PushButton(_T("↩ Скинути до стандартних"))
         btn_reset.clicked.connect(settings.reset)
         row.addWidget(btn_reset)
-        path_lbl = BodyLabel(f"Конфіг: {config_path()}")
+        path_lbl = BodyLabel(_TF('Конфіг: {0}', config_path()))
         path_lbl.setStyleSheet("color:#7d8590;")
         path_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         row.addWidget(path_lbl, 1)
@@ -220,7 +233,7 @@ class SettingsPanel(QWidget):
 
     def _refresh_menu_btn(self):
         from core import desktop_entry
-        self.btn_menu.setText("🗑 Прибрати з меню програм" if desktop_entry.installed() else "📌 Додати в меню програм")
+        self.btn_menu.setText(_T("🗑 Прибрати з меню програм") if desktop_entry.installed() else _T("📌 Додати в меню програм"))
 
     def _toggle_menu_entry(self):
         from core import desktop_entry
@@ -229,11 +242,9 @@ class SettingsPanel(QWidget):
                 desktop_entry.uninstall()
             else:
                 path = desktop_entry.install()
-                QMessageBox.information(self, "Меню програм", f"Ярлик створено:\n{path}\n\n"
-                                        "Програма з'явиться в меню (іноді — після повторного входу в систему). "
-                                        "Якщо перемістите файл програми — натисніть кнопку ще раз.")
+                QMessageBox.information(self, _T("Меню програм"), _TF("Ярлик створено:\n{0}\n\nПрограма з'явиться в меню (іноді — після повторного входу в систему). Якщо перемістите файл програми — натисніть кнопку ще раз.", path))
         except OSError as e:
-            QMessageBox.warning(self, "Меню програм", f"Не вдалося: {e}")
+            QMessageBox.warning(self, _T("Меню програм"), _TF('Не вдалося: {0}', e))
         self._refresh_menu_btn()
 
     def _refresh_security(self):
@@ -244,15 +255,13 @@ class SettingsPanel(QWidget):
         self.chk_secure.setEnabled(avail)
         self.chk_secure.blockSignals(False)
         if avail:
-            txt = f"✅ Сховище: <b>{secrets_store.backend_name()}</b>."
+            txt = _TF('✅ Сховище: <b>{0}</b>.', secrets_store.backend_name())
             if n_plain:
-                txt += f" <span style='color:#f87171'>⚠ Паролів у файлі відкритим текстом: {n_plain}.</span>"
+                txt += _TF(" <span style='color:#f87171'>⚠ Паролів у файлі відкритим текстом: {0}.</span>", n_plain)
             else:
-                txt += " Усі паролі захищені."
+                txt += _T(" Усі паролі захищені.")
         else:
-            txt = (f"⚠️ Системне сховище недоступне: {secrets_store.backend_name()}. "
-                   f"Паролі зберігаються у файлі профілів відкритим текстом"
-                   f"{f' ({n_plain} шт.)' if n_plain else ''}.")
+            txt = (_TF('⚠️ Системне сховище недоступне: {0}. Паролі зберігаються у файлі профілів відкритим текстом{1}.', secrets_store.backend_name(), _TF(' ({0} шт.)', n_plain) if n_plain else ''))
         self.secure_status.setText(txt)
         self.btn_migrate.setEnabled(avail and n_plain > 0)
 
@@ -261,11 +270,11 @@ class SettingsPanel(QWidget):
             settings.put(secure_passwords=True)
             n = profiles_io.migrate_plaintext_passwords()
             if n:
-                QMessageBox.information(self, "Безпека", f"{n} паролів перенесено в системне сховище.")
+                QMessageBox.information(self, _T("Безпека"), _TF('{0} паролів перенесено в системне сховище.', n))
         else:
             r = QMessageBox.question(
-                self, "Вимкнути захист",
-                "Паролі будуть записані у файл профілів ВІДКРИТИМ ТЕКСТОМ.\nПродовжити?",
+                self, _T("Вимкнути захист"),
+                _T("Паролі будуть записані у файл профілів ВІДКРИТИМ ТЕКСТОМ.\nПродовжити?"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if r != QMessageBox.StandardButton.Yes:
                 self._refresh_security()
@@ -276,13 +285,21 @@ class SettingsPanel(QWidget):
 
     def _migrate_now(self):
         n = profiles_io.migrate_plaintext_passwords()
-        QMessageBox.information(self, "Безпека", f"Перенесено паролів: {n}")
+        QMessageBox.information(self, _T("Безпека"), _TF('Перенесено паролів: {0}', n))
         self._refresh_security()
 
     def _on_preset(self, idx):
-        name = self.preset_combo.itemText(idx)
+        name = self.preset_combo.itemData(idx)
         if name in CONSOLE_PRESETS:
             settings.apply_preset(name)
+
+    def _on_language(self, _i):
+        from core import i18n
+        code = self.lang_combo.currentData() or "auto"
+        settings.update(language=code)
+        changed = i18n.resolve_language(code) != self._lang_at_start
+        # обидві мовою, бо користувач міг щойно обрати незнайому йому мову
+        self.lang_note.setText("↻ Перезапустіть програму / Restart the app" if changed else "")
 
     def refresh(self):
         s = settings
@@ -297,9 +314,13 @@ class SettingsPanel(QWidget):
         self.chk_updates.blockSignals(True)
         self.chk_updates.setChecked(bool(s.get("check_updates")))
         self.chk_updates.blockSignals(False)
+        self.lang_combo.blockSignals(True)
+        i = self.lang_combo.findData(s.get("language") or "auto")
+        self.lang_combo.setCurrentIndex(max(0, i))
+        self.lang_combo.blockSignals(False)
 
         self.preset_combo.blockSignals(True)
-        i = self.preset_combo.findText(s.get("console_preset"))
+        i = self.preset_combo.findData(s.get("console_preset"))
         self.preset_combo.setCurrentIndex(i if i >= 0 else self.preset_combo.count() - 1)
         self.preset_combo.blockSignals(False)
         self.bg_btn.set_color(s.get("console_bg"))
@@ -327,9 +348,6 @@ class SettingsPanel(QWidget):
         def c(code, text, bold=False):
             return f'<span style="color:{pal[code]};{"font-weight:700;" if bold else ""}">{text}</span>'
         html = (
-            f'{c(32, "user@raspberrypi", True)}:{c(34, "~/projects", True)}$ ls -la<br>'
-            f'drwxr-xr-x  2 user user 4096 {c(34, "boxes", True)}<br>'
-            f'-rwxr-xr-x  1 user user  512 {c(32, "start.sh", True)}<br>'
-            f'{c(31, "[ПОМИЛКА]")} {c(33, "[УВАГА]")} {c(36, "[СИСТЕМА]")} звичайний текст'
+            _TF('{0}:{1}$ ls -la<br>drwxr-xr-x  2 user user 4096 {2}<br>-rwxr-xr-x  1 user user  512 {3}<br>{4} {5} {6} звичайний текст', c(32, "user@raspberrypi", True), c(34, "~/projects", True), c(34, "boxes", True), c(32, "start.sh", True), c(31, _T("[ПОМИЛКА]")), c(33, _T("[УВАГА]")), c(36, _T("[СИСТЕМА]")))
         )
         self.preview.setHtml(html)

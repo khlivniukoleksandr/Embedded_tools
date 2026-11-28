@@ -1,4 +1,5 @@
 """Майстер створення / редагування systemd-сервісу (+ опційно .timer)."""
+from core.i18n import _T, _TF
 import re
 
 from PyQt6.QtCore import Qt
@@ -17,21 +18,21 @@ PROTECT_HOME = ["", "true", "read-only", "tmpfs"]
 
 # Шаблони: ключ -> значення полів
 TEMPLATES = {
-    "— порожній —": {},
-    "Python-скрипт": {"Type": "simple", "ExecStart": "/usr/bin/python3 -u /home/pi/app/main.py",
+    _T("— порожній —"): {},
+    _T("Python-скрипт"): {"Type": "simple", "ExecStart": "/usr/bin/python3 -u /home/pi/app/main.py",
                       "Restart": "always", "RestartSec": "5", "Environment": "PYTHONUNBUFFERED=1",
                       "After": "network.target"},
     "Node.js": {"Type": "simple", "ExecStart": "/usr/bin/node /home/pi/app/index.js", "Restart": "always",
                 "RestartSec": "5", "Environment": "NODE_ENV=production", "After": "network.target"},
-    "Bash-скрипт (одноразовий)": {"Type": "oneshot", "ExecStart": "/bin/bash /home/pi/script.sh",
+    _T("Bash-скрипт (одноразовий)"): {"Type": "oneshot", "ExecStart": "/bin/bash /home/pi/script.sh",
                                   "RemainAfterExit": True, "Restart": "no", "After": "network.target"},
-    "GPIO / апаратний (Raspberry)": {"Type": "simple", "ExecStart": "/usr/bin/python3 -u /home/pi/gpio.py",
+    _T("GPIO / апаратний (Raspberry)"): {"Type": "simple", "ExecStart": "/usr/bin/python3 -u /home/pi/gpio.py",
                                      "Restart": "always", "RestartSec": "3",
                                      "SupplementaryGroups": "gpio i2c spi dialout video",
                                      "After": "network.target"},
-    "Сервіс після мережі (network-online)": {"Type": "simple", "ExecStart": "/usr/bin/python3 /home/pi/app.py",
+    _T("Сервіс після мережі (network-online)"): {"Type": "simple", "ExecStart": "/usr/bin/python3 /home/pi/app.py",
                                              "Restart": "on-failure", "RestartSec": "10", "netonline": True},
-    "Таймер (запуск за розкладом)": {"Type": "oneshot", "ExecStart": "/bin/bash /home/pi/job.sh",
+    _T("Таймер (запуск за розкладом)"): {"Type": "oneshot", "ExecStart": "/bin/bash /home/pi/job.sh",
                                      "Restart": "no", "timer": True, "OnCalendar": "*-*-* 03:00:00",
                                      "Persistent": True},
 }
@@ -88,7 +89,7 @@ def parse_unit(text):
 class ServiceWizardDialog(QDialog):
     def __init__(self, parent, default_dir="/home/pi", default_user="pi", existing_text=None, name=None):
         super().__init__(parent)
-        self.setWindowTitle("Майстер сервісу systemd" if not name else f"Редагування {name}")
+        self.setWindowTitle(_T("Майстер сервісу systemd") if not name else _TF('Редагування {0}', name))
         self.resize(780, 640)
         self._edit = name is not None
         self._manual = False
@@ -98,7 +99,7 @@ class ServiceWizardDialog(QDialog):
 
         root = QVBoxLayout(self)
         top = QHBoxLayout()
-        top.addWidget(QLabel("Шаблон:"))
+        top.addWidget(QLabel(_T("Шаблон:")))
         self.tpl = QComboBox()
         self.tpl.addItems(list(TEMPLATES))
         self.tpl.activated.connect(lambda i: self.apply_template(self.tpl.itemText(i)))
@@ -119,7 +120,7 @@ class ServiceWizardDialog(QDialog):
         opts = QHBoxLayout()
         self.cb_reload = QCheckBox("daemon-reload")
         self.cb_reload.setChecked(True)
-        self.cb_enable = QCheckBox("enable (автозапуск)")
+        self.cb_enable = QCheckBox(_T("enable (автозапуск)"))
         self.cb_start = QCheckBox("start / restart")
         self.cb_verify = QCheckBox("systemd-analyze verify")
         self.cb_verify.setChecked(True)
@@ -133,8 +134,8 @@ class ServiceWizardDialog(QDialog):
         self.err.setWordWrap(True)
         root.addWidget(self.err)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText("Зберегти на пристрій" if not self._edit else "Застосувати")
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("Скасувати")
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText(_T("Зберегти на пристрій") if not self._edit else _T("Застосувати"))
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText(_T("Скасувати"))
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self.reject)
         root.addWidget(bb)
@@ -178,53 +179,53 @@ class ServiceWizardDialog(QDialog):
         return c
 
     def _build_basic(self, default_dir, default_user, name):
-        fl = self._form("Основне")
+        fl = self._form(_T("Основне"))
         self.f_name = QLineEdit(name or "")
-        self.f_name.setPlaceholderText("myservice  (без .service)")
-        fl.addRow("Назва *", self.f_name)
-        self._line(fl, "Опис", "Description", "Що робить цей сервіс")
+        self.f_name.setPlaceholderText(_T("myservice  (без .service)"))
+        fl.addRow(_T("Назва *"), self.f_name)
+        self._line(fl, _T("Опис"), "Description", _T("Що робить цей сервіс"))
         self._combo(fl, "Type", "Type", TYPES)
-        self._line(fl, "ExecStart *", "ExecStart", "/usr/bin/python3 /home/pi/app.py  (абсолютний шлях)")
-        self._line(fl, "ExecStartPre", "ExecStartPre", "команди перед запуском (кілька — через ;;)")
-        self._line(fl, "ExecStartPost", "ExecStartPost", "після запуску")
+        self._line(fl, "ExecStart *", "ExecStart", _T("/usr/bin/python3 /home/pi/app.py  (абсолютний шлях)"))
+        self._line(fl, "ExecStartPre", "ExecStartPre", _T("команди перед запуском (кілька — через ;;)"))
+        self._line(fl, "ExecStartPost", "ExecStartPost", _T("після запуску"))
         self._line(fl, "ExecReload", "ExecReload", "/bin/kill -HUP $MAINPID")
-        self._line(fl, "ExecStop", "ExecStop", "власна команда зупинки")
+        self._line(fl, "ExecStop", "ExecStop", _T("власна команда зупинки"))
         self._line(fl, "User", "User", default_user or "")
         self._f["User"].setText(default_user or "")
         self._line(fl, "Group", "Group")
         self._line(fl, "SupplementaryGroups", "SupplementaryGroups", "gpio i2c spi dialout video")
         self._line(fl, "WorkingDirectory", "WorkingDirectory", default_dir or "")
         self._f["WorkingDirectory"].setText(default_dir or "")
-        self._check(fl, "RemainAfterExit (для oneshot)", "RemainAfterExit")
+        self._check(fl, _T("RemainAfterExit (для oneshot)"), "RemainAfterExit")
 
     def _build_env(self):
-        fl = self._form("Середовище")
+        fl = self._form(_T("Середовище"))
         self.env = QPlainTextEdit()
-        self.env.setPlaceholderText("KEY=value\nPYTHONUNBUFFERED=1\n(по одній змінній на рядок)")
+        self.env.setPlaceholderText(_T("KEY=value\nPYTHONUNBUFFERED=1\n(по одній змінній на рядок)"))
         fl.addRow("Environment", self.env)
-        self._line(fl, "EnvironmentFile", "EnvironmentFile", "-/etc/default/myservice  ('-' = необовʼязковий)")
+        self._line(fl, "EnvironmentFile", "EnvironmentFile", _T("-/etc/default/myservice  ('-' = необовʼязковий)"))
 
     def _build_deps(self):
-        fl = self._form("Залежності")
+        fl = self._form(_T("Залежності"))
         self._line(fl, "After", "After", "network.target")
         self._line(fl, "Wants", "Wants")
         self._line(fl, "Requires", "Requires")
         self._line(fl, "Before", "Before")
         self._line(fl, "Conflicts", "Conflicts")
-        self._check(fl, "Чекати network-online.target", "netonline")
+        self._check(fl, _T("Чекати network-online.target"), "netonline")
         self._line(fl, "WantedBy", "WantedBy", "multi-user.target")
         self._f["WantedBy"].setText("multi-user.target")
         self._line(fl, "Documentation", "Documentation")
 
     def _build_limits(self):
-        fl = self._form("Запуск і ліміти")
+        fl = self._form(_T("Запуск і ліміти"))
         self._combo(fl, "Restart", "Restart", RESTARTS)
         self._f["Restart"].setCurrentText("always")
         self._line(fl, "RestartSec", "RestartSec", "5")
         self._f["RestartSec"].setText("5")
-        self._line(fl, "TimeoutStartSec", "TimeoutStartSec", "90s / 0 = без ліміту")
+        self._line(fl, "TimeoutStartSec", "TimeoutStartSec", _T("90s / 0 = без ліміту"))
         self._line(fl, "TimeoutStopSec", "TimeoutStopSec", "90s")
-        self._line(fl, "StartLimitIntervalSec", "StartLimitIntervalSec", "10 (0 = без ліміту перезапусків)")
+        self._line(fl, "StartLimitIntervalSec", "StartLimitIntervalSec", _T("10 (0 = без ліміту перезапусків)"))
         self._line(fl, "StartLimitBurst", "StartLimitBurst", "5")
         self._combo(fl, "KillMode", "KillMode", KILLMODES)
         self._line(fl, "KillSignal", "KillSignal", "SIGTERM")
@@ -234,7 +235,7 @@ class ServiceWizardDialog(QDialog):
         self._line(fl, "CPUQuota", "CPUQuota", "50%")
 
     def _build_security(self):
-        fl = self._form("Журнал і безпека")
+        fl = self._form(_T("Журнал і безпека"))
         self._combo(fl, "StandardOutput", "StandardOutput", STDOUTS, editable=True)
         self._combo(fl, "StandardError", "StandardError", STDOUTS, editable=True)
         self._line(fl, "SyslogIdentifier", "SyslogIdentifier")
@@ -245,8 +246,8 @@ class ServiceWizardDialog(QDialog):
         self._line(fl, "ReadWritePaths", "ReadWritePaths", "/home/pi/data /var/lib/app")
 
     def _build_timer(self):
-        fl = self._form("Таймер")
-        self.cb_timer = QCheckBox("Створити .timer для цього сервісу")
+        fl = self._form(_T("Таймер"))
+        self.cb_timer = QCheckBox(_T("Створити .timer для цього сервісу"))
         fl.addRow("", self.cb_timer)
         self._line(fl, "OnCalendar", "OnCalendar", "*-*-* 03:00:00  /  hourly  /  Mon *-*-* 08:00")
         self._line(fl, "OnBootSec", "OnBootSec", "2min")
@@ -256,19 +257,19 @@ class ServiceWizardDialog(QDialog):
     def _build_extra(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.addWidget(QLabel("Додаткові рядки (Key=Value) — додаються у відповідну секцію як є:"))
+        lay.addWidget(QLabel(_T("Додаткові рядки (Key=Value) — додаються у відповідну секцію як є:")))
         for sec in ("Unit", "Service", "Install"):
             lay.addWidget(QLabel(f"[{sec}]"))
             ed = QPlainTextEdit()
             ed.setMaximumHeight(90)
             lay.addWidget(ed)
             self._extra[sec] = ed
-        self.tabs.addTab(w, "Інше")
+        self.tabs.addTab(w, _T("Інше"))
 
     def _build_preview(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        self.cb_manual = QCheckBox("Редагувати текст вручну (поля майстра ігноруються)")
+        self.cb_manual = QCheckBox(_T("Редагувати текст вручну (поля майстра ігноруються)"))
         self.cb_manual.toggled.connect(self._on_manual)
         lay.addWidget(self.cb_manual)
         self.preview = QPlainTextEdit()
@@ -280,7 +281,7 @@ class ServiceWizardDialog(QDialog):
         self.timer_preview.setMaximumHeight(130)
         self.timer_preview.setStyleSheet("font-family:monospace;")
         lay.addWidget(self.timer_preview)
-        self.tabs.addTab(w, "👁 Перегляд")
+        self.tabs.addTab(w, _T("👁 Перегляд"))
 
     def _on_manual(self, on):
         self._manual = on
@@ -390,7 +391,7 @@ class ServiceWizardDialog(QDialog):
     def _refresh_preview(self):
         if not self._manual:
             self.preview.setPlainText(self.generate())
-        self.timer_preview.setPlainText(self.generate_timer() or "(таймер вимкнено)")
+        self.timer_preview.setPlainText(self.generate_timer() or _T("(таймер вимкнено)"))
 
     # ---------------------------------------------------------------- load
     def _loaded_unit_key(self, k):
@@ -442,20 +443,20 @@ class ServiceWizardDialog(QDialog):
         if name.endswith(".service"):
             name = name[:-8]
         if not name or not NAME_RE.match(name) or name.startswith("."):
-            return "Некоректна назва сервісу (літери, цифри, - _ . @)."
+            return _T("Некоректна назва сервісу (літери, цифри, - _ . @).")
         if self._manual:
             if "ExecStart=" not in self.preview.toPlainText() and "[Service]" in self.preview.toPlainText():
-                return "У тексті немає ExecStart=."
+                return _T("У тексті немає ExecStart=.")
             return ""
         ex = self._val("ExecStart")
         if not ex:
-            return "ExecStart обовʼязковий."
+            return _T("ExecStart обовʼязковий.")
         first = ex.lstrip("-@:+!").split()[0] if ex.lstrip("-@:+!").split() else ""
         if not first.startswith("/"):
-            return "ExecStart має починатися з абсолютного шляху (напр. /usr/bin/python3)."
+            return _T("ExecStart має починатися з абсолютного шляху (напр. /usr/bin/python3).")
         if self.cb_timer.isChecked() and not (self._val("OnCalendar") or self._val("OnBootSec")
                                               or self._val("OnUnitActiveSec")):
-            return "Для таймера вкажіть OnCalendar / OnBootSec / OnUnitActiveSec."
+            return _T("Для таймера вкажіть OnCalendar / OnBootSec / OnUnitActiveSec.")
         return ""
 
     def _accept(self):

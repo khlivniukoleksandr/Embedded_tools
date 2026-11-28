@@ -2,6 +2,7 @@
 
 Параметри — за каталогом reveng (width, poly, init, refin, refout, xorout, check).
 `check` — результат для ASCII-рядка "123456789"; використовується в самоперевірці."""
+from core.i18n import _T
 import hashlib
 import struct
 import zlib
@@ -24,18 +25,18 @@ class CrcSpec:
 CATALOG = [
     CrcSpec("CRC-8", 8, 0x07, 0x00, False, False, 0x00, 0xF4, "SMBus, ATM HEC"),
     CrcSpec("CRC-8/MAXIM (Dallas 1-Wire)", 8, 0x31, 0x00, True, True, 0x00, 0xA1, "DS18B20, iButton"),
-    CrcSpec("CRC-8/SAE-J1850", 8, 0x1D, 0xFF, False, False, 0xFF, 0x4B, "Автомобільні шини"),
+    CrcSpec("CRC-8/SAE-J1850", 8, 0x1D, 0xFF, False, False, 0xFF, 0x4B, _T("Автомобільні шини")),
     CrcSpec("CRC-8/AUTOSAR", 8, 0x2F, 0xFF, False, False, 0xFF, 0xDF, ""),
     CrcSpec("CRC-8/NRSC-5 (Sensirion)", 8, 0x31, 0xFF, False, False, 0x00, 0xF7, "SHT3x, SCD4x, SGP"),
     CrcSpec("CRC-8/DVB-S2", 8, 0xD5, 0x00, False, False, 0x00, 0xBC, "CRSF/ELRS (ExpressLRS, Crossfire)"),
     CrcSpec("CRC-8/BLUETOOTH", 8, 0xA7, 0x00, True, True, 0x00, 0x26, ""),
     CrcSpec("CRC-16/MODBUS", 16, 0x8005, 0xFFFF, True, True, 0x0000, 0x4B37, "Modbus RTU"),
     CrcSpec("CRC-16/ARC (IBM)", 16, 0x8005, 0x0000, True, True, 0x0000, 0xBB3D, ""),
-    CrcSpec("CRC-16/CCITT-FALSE (IBM-3740)", 16, 0x1021, 0xFFFF, False, False, 0x0000, 0x29B1, "Найпоширеніший 'CCITT'"),
+    CrcSpec("CRC-16/CCITT-FALSE (IBM-3740)", 16, 0x1021, 0xFFFF, False, False, 0x0000, 0x29B1, _T("Найпоширеніший 'CCITT'")),
     CrcSpec("CRC-16/XMODEM", 16, 0x1021, 0x0000, False, False, 0x0000, 0x31C3, "XMODEM, ZMODEM, ACORN"),
     CrcSpec("CRC-16/KERMIT (CCITT-TRUE)", 16, 0x1021, 0x0000, True, True, 0x0000, 0x2189, ""),
     CrcSpec("CRC-16/X-25 (IBM-SDLC)", 16, 0x1021, 0xFFFF, True, True, 0xFFFF, 0x906E, "HDLC, IrDA"),
-    CrcSpec("CRC-16/MCRF4XX", 16, 0x1021, 0xFFFF, True, True, 0x0000, 0x6F91, "MAVLink (X.25 без xorout)"),
+    CrcSpec("CRC-16/MCRF4XX", 16, 0x1021, 0xFFFF, True, True, 0x0000, 0x6F91, _T("MAVLink (X.25 без xorout)")),
     CrcSpec("CRC-16/USB", 16, 0x8005, 0xFFFF, True, True, 0xFFFF, 0xB4C8, ""),
     CrcSpec("CRC-16/DNP", 16, 0x3D65, 0x0000, True, True, 0xFFFF, 0xEA82, ""),
     CrcSpec("CRC-16/AUG-CCITT (SPI-FUJITSU)", 16, 0x1021, 0x1D0F, False, False, 0x0000, 0xE5CC, ""),
@@ -44,7 +45,7 @@ CATALOG = [
     CrcSpec("CRC-24/BLE", 24, 0x00065B, 0x555555, True, True, 0x000000, 0xC25A56, ""),
     CrcSpec("CRC-32 (ISO-HDLC, zlib)", 32, 0x04C11DB7, 0xFFFFFFFF, True, True, 0xFFFFFFFF, 0xCBF43926, "Ethernet, ZIP, PNG"),
     CrcSpec("CRC-32/MPEG-2 (STM32 HW CRC)", 32, 0x04C11DB7, 0xFFFFFFFF, False, False, 0x00000000, 0x0376E6E7,
-            "Апаратний CRC-блок STM32 за замовчуванням (по байтах)"),
+            _T("Апаратний CRC-блок STM32 за замовчуванням (по байтах)")),
     CrcSpec("CRC-32/BZIP2", 32, 0x04C11DB7, 0xFFFFFFFF, False, False, 0xFFFFFFFF, 0xFC891918, ""),
     CrcSpec("CRC-32C (Castagnoli)", 32, 0x1EDC6F41, 0xFFFFFFFF, True, True, 0xFFFFFFFF, 0xE3069283, "iSCSI, ext4, Btrfs"),
     CrcSpec("CRC-32/JAMCRC", 32, 0x04C11DB7, 0xFFFFFFFF, True, True, 0x00000000, 0x340BC6D9, ""),
@@ -117,9 +118,9 @@ def crc_compute(spec, data: bytes) -> int:
 
 
 def custom_spec(width, poly, init, refin, refout, xorout):
-    s = CrcSpec("Власний", int(width), int(poly), int(init), bool(refin), bool(refout), int(xorout), 0)
+    s = CrcSpec(_T("Власний"), int(width), int(poly), int(init), bool(refin), bool(refout), int(xorout), 0)
     probe = crc_compute(s, b"123456789")
-    return CrcSpec("Власний", s.width, s.poly, s.init, s.refin, s.refout, s.xorout, probe)
+    return CrcSpec(_T("Власний"), s.width, s.poly, s.init, s.refin, s.refout, s.xorout, probe)
 
 
 def stm32_hw_crc32(data: bytes) -> int:
@@ -189,15 +190,15 @@ def internet_checksum(d):
 
 
 CHECKSUMS = [
-    ("SUM-8", 8, sum8, "Сума байтів mod 256"),
-    ("SUM-8 (доповнення до 2)", 8, sum8_twos, "Intel HEX, багато UART-протоколів"),
-    ("XOR-8 (LRC)", 8, xor8, "NMEA 0183 ($...*XX), Modbus ASCII-подібні"),
+    ("SUM-8", 8, sum8, _T("Сума байтів mod 256")),
+    ("SUM-8 (доповнення до 2)", 8, sum8_twos, _T("Intel HEX, багато UART-протоколів")),
+    ("XOR-8 (LRC)", 8, xor8, _T("NMEA 0183 ($...*XX), Modbus ASCII-подібні")),
     ("SUM-16", 16, sum16, ""),
     ("Fletcher-16", 16, fletcher16, ""),
     ("Fletcher-32", 32, fletcher32, ""),
     ("Adler-32", 32, adler32, "zlib"),
     ("Internet (RFC 1071)", 16, internet_checksum, "IP/UDP/TCP"),
-    ("STM32 HW CRC-32 (слова LE)", 32, stm32_hw_crc32, "Збігається з HAL_CRC_Calculate на 32-бітних словах"),
+    ("STM32 HW CRC-32 (слова LE)", 32, stm32_hw_crc32, _T("Збігається з HAL_CRC_Calculate на 32-бітних словах")),
 ]
 
 HASHES = ["md5", "sha1", "sha256", "sha512"]

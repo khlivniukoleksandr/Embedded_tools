@@ -1,4 +1,5 @@
 """Діалог «Звіт по метриках»: вибір пристроїв, період (спільний або окремий для кожного), PDF / Excel."""
+from core.i18n import _T, _TF
 import os
 import time
 
@@ -12,8 +13,8 @@ from qfluentwidgets import CheckBox, ComboBox, LineEdit, PrimaryPushButton, Push
 from core.app_settings import settings
 from . import metrics_report as mr
 
-PRESETS = [("Остання година", 3600), ("6 годин", 6 * 3600), ("24 години", 86400), ("3 доби", 3 * 86400),
-           ("7 днів", 7 * 86400), ("30 днів", 30 * 86400), ("Уся доступна історія", -1), ("Свій період…", 0)]
+PRESETS = [(_T("Остання година"), 3600), (_T("6 годин"), 6 * 3600), (_T("24 години"), 86400), (_T("3 доби"), 3 * 86400),
+           (_T("7 днів"), 7 * 86400), (_T("30 днів"), 30 * 86400), (_T("Уся доступна історія"), -1), (_T("Свій період…"), 0)]
 
 
 def _dt_edit(ts):
@@ -44,7 +45,7 @@ class _ReportThread(QThread):
                 made.append(path)
             self.done.emit(made)
         except PermissionError as e:
-            self.failed.emit(f"Не вдалося записати файл (можливо, він відкритий в Excel / переглядачі PDF):\n{e}")
+            self.failed.emit(_TF('Не вдалося записати файл (можливо, він відкритий в Excel / переглядачі PDF):\n{0}', e))
         except Exception as e:
             self.failed.emit(f"{type(e).__name__}: {e}")
 
@@ -55,12 +56,12 @@ class MetricsExportDialog(QDialog):
         self.store = store
         self.meta = mr.read_profiles_meta(sessions_file)
         self.thread = None
-        self.setWindowTitle("Звіт по метриках — PDF / Excel")
+        self.setWindowTitle(_T("Звіт по метриках — PDF / Excel"))
         self.resize(1080, 680)
         root = QVBoxLayout(self)
-        root.addWidget(SubtitleLabel("📄 Звіт по метриках пристроїв"))
-        hint = QLabel("Оберіть пристрої та період — буде сформовано документ зі зведенням, оцінкою стану, статистикою, "
-                      "графіками й подіями для кожного пристрою.")
+        root.addWidget(SubtitleLabel(_T("📄 Звіт по метриках пристроїв")))
+        hint = QLabel(_T("Оберіть пристрої та період — буде сформовано документ зі зведенням, оцінкою стану, статистикою, "
+                      "графіками й подіями для кожного пристрою."))
         hint.setWordWrap(True)
         hint.setStyleSheet("color: gray;")
         root.addWidget(hint)
@@ -72,22 +73,22 @@ class MetricsExportDialog(QDialog):
         ll.setContentsMargins(0, 0, 8, 0)
         r = QHBoxLayout()
         self.search = LineEdit()
-        self.search.setPlaceholderText("🔎 Пошук пристрою…")
+        self.search.setPlaceholderText(_T("🔎 Пошук пристрою…"))
         self.search.textChanged.connect(self._filter)
         r.addWidget(self.search, 1)
         self.group = ComboBox()
         groups = sorted({m.get("group") or "" for m in self.meta.values()} - {""})
-        self.group.addItems(["Усі групи"] + groups)
+        self.group.addItems([_T("Усі групи")] + groups)
         self.group.currentIndexChanged.connect(self._filter)
         r.addWidget(self.group)
         ll.addLayout(r)
         r = QHBoxLayout()
-        b_all = PushButton("Обрати всі видимі")
+        b_all = PushButton(_T("Обрати всі видимі"))
         b_all.clicked.connect(lambda: self._check_visible(True))
-        b_none = PushButton("Зняти всі")
+        b_none = PushButton(_T("Зняти всі"))
         b_none.clicked.connect(lambda: self._check_visible(False))
-        b_data = PushButton("Лише з даними")
-        b_data.setToolTip("Обрати пристрої, для яких є вимірювання за обраний період")
+        b_data = PushButton(_T("Лише з даними"))
+        b_data.setToolTip(_T("Обрати пристрої, для яких є вимірювання за обраний період"))
         b_data.clicked.connect(self._check_with_data)
         for b in (b_all, b_none, b_data):
             r.addWidget(b)
@@ -105,7 +106,7 @@ class MetricsExportDialog(QDialog):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(8, 0, 0, 0)
         r = QHBoxLayout()
-        r.addWidget(QLabel("Період:"))
+        r.addWidget(QLabel(_T("Період:")))
         self.preset = ComboBox()
         self.preset.addItems([p[0] for p in PRESETS])
         self.preset.setCurrentIndex(2)
@@ -114,19 +115,19 @@ class MetricsExportDialog(QDialog):
         now = time.time()
         self.from_edit = _dt_edit(now - 86400)
         self.to_edit = _dt_edit(now)
-        r.addWidget(QLabel("з"))
+        r.addWidget(QLabel(_T("з")))
         r.addWidget(self.from_edit)
-        r.addWidget(QLabel("по"))
+        r.addWidget(QLabel(_T("по")))
         r.addWidget(self.to_edit)
         r.addStretch(1)
         rl.addLayout(r)
         for e in (self.from_edit, self.to_edit):
             e.dateTimeChanged.connect(self._on_manual_dt)
-        self.chk_each = CheckBox("Окремий період для кожного пристрою")
+        self.chk_each = CheckBox(_T("Окремий період для кожного пристрою"))
         self.chk_each.toggled.connect(self._on_each)
         rl.addWidget(self.chk_each)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Пристрій", "З", "По", "Є дані"])
+        self.table.setHorizontalHeaderLabels([_T("Пристрій"), _T("З"), _T("По"), _T("Є дані")])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.table.verticalHeader().setVisible(False)
@@ -134,7 +135,7 @@ class MetricsExportDialog(QDialog):
         self.table.setEnabled(False)
         rl.addWidget(self.table, 1)
         r = QHBoxLayout()
-        self.b_apply_all = PushButton("↧ Застосувати спільний період до всіх рядків")
+        self.b_apply_all = PushButton(_T("↧ Застосувати спільний період до всіх рядків"))
         self.b_apply_all.clicked.connect(self._apply_common_to_rows)
         self.b_apply_all.setEnabled(False)
         r.addWidget(self.b_apply_all)
@@ -143,27 +144,27 @@ class MetricsExportDialog(QDialog):
 
         fmt = QHBoxLayout()
         fmts = settings.get("report_formats") or ["pdf", "xlsx"]
-        self.chk_pdf = CheckBox("PDF (для читання / друку)")
+        self.chk_pdf = CheckBox(_T("PDF (для читання / друку)"))
         self.chk_pdf.setChecked("pdf" in fmts)
-        self.chk_xlsx = CheckBox("Excel .xlsx (таблиці + діаграми)")
+        self.chk_xlsx = CheckBox(_T("Excel .xlsx (таблиці + діаграми)"))
         self.chk_xlsx.setChecked("xlsx" in fmts)
         fmt.addWidget(self.chk_pdf)
         fmt.addWidget(self.chk_xlsx)
         fmt.addStretch(1)
         rl.addLayout(fmt)
         opt = QHBoxLayout()
-        self.chk_charts = CheckBox("Графіки")
+        self.chk_charts = CheckBox(_T("Графіки"))
         self.chk_charts.setChecked(True)
-        self.chk_events = CheckBox("Події")
+        self.chk_events = CheckBox(_T("Події"))
         self.chk_events.setChecked(True)
-        self.chk_raw = CheckBox("Сирі вимірювання (Excel)")
-        self.chk_raw.setToolTip("Окремий аркуш з усіма вимірюваннями — може бути великим")
+        self.chk_raw = CheckBox(_T("Сирі вимірювання (Excel)"))
+        self.chk_raw.setToolTip(_T("Окремий аркуш з усіма вимірюваннями — може бути великим"))
         self.max_ev = SpinBox()
         self.max_ev.setRange(10, 1000)
         self.max_ev.setValue(60)
         for w in (self.chk_charts, self.chk_events, self.chk_raw):
             opt.addWidget(w)
-        opt.addWidget(QLabel("подій у PDF на пристрій:"))
+        opt.addWidget(QLabel(_T("подій у PDF на пристрій:")))
         opt.addWidget(self.max_ev)
         opt.addStretch(1)
         rl.addLayout(opt)
@@ -171,17 +172,17 @@ class MetricsExportDialog(QDialog):
         self.dir_edit = LineEdit()
         docs = os.path.expanduser("~/Documents")
         self.dir_edit.setText(settings.get("report_dir") or (docs if os.path.isdir(docs) else os.path.expanduser("~")))
-        out.addWidget(QLabel("Папка:"))
+        out.addWidget(QLabel(_T("Папка:")))
         out.addWidget(self.dir_edit, 2)
         b = PushButton("📂")
         b.clicked.connect(self._pick_dir)
         out.addWidget(b)
-        out.addWidget(QLabel("Назва:"))
+        out.addWidget(QLabel(_T("Назва:")))
         self.name_edit = LineEdit()
         self.name_edit.setText(time.strftime("metrics_report_%Y%m%d_%H%M"))
         out.addWidget(self.name_edit, 1)
         rl.addLayout(out)
-        self.chk_open = CheckBox("Відкрити після створення")
+        self.chk_open = CheckBox(_T("Відкрити після створення"))
         self.chk_open.setChecked(True)
         rl.addWidget(self.chk_open)
         split.addWidget(right)
@@ -194,10 +195,10 @@ class MetricsExportDialog(QDialog):
         self.progress.setValue(0)
         self.progress.setFormat("")
         bottom.addWidget(self.progress, 1)
-        self.btn_go = PrimaryPushButton("📄 Сформувати звіт")
+        self.btn_go = PrimaryPushButton(_T("📄 Сформувати звіт"))
         self.btn_go.clicked.connect(self.generate)
         bottom.addWidget(self.btn_go)
-        b_close = PushButton("Закрити")
+        b_close = PushButton(_T("Закрити"))
         b_close.clicked.connect(self.reject)
         bottom.addWidget(b_close)
         root.addLayout(bottom)
@@ -222,7 +223,7 @@ class MetricsExportDialog(QDialog):
             sub = []
             if m.get("group"):
                 sub.append(m["group"])
-            sub.append(f"{cnt} вимір." if cnt else "немає даних")
+            sub.append(_TF('{0} вимір.', cnt) if cnt else _T("немає даних"))
             if cnt:
                 sub.append(f"{time.strftime('%d.%m %H:%M', time.localtime(first))} – "
                            f"{time.strftime('%d.%m %H:%M', time.localtime(last))}")
@@ -271,7 +272,7 @@ class MetricsExportDialog(QDialog):
 
     def _on_dev_changed(self, *_):
         sel = self.selected()
-        self.sel_lbl.setText(f"Обрано: {len(sel)}")
+        self.sel_lbl.setText(_TF('Обрано: {0}', len(sel)))
         self._rebuild_table()
 
     # ------------------------- період -------------------------
@@ -337,7 +338,7 @@ class MetricsExportDialog(QDialog):
             self.table.setCellWidget(r, 2, eb)
             first, last, cnt = self._spans.get(n, (None, None, 0))
             txt = (f"{time.strftime('%d.%m %H:%M', time.localtime(first))} – "
-                   f"{time.strftime('%d.%m %H:%M', time.localtime(last))}") if cnt else "немає"
+                   f"{time.strftime('%d.%m %H:%M', time.localtime(last))}") if cnt else _T("немає")
             self.table.setItem(r, 3, QTableWidgetItem(txt))
 
     def items(self):
@@ -354,28 +355,28 @@ class MetricsExportDialog(QDialog):
 
     # ------------------------- генерація -------------------------
     def _pick_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "Папка для звіту", self.dir_edit.text())
+        d = QFileDialog.getExistingDirectory(self, _T("Папка для звіту"), self.dir_edit.text())
         if d:
             self.dir_edit.setText(d)
 
     def generate(self):
         items = self.items()
         if not items:
-            QMessageBox.information(self, "Звіт", "Оберіть хоча б один пристрій.")
+            QMessageBox.information(self, _T("Звіт"), _T("Оберіть хоча б один пристрій."))
             return
         bad = [it.device for it in items if it.t1 <= it.t0]
         if bad:
-            QMessageBox.warning(self, "Період", "Кінець періоду раніше за початок: " + ", ".join(bad))
+            QMessageBox.warning(self, _T("Період"), _T("Кінець періоду раніше за початок: ") + ", ".join(bad))
             return
         if not (self.chk_pdf.isChecked() or self.chk_xlsx.isChecked()):
-            QMessageBox.information(self, "Звіт", "Оберіть формат: PDF та/або Excel.")
+            QMessageBox.information(self, _T("Звіт"), _T("Оберіть формат: PDF та/або Excel."))
             return
         folder = self.dir_edit.text().strip() or os.path.expanduser("~")
         if not os.path.isdir(folder):
             try:
                 os.makedirs(folder, exist_ok=True)
             except OSError as e:
-                QMessageBox.warning(self, "Папка", str(e))
+                QMessageBox.warning(self, _T("Папка"), str(e))
                 return
         base = self.name_edit.text().strip() or "metrics_report"
         base = "".join(c for c in base if c not in '<>:"/\\|?*')
@@ -398,17 +399,17 @@ class MetricsExportDialog(QDialog):
     def _done(self, paths):
         self.btn_go.setEnabled(True)
         self.progress.setValue(100)
-        self.progress.setFormat("Готово")
+        self.progress.setFormat(_T("Готово"))
         if self.chk_open.isChecked():
             for p in paths:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(p))
-        QMessageBox.information(self, "Звіт готовий", "Створено:\n" + "\n".join(paths))
+        QMessageBox.information(self, _T("Звіт готовий"), _T("Створено:\n") + "\n".join(paths))
         self.name_edit.setText(time.strftime("metrics_report_%Y%m%d_%H%M%S"))
 
     def _failed(self, msg):
         self.btn_go.setEnabled(True)
-        self.progress.setFormat("Помилка")
-        QMessageBox.critical(self, "Звіт", msg)
+        self.progress.setFormat(_T("Помилка"))
+        QMessageBox.critical(self, _T("Звіт"), msg)
 
     def reject(self):
         if self.thread and self.thread.isRunning():

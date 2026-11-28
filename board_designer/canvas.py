@@ -1,4 +1,5 @@
 """Полотно конструктора: компоненти з пінами, дроти між пінами, нотатки. QGraphicsScene/QGraphicsView."""
+from core.i18n import _T, _TF
 import uuid
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
@@ -427,14 +428,14 @@ class NoteItem(QGraphicsTextItem):
         self.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         if self.toPlainText() != self.note.get("text"):
             self.note["text"] = self.toPlainText()
-            self.bs.changed.emit("Нотатка")
+            self.bs.changed.emit(_T("Нотатка"))
         super().focusOutEvent(e)
 
     def mouseReleaseEvent(self, e):
         super().mouseReleaseEvent(e)
         if (self.note.get("x"), self.note.get("y")) != (self.pos().x(), self.pos().y()):
             self.note["x"], self.note["y"] = self.pos().x(), self.pos().y()
-            self.bs.changed.emit("Переміщення")
+            self.bs.changed.emit(_T("Переміщення"))
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionChange:
@@ -596,23 +597,23 @@ class BoardScene(QGraphicsScene):
         if p.get("funcs"):
             lines.append(p["funcs"])
         if p.get("volt"):
-            lines.append(f"Напруга: {p['volt']:g} В")
+            lines.append(_TF('Напруга: {0:g} В', p['volt']))
         if p.get("note"):
             lines.append(f"⚠️ {p['note']}")
         flags = p.get("flags", [])
-        fl = {"flash": "❌ пін флешу", "strap": "⚠️ strapping", "input_only": "лише вхід", "led": "💡 LED на платі",
-              "usb": "USB", "swd": "SWD", "adc2": "ADC2 (не з Wi-Fi)", "ft": "5V-tolerant", "psram": "PSRAM"}
+        fl = {"flash": _T("❌ пін флешу"), "strap": "⚠️ strapping", "input_only": _T("лише вхід"), "led": _T("💡 LED на платі"),
+              "usb": "USB", "swd": "SWD", "adc2": _T("ADC2 (не з Wi-Fi)"), "ft": "5V-tolerant", "psram": "PSRAM"}
         if flags:
             lines.append(" · ".join(fl.get(f, f) for f in flags))
         if p.get("label"):
-            lines.append(f"Мітка: «{p['label']}»")
+            lines.append(_TF('Мітка: «{0}»', p['label']))
         n, peers = model.connections_of(self.project, (inst["id"], idx), getattr(self, "_nets", None))
         if peers:
-            lines.append(f"Мережа <b>{n['name']}</b>: " + ", ".join(model.pin_title(self.project, r) for r in peers))
+            lines.append(_TF('Мережа <b>{0}</b>: ', n['name']) + ", ".join(model.pin_title(self.project, r) for r in peers))
         for lvl, text, refs in getattr(self, "_issues", []):
             if (inst["id"], idx) in [tuple(r) for r in refs] and lvl != "info":
                 lines.append(("❌ " if lvl == "err" else "⚠️ ") + text)
-        lines.append("<span style='color:gray'>Клік — почати/завершити дріт</span>")
+        lines.append(_T("<span style='color:gray'>Клік — почати/завершити дріт</span>"))
         return "<br>".join(lines)
 
     def pin_hovered(self, comp, idx):
@@ -639,7 +640,7 @@ class BoardScene(QGraphicsScene):
                     self.wires[wid].hl = True
                     self.wires[wid].update()
         _, _, p = model.pin_info(self.project, *ref)
-        self.pin_info.emit(f"{ref[0]}.{p['name']}  {p.get('funcs', '')}" + (f"   мережа: {n['name']}" if n else ""))
+        self.pin_info.emit(f"{ref[0]}.{p['name']}  {p.get('funcs', '')}" + (_TF('   мережа: {0}', n['name']) if n else ""))
 
     def highlight_net_of_wire(self, wire, on):
         n = next((n for n in getattr(self, "_nets", []) if wire.wire["id"] in n["wires"]), None)
@@ -655,7 +656,7 @@ class BoardScene(QGraphicsScene):
                 (c.highlight.add if on else c.highlight.discard)(i)
                 c.update()
         if on:
-            self.pin_info.emit(f"Мережа {n['name']}: " + ", ".join(model.pin_title(self.project, r) for r in n["pins"]))
+            self.pin_info.emit(_TF('Мережа {0}: ', n['name']) + ", ".join(model.pin_title(self.project, r) for r in n["pins"]))
 
     # ---------------- дроти ----------------
     def pin_clicked(self, comp, idx):
@@ -667,7 +668,7 @@ class BoardScene(QGraphicsScene):
             self.temp.setPen(QPen(QColor("#38bdf8"), 2, Qt.PenStyle.DashLine))
             self.temp.setZValue(10)
             self.addItem(self.temp)
-            self.status.emit(f"Дріт від {model.pin_title(self.project, ref)} — клікніть на пін призначення (Esc — скасувати)")
+            self.status.emit(_TF('Дріт від {0} — клікніть на пін призначення (Esc — скасувати)', model.pin_title(self.project, ref)))
             return
         if ref == self.wiring:
             self.cancel_wire()
@@ -675,14 +676,14 @@ class BoardScene(QGraphicsScene):
         a = self.wiring
         self.cancel_wire()
         if any({tuple(w["a"]), tuple(w["b"])} == {tuple(a), tuple(ref)} for w in self.project["wires"]):
-            self.status.emit("Такий дріт уже є")
+            self.status.emit(_T("Такий дріт уже є"))
             return
         w = {"id": uuid.uuid4().hex[:8], "a": a, "b": ref, "color": "", "label": ""}
         self.project["wires"].append(w)
         self._add_wire_item(w)
         self.annotate()
-        self.status.emit(f"З'єднано {model.pin_title(self.project, a)} ↔ {model.pin_title(self.project, ref)}")
-        self.changed.emit("Дріт")
+        self.status.emit(_TF("З'єднано {0} ↔ {1}", model.pin_title(self.project, a), model.pin_title(self.project, ref)))
+        self.changed.emit(_T("Дріт"))
 
     def cancel_wire(self):
         self.wiring = None
@@ -720,7 +721,7 @@ class BoardScene(QGraphicsScene):
                 c.inst["x"], c.inst["y"] = x, y
                 moved = True
         if moved:
-            self.changed.emit("Переміщення")
+            self.changed.emit(_T("Переміщення"))
 
     def add_instance(self, part, pos):
         part = dict(part)
@@ -736,16 +737,16 @@ class BoardScene(QGraphicsScene):
         self.clearSelection()
         it.setSelected(True)
         self.annotate()
-        self.changed.emit(f"Додано {inst['id']}")
+        self.changed.emit(_TF('Додано {0}', inst['id']))
         return inst
 
-    def add_note(self, pos, text="Нотатка: двічі клікніть, щоб редагувати"):
+    def add_note(self, pos, text=_T("Нотатка: двічі клікніть, щоб редагувати")):
         n = {"id": uuid.uuid4().hex[:8], "x": snap(pos.x()), "y": snap(pos.y()), "w": 200, "text": text, "color": "#fef08a"}
         self.project.setdefault("notes_items", []).append(n)
         it = NoteItem(self, n)
         self.addItem(it)
         self.notes[n["id"]] = it
-        self.changed.emit("Нотатка")
+        self.changed.emit(_T("Нотатка"))
 
     def delete_selected(self):
         sel = self.selectedItems()
@@ -759,7 +760,7 @@ class BoardScene(QGraphicsScene):
         p["wires"] = [w for w in p["wires"] if w["id"] not in dead_w and w["a"][0] not in dead_inst and w["b"][0] not in dead_inst]
         p["notes_items"] = [n for n in p.get("notes_items", []) if n["id"] not in dead_n]
         self.load_project(p)
-        self.changed.emit("Видалення")
+        self.changed.emit(_T("Видалення"))
 
     def remove_wire(self, wid):
         self.project["wires"] = [w for w in self.project["wires"] if w["id"] != wid]
@@ -767,7 +768,7 @@ class BoardScene(QGraphicsScene):
         if it:
             self.removeItem(it)
         self.annotate()
-        self.changed.emit("Видалено дріт")
+        self.changed.emit(_T("Видалено дріт"))
 
     def relayout(self, iid):
         c = self.comps.get(iid)
@@ -779,18 +780,18 @@ class BoardScene(QGraphicsScene):
     # ---------------- контекстні меню ----------------
     def component_menu(self, comp, pos):
         m = QMenu()
-        m.addAction("✏ Властивості та піни…", lambda: self.edit_requested.emit(comp.inst["id"]))
-        m.addAction("⇋ Віддзеркалити (піни зліва ↔ справа)", lambda: self._mirror(comp))
-        m.addAction("⧉ Дублювати", lambda: self._duplicate(comp))
-        m.addAction("🔌 Від'єднати всі дроти", lambda: self._disconnect(comp))
+        m.addAction(_T("✏ Властивості та піни…"), lambda: self.edit_requested.emit(comp.inst["id"]))
+        m.addAction(_T("⇋ Віддзеркалити (піни зліва ↔ справа)"), lambda: self._mirror(comp))
+        m.addAction(_T("⧉ Дублювати"), lambda: self._duplicate(comp))
+        m.addAction(_T("🔌 Від'єднати всі дроти"), lambda: self._disconnect(comp))
         m.addSeparator()
-        m.addAction("🗑 Видалити", lambda: (self.clearSelection(), comp.setSelected(True), self.delete_selected()))
+        m.addAction(_T("🗑 Видалити"), lambda: (self.clearSelection(), comp.setSelected(True), self.delete_selected()))
         m.exec(pos)
 
     def _mirror(self, comp):
         comp.inst["mirror"] = not comp.inst.get("mirror", False)
         self.relayout(comp.inst["id"])
-        self.changed.emit("Віддзеркалення")
+        self.changed.emit(_T("Віддзеркалення"))
 
     def _duplicate(self, comp):
         part = model.part_of(self.project, comp.inst)
@@ -805,12 +806,12 @@ class BoardScene(QGraphicsScene):
         iid = comp.inst["id"]
         self.project["wires"] = [w for w in self.project["wires"] if w["a"][0] != iid and w["b"][0] != iid]
         self.load_project(self.project)
-        self.changed.emit("Від'єднано")
+        self.changed.emit(_T("Від'єднано"))
 
     def wire_menu(self, wire, pos):
         m = QMenu()
-        m.addAction("✏ Підпис / колір…", lambda: self.wire_edit_requested.emit(wire.wire["id"]))
-        m.addAction("🗑 Видалити дріт", lambda: self.remove_wire(wire.wire["id"]))
+        m.addAction(_T("✏ Підпис / колір…"), lambda: self.wire_edit_requested.emit(wire.wire["id"]))
+        m.addAction(_T("🗑 Видалити дріт"), lambda: self.remove_wire(wire.wire["id"]))
         m.exec(pos)
 
 

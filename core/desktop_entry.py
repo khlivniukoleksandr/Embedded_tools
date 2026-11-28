@@ -1,5 +1,6 @@
 """Linux: ярлик у меню програм для бінарника, запущеного не з .deb (onefile з Робочого столу, AppImage, з коду).
 Пише ~/.local/share/applications/dev-toolkit.desktop і іконку в ~/.local/share/icons — без root."""
+from core.i18n import _TF
 import os
 import shlex
 import sys
@@ -35,12 +36,7 @@ def exec_command():
 
 
 def entry_text(exec_cmd, icon_path):
-    return ("[Desktop Entry]\nType=Application\nName=Embedded Dev Toolkit\n"
-            "Comment=Serial, ESP32/STM32/RP2040 flashing, SWD debugging, I2C/SPI, MQTT/BLE\n"
-            "Comment[uk]=Serial, прошивка ESP32/STM32/RP2040, налагодження SWD, I2C/SPI, MQTT/BLE\n"
-            f"Exec={exec_cmd}\nIcon={icon_path}\nTerminal=false\n"
-            "Categories=Development;Electronics;Engineering;\n"
-            "Keywords=esp32;stm32;serial;uart;firmware;embedded;arduino;rp2040;mqtt;ble;\n")
+    return (_TF('[Desktop Entry]\nType=Application\nName=Embedded Dev Toolkit\nComment=Serial, ESP32/STM32/RP2040 flashing, SWD debugging, I2C/SPI, MQTT/BLE\nComment[uk]=Serial, прошивка ESP32/STM32/RP2040, налагодження SWD, I2C/SPI, MQTT/BLE\nExec={0}\nIcon={1}\nTerminal=false\nCategories=Development;Electronics;Engineering;\nKeywords=esp32;stm32;serial;uart;firmware;embedded;arduino;rp2040;mqtt;ble;\n', exec_cmd, icon_path))
 
 
 def install():

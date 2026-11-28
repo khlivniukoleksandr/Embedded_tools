@@ -11,6 +11,7 @@ from core.app_settings import settings
 from core.notifier import Notifier
 from core.styles import apply_theme
 from board_designer.page import BoardDesignerPage
+from devices.page import UsbPage
 from firmware.esp32 import Esp32Page
 from firmware.stm32 import Stm32Page
 from serial_tools.monitor import SerialMonitorPage
@@ -22,7 +23,7 @@ from .home import HomePage
 
 NAV = [("home", "🏠", "Головна"), ("ssh", "🖥", "SSH & SFTP"), ("serial", "📟", "Serial-монітор"),
        ("esp32", "⚡", "ESP32"), ("stm32", "🔷", "STM32"), ("boards", "🧩", "Конструктор плат"),
-       ("sim", "🧪", "Симулятор"), ("tools", "🧮", "Інструменти")]
+       ("sim", "🧪", "Симулятор"), ("tools", "🧮", "Інструменти"), ("usb", "🔌", "USB і доступ")]
 APP_TITLE = "Embedded Dev Toolkit"
 
 
@@ -99,10 +100,11 @@ class ShellWindow(QMainWindow):
         self.tools = ToolsPage()
         self.boards = BoardDesignerPage()
         self.sim = SimulatorPage()
+        self.usb = UsbPage()
         self.home = HomePage(self._status)
         self.pages = {"home": self.home, "ssh": self.ssh, "serial": self.serial, "esp32": self.esp,
                       "stm32": self.stm32, "boards": self.boards, "sim": self.sim,
-                      "tools": self.tools}
+                      "tools": self.tools, "usb": self.usb}
         self._holders = {}
         for key, w in self.pages.items():
             holder = self._scroll_wrap(w) if key != "home" else w

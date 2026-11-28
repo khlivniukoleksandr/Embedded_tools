@@ -87,10 +87,17 @@ class _JobLogger(TemplateLogger):
         pass
 
 
-def run_esptool(job, argv):
+def run_espefuse(job, argv):
+    """espefuse (входить у пакет esptool 5.x) у поточному потоці, той самий перехоплювач логу, що й для esptool."""
+    import espefuse
+    return run_esptool(job, argv, main=espefuse.main, name="espefuse")
+
+
+def run_esptool(job, argv, main=None, name="esptool"):
     """Виконати команду esptool у поточному (фоновому) потоці. Повертає зібраний текстовий вивід."""
     if esptool is None:
         raise RuntimeError("esptool не встановлено (pip install esptool)")
+    main = main or esptool.main
     collected = []
 
     class Collect(_JobLogger):
@@ -101,12 +108,12 @@ def run_esptool(job, argv):
     with _ESP_LOCK:
         lg = Collect(job)
         _esp_set_logger(lg)
-        job.log("esptool " + " ".join(argv), "dim")
+        job.log(name + " " + " ".join(argv), "dim")
         try:
-            esptool.main(list(argv))
+            main(list(argv))
         except SystemExit as e:
             if e.code not in (0, None):
-                raise RuntimeError(f"esptool завершився з кодом {e.code}")
+                raise RuntimeError(f"{name} завершився з кодом {e.code}")
         except Cancelled:
             raise
         except Exception as e:
@@ -380,6 +387,9 @@ class Esp32Page(QWidget):
         split.addWidget(right)
         split.setSizes([420, 900])
         root.addWidget(split, 1)
+        from .esp_tools import EspToolsPanel
+        self.tools_panel = EspToolsPanel(self)
+        root.addWidget(self.tools_panel)
 
         for row in settings.get("esp_rows") or []:
             if os.path.isfile(row.get("path", "")):
@@ -528,6 +538,8 @@ class Esp32Page(QWidget):
         self.progress.setRange(0, 100)
         dt = time.time() - getattr(self, "_t0", time.time())
         if ok:
+            self.progress.setValue(100)
+            self.progress.setFormat("готово")
             self.log.log(f"✔ Готово за {dt:.1f} с", "ok")
             if on_ok:
                 try:

@@ -6,3 +6,6 @@ keyring
 pyserial
 esptool
 openpyxl>=3.1.5
+pyelftools
+esp-idf-nvs-partition-gen
+esp-coredump

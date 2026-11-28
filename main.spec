@@ -4,8 +4,10 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 # esptool підвантажує stub-прошивки (targets/stub_flasher/*.json) і модулі чипів динамічно
 datas = (collect_data_files('esptool') + collect_data_files('esp_pylib') + collect_data_files('qfluentwidgets')
+         + collect_data_files('espefuse') + collect_data_files('esp_coredump')
          + [('serial_tools/protocols/mavlink_defs.json', 'serial_tools/protocols')])   # описи MAVLink-повідомлень
-hiddenimports = (collect_submodules('esptool') + collect_submodules('esp_pylib')
+hiddenimports = (collect_submodules('esptool') + collect_submodules('esp_pylib') + collect_submodules('espefuse')
+                 + collect_submodules('esp_coredump') + collect_submodules('esp_idf_nvs_partition_gen')
                  + collect_submodules('serial.tools') + collect_submodules('serial.urlhandler')
                  + collect_submodules('elftools') + ['keyring.backends', 'openpyxl'])
 

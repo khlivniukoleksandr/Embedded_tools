@@ -23,10 +23,15 @@ try:
     import esptool
     from esptool.logger import TemplateLogger, log as esp_log
     ESPTOOL_VERSION = getattr(esptool, "__version__", "?")
+    # У esptool >= 5.x `log` — проксі на поточний логер. Після першого set_logger() там уже наш
+    # логер (обгорнутий у _LegacyLoggerAdapter), у якого немає set_logger(). Тому беремо метод
+    # у стандартного логера esptool один раз, при імпорті: він змінює глобальний синглтон.
+    _esp_set_logger = esp_log.set_logger
 except Exception:  # pragma: no cover
     esptool = None
     TemplateLogger = object
     esp_log = None
+    _esp_set_logger = None
     ESPTOOL_VERSION = None
 
 _ESP_LOCK = threading.Lock()   # esptool має глобальний логер — одночасно лише одна операція
@@ -95,7 +100,7 @@ def run_esptool(job, argv):
 
     with _ESP_LOCK:
         lg = Collect(job)
-        esp_log.set_logger(lg)
+        _esp_set_logger(lg)
         job.log("esptool " + " ".join(argv), "dim")
         try:
             esptool.main(list(argv))

@@ -1,0 +1,283 @@
+"""Вкладка «Налаштування»: тема, кольори, шрифти, поведінка. Усе зберігається в config."""
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor, QFont, QFontDatabase
+from PyQt6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QScrollArea, QPushButton, QColorDialog,
+    QFontComboBox, QSpinBox, QTextEdit, QFrame, QCheckBox, QMessageBox
+)
+from qfluentwidgets import CardWidget, SubtitleLabel, BodyLabel, ComboBox, PushButton
+
+from . import ansi_console
+from . import profiles_io
+from . import secrets_store
+from core.app_settings import settings, CONSOLE_PRESETS, ACCENT_PRESETS, config_path
+
+
+def _swatch_css(color, size=28, selected=False):
+    border = "2px solid #ffffff" if selected else "1px solid #888888"
+    return f"QPushButton {{ background:{color}; border:{border}; border-radius:6px; min-width:{size}px; max-width:{size}px; min-height:{size}px; max-height:{size}px; }}"
+
+
+class ColorButton(QPushButton):
+    """Кнопка-зразок кольору; клік відкриває вибір кольору."""
+
+    def __init__(self, on_pick, title="Оберіть колір"):
+        super().__init__("")
+        self._on_pick = on_pick
+        self._title = title
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(96, 30)
+        self._color = "#000000"
+        self.clicked.connect(self._pick)
+
+    def set_color(self, color):
+        self._color = color
+        lum = QColor(color).lightness()
+        txt = "#000000" if lum > 140 else "#ffffff"
+        self.setText(color.upper())
+        self.setStyleSheet(
+            f"QPushButton {{ background:{color}; color:{txt}; border:1px solid #888; border-radius:6px; font-weight:600; }}")
+
+    def _pick(self):
+        c = QColorDialog.getColor(QColor(self._color), self, self._title)
+        if c.isValid():
+            self._on_pick(c.name())
+
+
+class SettingsPanel(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer.addWidget(scroll)
+        body = QWidget()
+        scroll.setWidget(body)
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(14)
+
+        lay.addWidget(SubtitleLabel("⚙️ Налаштування"))
+
+        # ---------------- вигляд ----------------
+        card = CardWidget()
+        g = QGridLayout(card)
+        g.setContentsMargins(18, 16, 18, 16)
+        g.setHorizontalSpacing(14)
+        g.setVerticalSpacing(12)
+        g.addWidget(SubtitleLabel("Загальний вигляд"), 0, 0, 1, 3)
+
+        g.addWidget(BodyLabel("Тема"), 1, 0)
+        self.theme_combo = ComboBox()
+        self.theme_combo.addItems(["Темна", "Світла"])
+        self.theme_combo.currentIndexChanged.connect(
+            lambda i: settings.update(theme="dark" if i == 0 else "light"))
+        g.addWidget(self.theme_combo, 1, 1)
+
+        g.addWidget(BodyLabel("Акцентний колір"), 2, 0)
+        sw = QHBoxLayout()
+        sw.setSpacing(8)
+        self.accent_btns = []
+        for col in ACCENT_PRESETS:
+            b = QPushButton()
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, c=col: settings.update(accent=c))
+            b.setProperty("accent", col)
+            self.accent_btns.append(b)
+            sw.addWidget(b)
+        self.accent_custom = ColorButton(lambda c: settings.update(accent=c), "Акцентний колір")
+        sw.addWidget(self.accent_custom)
+        sw.addStretch()
+        g.addLayout(sw, 2, 1, 1, 2)
+        lay.addWidget(card)
+
+        # ---------------- консоль ----------------
+        card2 = CardWidget()
+        g2 = QGridLayout(card2)
+        g2.setContentsMargins(18, 16, 18, 16)
+        g2.setHorizontalSpacing(14)
+        g2.setVerticalSpacing(12)
+        g2.addWidget(SubtitleLabel("Консоль, термінал і редактор файлів"), 0, 0, 1, 3)
+
+        g2.addWidget(BodyLabel("Готова схема"), 1, 0)
+        self.preset_combo = ComboBox()
+        self.preset_combo.addItems(list(CONSOLE_PRESETS.keys()) + ["Власна"])
+        self.preset_combo.currentIndexChanged.connect(self._on_preset)
+        g2.addWidget(self.preset_combo, 1, 1)
+
+        g2.addWidget(BodyLabel("Колір фону"), 2, 0)
+        self.bg_btn = ColorButton(lambda c: settings.update(console_bg=c, console_preset="Власна"), "Колір фону консолі")
+        g2.addWidget(self.bg_btn, 2, 1, Qt.AlignmentFlag.AlignLeft)
+
+        g2.addWidget(BodyLabel("Колір тексту"), 3, 0)
+        self.fg_btn = ColorButton(lambda c: settings.update(console_fg=c, console_preset="Власна"), "Колір тексту консолі")
+        g2.addWidget(self.fg_btn, 3, 1, Qt.AlignmentFlag.AlignLeft)
+
+        g2.addWidget(BodyLabel("Шрифт"), 4, 0)
+        self.font_combo = QFontComboBox()
+        self.font_combo.setFontFilters(QFontComboBox.FontFilter.MonospacedFonts)
+        self.font_combo.setMinimumWidth(260)
+        self.font_combo.setMinimumHeight(32)
+        self.font_combo.currentFontChanged.connect(lambda f: settings.update(console_font=f.family()))
+        g2.addWidget(self.font_combo, 4, 1, Qt.AlignmentFlag.AlignLeft)
+
+        g2.addWidget(BodyLabel("Розмір шрифту"), 5, 0)
+        self.size_spin = QSpinBox()
+        self.size_spin.setMinimumHeight(32)
+        self.size_spin.setMinimumWidth(110)
+        self.size_spin.setRange(8, 28)
+        self.size_spin.setSuffix(" px")
+        self.size_spin.valueChanged.connect(lambda v: settings.update(console_font_size=v))
+        g2.addWidget(self.size_spin, 5, 1, Qt.AlignmentFlag.AlignLeft)
+
+        self.preview = QTextEdit()
+        self.preview.setReadOnly(True)
+        self.preview.setFixedHeight(150)
+        g2.addWidget(self.preview, 6, 0, 1, 3)
+        lay.addWidget(card2)
+
+        # ---------------- поведінка ----------------
+        card3 = CardWidget()
+        g3 = QGridLayout(card3)
+        g3.setContentsMargins(18, 16, 18, 16)
+        g3.setHorizontalSpacing(14)
+        g3.addWidget(SubtitleLabel("Файловий менеджер"), 0, 0, 1, 3)
+        g3.addWidget(BodyLabel("Утримання перед перенесенням файлу/папки"), 1, 0)
+        self.hold_spin = QSpinBox()
+        self.hold_spin.setMinimumHeight(32)
+        self.hold_spin.setMinimumWidth(110)
+        self.hold_spin.setRange(1, 10)
+        self.hold_spin.setSuffix(" с")
+        self.hold_spin.valueChanged.connect(lambda v: settings.update(hold_seconds=v))
+        g3.addWidget(self.hold_spin, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        lay.addWidget(card3)
+
+        # ---------------- безпека ----------------
+        card4 = CardWidget()
+        g4 = QGridLayout(card4)
+        g4.setContentsMargins(18, 16, 18, 16)
+        g4.setHorizontalSpacing(14)
+        g4.setVerticalSpacing(10)
+        g4.addWidget(SubtitleLabel("🔐 Безпека"), 0, 0, 1, 3)
+        self.chk_secure = QCheckBox("Зберігати паролі профілів у системному сховищі (а не у файлі)")
+        self.chk_secure.toggled.connect(self._on_secure_toggled)
+        g4.addWidget(self.chk_secure, 1, 0, 1, 3)
+        self.secure_status = BodyLabel("")
+        self.secure_status.setWordWrap(True)
+        g4.addWidget(self.secure_status, 2, 0, 1, 3)
+        self.btn_migrate = PushButton("🔐 Перенести паролі зараз")
+        self.btn_migrate.clicked.connect(self._migrate_now)
+        g4.addWidget(self.btn_migrate, 3, 0)
+        lay.addWidget(card4)
+
+        row = QHBoxLayout()
+        btn_reset = PushButton("↩ Скинути до стандартних")
+        btn_reset.clicked.connect(settings.reset)
+        row.addWidget(btn_reset)
+        path_lbl = BodyLabel(f"Конфіг: {config_path()}")
+        path_lbl.setStyleSheet("color:#7d8590;")
+        path_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row.addWidget(path_lbl, 1)
+        lay.addLayout(row)
+        lay.addStretch()
+
+        settings.changed.connect(self.refresh)
+        self.refresh()
+        self._refresh_security()
+
+    def _refresh_security(self):
+        avail = secrets_store.available()
+        n_plain = profiles_io.plaintext_count()
+        self.chk_secure.blockSignals(True)
+        self.chk_secure.setChecked(bool(settings.get("secure_passwords")) and avail)
+        self.chk_secure.setEnabled(avail)
+        self.chk_secure.blockSignals(False)
+        if avail:
+            txt = f"✅ Сховище: <b>{secrets_store.backend_name()}</b>."
+            if n_plain:
+                txt += f" <span style='color:#f87171'>⚠ Паролів у файлі відкритим текстом: {n_plain}.</span>"
+            else:
+                txt += " Усі паролі захищені."
+        else:
+            txt = (f"⚠️ Системне сховище недоступне: {secrets_store.backend_name()}. "
+                   f"Паролі зберігаються у файлі профілів відкритим текстом"
+                   f"{f' ({n_plain} шт.)' if n_plain else ''}.")
+        self.secure_status.setText(txt)
+        self.btn_migrate.setEnabled(avail and n_plain > 0)
+
+    def _on_secure_toggled(self, on):
+        if on:
+            settings.put(secure_passwords=True)
+            n = profiles_io.migrate_plaintext_passwords()
+            if n:
+                QMessageBox.information(self, "Безпека", f"{n} паролів перенесено в системне сховище.")
+        else:
+            r = QMessageBox.question(
+                self, "Вимкнути захист",
+                "Паролі будуть записані у файл профілів ВІДКРИТИМ ТЕКСТОМ.\nПродовжити?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if r != QMessageBox.StandardButton.Yes:
+                self._refresh_security()
+                return
+            settings.put(secure_passwords=False)
+            profiles_io.save_profiles(profiles_io.load_profiles(force=True))
+        self._refresh_security()
+
+    def _migrate_now(self):
+        n = profiles_io.migrate_plaintext_passwords()
+        QMessageBox.information(self, "Безпека", f"Перенесено паролів: {n}")
+        self._refresh_security()
+
+    def _on_preset(self, idx):
+        name = self.preset_combo.itemText(idx)
+        if name in CONSOLE_PRESETS:
+            settings.apply_preset(name)
+
+    def refresh(self):
+        s = settings
+        for w, v in ((self.theme_combo, 0 if s.get("theme") != "light" else 1),):
+            w.blockSignals(True)
+            w.setCurrentIndex(v)
+            w.blockSignals(False)
+        acc = s.get("accent")
+        for b in self.accent_btns:
+            b.setStyleSheet(_swatch_css(b.property("accent"), selected=(b.property("accent").lower() == acc.lower())))
+        self.accent_custom.set_color(acc)
+
+        self.preset_combo.blockSignals(True)
+        i = self.preset_combo.findText(s.get("console_preset"))
+        self.preset_combo.setCurrentIndex(i if i >= 0 else self.preset_combo.count() - 1)
+        self.preset_combo.blockSignals(False)
+        self.bg_btn.set_color(s.get("console_bg"))
+        self.fg_btn.set_color(s.get("console_fg"))
+
+        self.font_combo.blockSignals(True)
+        self.font_combo.setCurrentFont(QFont(s.get("console_font")))
+        self.font_combo.blockSignals(False)
+        self.size_spin.blockSignals(True)
+        self.size_spin.setValue(int(s.get("console_font_size")))
+        self.size_spin.blockSignals(False)
+        self.hold_spin.blockSignals(True)
+        self.hold_spin.setValue(int(s.get("hold_seconds")))
+        self.hold_spin.blockSignals(False)
+        self._render_preview()
+
+    def _render_preview(self):
+        bg, fg = settings.get("console_bg"), settings.get("console_fg")
+        pal = ansi_console.palette_for(bg)
+        fam, size = settings.get("console_font"), int(settings.get("console_font_size"))
+        self.preview.setStyleSheet(
+            f"QTextEdit {{ background:{bg}; color:{fg}; border:1px solid #666; border-radius:8px; padding:8px;"
+            f" font-family:'{fam}',monospace; font-size:{size}px; }}")
+
+        def c(code, text, bold=False):
+            return f'<span style="color:{pal[code]};{"font-weight:700;" if bold else ""}">{text}</span>'
+        html = (
+            f'{c(32, "user@raspberrypi", True)}:{c(34, "~/projects", True)}$ ls -la<br>'
+            f'drwxr-xr-x  2 user user 4096 {c(34, "boxes", True)}<br>'
+            f'-rwxr-xr-x  1 user user  512 {c(32, "start.sh", True)}<br>'
+            f'{c(31, "[ПОМИЛКА]")} {c(33, "[УВАГА]")} {c(36, "[СИСТЕМА]")} звичайний текст'
+        )
+        self.preview.setHtml(html)

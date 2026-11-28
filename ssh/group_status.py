@@ -1,0 +1,683 @@
+"""Панель стану груп пристроїв + фоновий моніторинг і сповіщення.
+
+Надійність: усі опитування — у фонових потоках з жорсткими таймаутами, пристрої опитуються ПАРАЛЕЛЬНО
+(рядок з'являється одразу, щойно його пристрій відповів — повільний/вимкнений пристрій нікого не гальмує),
+помилка одного пристрою не зачіпає інші, GUI оновлюється лише через сигнали, а слоти захищені try/except."""
+import json
+import socket
+import time
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+
+import paramiko
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, QHeaderView,
+    QAbstractItemView, QCheckBox, QListWidget, QListWidgetItem
+)
+from qfluentwidgets import ComboBox, PrimaryPushButton, BodyLabel, SubtitleLabel
+
+from . import power_status
+from . import profiles_io
+from . import ssh_connect
+from core.app_settings import settings
+
+STATS_CMD = (
+    "VC=$(command -v vcgencmd 2>/dev/null || ls /opt/vc/bin/vcgencmd 2>/dev/null); "
+    "echo T=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null); "
+    "[ -n \"$VC\" ] && echo T2=$($VC measure_temp 2>/dev/null | tr -dc '0-9.'); "
+    "echo L=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null); "
+    "echo D=$(df -P / 2>/dev/null | awk 'NR==2{print $5}'); "
+    "echo M=$(free 2>/dev/null | awk '/Mem:/{printf \"%d\", $3*100/$2}'); "
+    "echo U=$(cut -d. -f1 /proc/uptime 2>/dev/null); "
+    "echo F=$(systemctl --failed --no-legend --plain 2>/dev/null | wc -l); "
+    "[ -n \"$VC\" ] && { echo P=$($VC get_throttled 2>/dev/null | cut -d= -f2); "
+    "echo C=$($VC measure_clock arm 2>/dev/null | cut -d= -f2); "
+    "echo V=$($VC measure_volts core 2>/dev/null | tr -dc '0-9.'); }; true"
+)
+
+COLUMNS = ["Профіль", "Host", "Статус", "Пінг", "CPU °C", "Load", "Диск /", "RAM", "Uptime",
+           "Збійні сервіси", "Живлення", "Оновлено"]
+PRESENCE_OPTS = [("10 с", 10), ("30 с", 30), ("1 хв", 60), ("5 хв", 300)]
+METRICS_OPTS = [("1 хв", 60), ("2 хв", 120), ("5 хв", 300), ("15 хв", 900)]
+
+TEMP_WARN = 75
+DISK_WARN = 90
+
+
+def fmt_uptime(sec):
+    try:
+        sec = int(sec)
+    except Exception:
+        return "—"
+    d, rem = divmod(sec, 86400)
+    h, rem = divmod(rem, 3600)
+    m = rem // 60
+    return f"{d}д {h}г" if d else (f"{h}г {m}хв" if h else f"{m}хв")
+
+
+def _pct(text):
+    try:
+        return int(str(text).strip().strip("%"))
+    except Exception:
+        return None
+
+
+def tcp_ping(host, port, timeout=3.0):
+    """Затримка TCP-з'єднання з портом SSH в мс, або None. Працює на всіх ОС (без ICMP/прав адміна)."""
+    try:
+        t0 = time.monotonic()
+        sock = socket.create_connection((host, int(port)), timeout=timeout)
+        ms = round((time.monotonic() - t0) * 1000)
+        sock.close()
+        return ms
+    except Exception:
+        return None
+
+
+def probe_device(name, s, timeout=6.0, tcp_only=False):
+    """Опитує один пристрій. НІКОЛИ не кидає виняток назовні."""
+    r = {"name": name, "host": s.get("host", ""), "status": "offline", "ping": None,
+         "temp": None, "load": None, "disk": None, "mem": None, "uptime": None,
+         "failed": None, "throttled": None, "clock": None, "volts": None,
+         "error": "", "time": time.strftime("%H:%M:%S"), "tcp_only": tcp_only}
+    ssh = None
+    try:
+        host = (s.get("host") or "").strip()
+        port = int(s.get("port", 22) or 22)
+        if not host:
+            r["status"] = "помилка профілю"
+            return r
+        jump = s.get("_jump")
+        if s.get("jump") and not jump:
+            r["status"] = "помилка профілю"
+            r["error"] = f"Проміжний профіль «{s.get('jump')}» не знайдено"
+            return r
+        if jump:
+            ping = tcp_ping(jump["host"], jump["port"], timeout)      # доступність пристрою за jump-хостом перевіряє повне опитування
+        else:
+            ping = tcp_ping(host, port, timeout)
+        if ping is None:
+            r["error"] = "TCP-з'єднання з портом SSH не вдалось"
+            return r
+        r["ping"] = ping
+        if tcp_only:
+            r["status"] = "online"
+            return r
+
+        target = {"host": host, "port": port, "username": s.get("username", ""), "auth_type": s.get("auth_type"),
+                  "password": s.get("password", ""), "key_path": s.get("key_path", "")}
+        try:
+            t0 = time.monotonic()
+            ssh = ssh_connect.connect(target, jump, timeout)
+            if jump:
+                r["ping"] = round((time.monotonic() - t0) * 1000)
+        except paramiko.AuthenticationException:
+            r["status"] = "помилка авторизації"
+            return r
+        except Exception as e:
+            r["status"] = "ssh недоступний"
+            r["error"] = str(e)
+            return r
+
+        stdin, stdout, stderr = ssh.exec_command(STATS_CMD, timeout=timeout)
+        stdout.channel.settimeout(timeout)
+        out = stdout.read().decode("utf-8", errors="replace")
+        vals = {}
+        for line in out.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                vals[k.strip()] = v.strip()
+        r["status"] = "online"
+        try:
+            if vals.get("T"):
+                r["temp"] = round(int(vals["T"]) / 1000.0, 1)
+            elif vals.get("T2"):
+                r["temp"] = float(vals["T2"])
+        except Exception:
+            pass
+        try:
+            r["load"] = float(vals["L"]) if vals.get("L") else None
+        except Exception:
+            pass
+        r["disk"] = _pct(vals.get("D"))
+        r["mem"] = _pct(vals.get("M"))
+        r["uptime"] = vals.get("U") or None
+        try:
+            r["failed"] = int(vals.get("F", "0") or 0)
+        except Exception:
+            r["failed"] = None
+        r["throttled"] = power_status.parse_hex(vals["P"]) if vals.get("P") else None
+        try:
+            r["clock"] = round(int(vals["C"]) / 1e6) if vals.get("C") else None
+        except Exception:
+            pass
+        try:
+            r["volts"] = float(vals["V"]) if vals.get("V") else None
+        except Exception:
+            pass
+    except Exception as e:
+        r["error"] = str(e)
+        if r["status"] == "online":
+            r["status"] = "ssh недоступний"
+    finally:
+        try:
+            if ssh:
+                ssh.close()
+        except Exception:
+            pass
+    return r
+
+
+class _PollThread(QThread):
+    """Паралельне повне опитування: результат кожного пристрою надсилається ОДРАЗУ, як тільки він готовий."""
+    result = pyqtSignal(int, dict)
+    done = pyqtSignal(int)
+
+    def __init__(self, generation, profiles, tcp_only=(), workers=16):
+        super().__init__()
+        self.generation = generation
+        self.profiles = profiles
+        self.tcp_only = set(tcp_only)
+        self.workers = workers
+        self._stop = False
+
+    def stop(self):
+        self._stop = True
+
+    def run(self):
+        ex = ThreadPoolExecutor(max_workers=max(1, min(self.workers, len(self.profiles) or 1)))
+        try:
+            pending = {ex.submit(probe_device, n, s, 6.0, n in self.tcp_only) for n, s in self.profiles}
+            while pending and not self._stop:
+                finished, pending = wait(pending, timeout=0.2, return_when=FIRST_COMPLETED)
+                for f in finished:
+                    try:
+                        self.result.emit(self.generation, f.result())
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+            if not self._stop:
+                self.done.emit(self.generation)
+
+
+class _PresenceThread(QThread):
+    """Дешева перевірка доступності (лише TCP) — без SSH-логінів, тож не спричиняє блокувань fail2ban."""
+    result = pyqtSignal(int, str, object)
+    done = pyqtSignal(int)
+
+    def __init__(self, generation, profiles, workers=32):
+        super().__init__()
+        self.generation = generation
+        self.profiles = profiles
+        self.workers = workers
+        self._stop = False
+
+    def stop(self):
+        self._stop = True
+
+    def run(self):
+        ex = ThreadPoolExecutor(max_workers=max(1, min(self.workers, len(self.profiles) or 1)))
+        try:
+            futs = {ex.submit(tcp_ping, (s.get("host") or "").strip(), int(s.get("port", 22) or 22), 3.0): n
+                    for n, s in self.profiles}
+            pending = set(futs)
+            while pending and not self._stop:
+                finished, pending = wait(pending, timeout=0.2, return_when=FIRST_COMPLETED)
+                for f in finished:
+                    try:
+                        self.result.emit(self.generation, futs[f], f.result())
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+            if not self._stop:
+                self.done.emit(self.generation)
+
+
+class GroupStatusPanel(QWidget):
+    open_profile = pyqtSignal(str)
+    notify = pyqtSignal(str, str, str)       # заголовок, текст, вид (online/offline/alert)
+    sample_added = pyqtSignal(str)
+    status_changed = pyqtSignal(str, str)    # ім'я, online|offline|auth
+
+    def __init__(self, sessions_file, default_groups, no_group_label, store=None, parent=None):
+        super().__init__(parent)
+        self.sessions_file = sessions_file
+        self.default_groups = list(default_groups)
+        self.no_group_label = no_group_label
+        self.store = store
+        self._gen = 0
+        self._pgen = 0
+        self._poll = None
+        self._presence = None
+        self._rows = {}
+        self._names = []
+        self._ok = 0
+        self._total = 0
+        self._dev = {}          # name -> {"state": None|"online"|"offline", "fails": int, "alerts": set()}
+        self._auth_fail = set()
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(8)
+
+        top = QHBoxLayout()
+        top.addWidget(SubtitleLabel("📊 Стан групи пристроїв"))
+        top.addSpacing(16)
+        top.addWidget(BodyLabel("Група:"))
+        self.group_combo = ComboBox()
+        self.group_combo.setMinimumWidth(180)
+        top.addWidget(self.group_combo)
+        self.btn_refresh = PrimaryPushButton("🔄 Оновити зараз")
+        self.btn_refresh.clicked.connect(lambda: self.refresh())
+        top.addWidget(self.btn_refresh)
+        top.addStretch()
+        self.summary = BodyLabel("")
+        top.addWidget(self.summary)
+        lay.addLayout(top)
+
+        mon = QHBoxLayout()
+        mon.setSpacing(10)
+        self.chk_monitor = QCheckBox("🔔 Моніторинг у фоні")
+        self.chk_monitor.setToolTip("Стежити за пристроями, навіть коли ця вкладка закрита, і надсилати сповіщення системи")
+        mon.addWidget(self.chk_monitor)
+        mon.addWidget(BodyLabel("доступність кожні"))
+        self.presence_combo = ComboBox()
+        self.presence_combo.addItems([o[0] for o in PRESENCE_OPTS])
+        mon.addWidget(self.presence_combo)
+        mon.addWidget(BodyLabel("метрики кожні"))
+        self.metrics_combo = ComboBox()
+        self.metrics_combo.addItems([o[0] for o in METRICS_OPTS])
+        mon.addWidget(self.metrics_combo)
+        mon.addSpacing(10)
+        self.chk_online = QCheckBox("з'явився")
+        self.chk_offline = QCheckBox("зник")
+        self.chk_alerts = QCheckBox("тривоги (перегрів, диск, сервіс, живлення)")
+        for c in (self.chk_online, self.chk_offline, self.chk_alerts):
+            mon.addWidget(c)
+        mon.addStretch()
+        lay.addLayout(mon)
+
+        self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.verticalHeader().setVisible(False)
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        hdr.setStretchLastSection(True)
+        for i, w in enumerate([160, 120, 170, 75, 70, 60, 70, 65, 80, 130, 160, 80]):
+            self.table.setColumnWidth(i, w)
+        self.table.cellDoubleClicked.connect(self._on_double)
+        lay.addWidget(self.table, 3)
+
+        lay.addWidget(BodyLabel("🕒 Події"))
+        self.event_list = QListWidget()
+        self.event_list.setMaximumHeight(130)
+        lay.addWidget(self.event_list, 1)
+
+        hint = BodyLabel("Подвійний клік по рядку — відкрити пристрій у новій вкладці. Графіки й живлення — на вкладці «Метрики». "
+                         "Опитування йде паралельно у фоні з таймаутами.")
+        hint.setStyleSheet("color:#7d8590;")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+
+        self._presence_timer = QTimer(self)
+        self._presence_timer.timeout.connect(self.presence_tick)
+        self._metrics_timer = QTimer(self)
+        self._metrics_timer.timeout.connect(lambda: self.refresh(auto=True))
+
+        self._load_prefs()
+        self.reload_groups()
+        self.chk_monitor.toggled.connect(self._on_monitor_toggled)
+        self.presence_combo.currentIndexChanged.connect(self._on_prefs_changed)
+        self.metrics_combo.currentIndexChanged.connect(self._on_prefs_changed)
+        for c in (self.chk_online, self.chk_offline, self.chk_alerts):
+            c.toggled.connect(self._on_prefs_changed)
+        self.group_combo.currentIndexChanged.connect(self._on_group_changed)
+        if self.chk_monitor.isChecked():
+            QTimer.singleShot(1500, lambda: self._apply_monitor_state(initial=True))
+
+    # ------------------------------------------------------------ prefs
+    def _load_prefs(self):
+        s = settings
+        self.chk_monitor.setChecked(bool(s.get("monitor_enabled")))
+        self.presence_combo.setCurrentIndex(max(0, min(len(PRESENCE_OPTS) - 1, int(s.get("monitor_presence")))))
+        self.metrics_combo.setCurrentIndex(max(0, min(len(METRICS_OPTS) - 1, int(s.get("monitor_metrics")))))
+        self.chk_online.setChecked(bool(s.get("notify_online")))
+        self.chk_offline.setChecked(bool(s.get("notify_offline")))
+        self.chk_alerts.setChecked(bool(s.get("notify_alerts")))
+
+    def _on_prefs_changed(self, *_):
+        settings.put(monitor_enabled=self.chk_monitor.isChecked(),
+                     monitor_presence=self.presence_combo.currentIndex(),
+                     monitor_metrics=self.metrics_combo.currentIndex(),
+                     notify_online=self.chk_online.isChecked(), notify_offline=self.chk_offline.isChecked(),
+                     notify_alerts=self.chk_alerts.isChecked())
+        if self.chk_monitor.isChecked():
+            self._apply_monitor_state()
+
+    def _on_monitor_toggled(self, on):
+        self._on_prefs_changed()
+        self._apply_monitor_state(initial=on)
+
+    def _apply_monitor_state(self, initial=False):
+        if self.chk_monitor.isChecked():
+            self._presence_timer.start(PRESENCE_OPTS[self.presence_combo.currentIndex()][1] * 1000)
+            self._metrics_timer.start(METRICS_OPTS[self.metrics_combo.currentIndex()][1] * 1000)
+            if initial:
+                self.refresh(auto=True)
+        else:
+            self._presence_timer.stop()
+            self._metrics_timer.stop()
+
+    def _on_group_changed(self, *_):
+        self._dev.clear()
+        if self.chk_monitor.isChecked():
+            self.refresh(auto=True)
+
+    # -------------------------------------------------------------- data
+    def _load_sessions(self):
+        try:
+            return profiles_io.load_profiles()
+        except Exception:
+            return {}
+
+    def reload_groups(self):
+        sessions = self._load_sessions()
+        used = {(s.get("group") or "").strip() for s in sessions.values() if isinstance(s, dict)}
+        groups = sorted((set(self.default_groups) | used) - {""}, key=str.lower)
+        prev = self.group_combo.currentText() if self.group_combo.count() else ""
+        self.group_combo.blockSignals(True)
+        self.group_combo.clear()
+        self.group_combo.addItem("Усі групи")
+        self.group_combo.addItems(groups)
+        if any((s.get("group") or "").strip() == "" for s in sessions.values() if isinstance(s, dict)):
+            self.group_combo.addItem(self.no_group_label)
+        idx = self.group_combo.findText(prev)
+        self.group_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.group_combo.blockSignals(False)
+
+    def _selected_profiles(self):
+        group = self.group_combo.currentText()
+        out = []
+        sessions = self._load_sessions()
+        for name, s in sessions.items():
+            if not isinstance(s, dict):
+                continue
+            g = (s.get("group") or "").strip()
+            if group == "Усі групи" or (group == self.no_group_label and not g) or g == group:
+                s = dict(s)
+                if s.get("jump"):
+                    s["_jump"] = profiles_io.resolve_jump(s, sessions)
+                out.append((name, s))
+        return sorted(out, key=lambda x: x[0].lower())
+
+    def _sync_rows(self, profiles, placeholders):
+        names = [n for n, _ in profiles]
+        if names != self._names or placeholders:
+            self._names = names
+            self._rows = {n: i for i, n in enumerate(names)}
+            self.table.setRowCount(len(names))
+            for r, (name, s) in enumerate(profiles):
+                self._set_row(r, {"name": name, "host": s.get("host", ""),
+                                  "status": "опитування…" if placeholders else "—"})
+
+    # ------------------------------------------------------------ polling
+    def refresh(self, auto=False):
+        try:
+            if self._poll and self._poll.isRunning():
+                return
+            profiles = self._selected_profiles()
+            if not auto:
+                self._auth_fail.clear()
+            self._gen += 1
+            self._ok = 0
+            self._total = len(profiles)
+            self._sync_rows(profiles, placeholders=not auto)
+            self.summary.setText(f"Опитування {len(profiles)} пристроїв…" if profiles else "У групі немає профілів")
+            if not profiles:
+                return
+            self.btn_refresh.setEnabled(False)
+            tcp_only = {n for n, _ in profiles if auto and n in self._auth_fail}
+            self._poll = _PollThread(self._gen, profiles, tcp_only)
+            self._poll.result.connect(self._on_result)
+            self._poll.done.connect(self._on_done)
+            self._poll.start()
+        except Exception as e:
+            self.summary.setText(f"Помилка оновлення: {e}")
+            self.btn_refresh.setEnabled(True)
+
+    def presence_tick(self):
+        try:
+            if self._presence and self._presence.isRunning():
+                return
+            profiles = [(n, s) for n, s in self._load_sessions().items()
+                        if isinstance(s, dict) and not s.get("jump") and s.get("host")]
+            if not profiles:
+                return
+            self._pgen += 1
+            self._presence = _PresenceThread(self._pgen, profiles)
+            self._presence.result.connect(self._on_presence)
+            self._presence.start()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------- results
+    def _on_result(self, gen, r):
+        try:
+            if gen != self._gen:
+                return
+            name = r.get("name")
+            row = self._rows.get(name)
+            if row is None:
+                return
+            status = r.get("status", "")
+            if status == "помилка авторизації":
+                self._auth_fail.add(name)
+            online = status == "online"
+            self.status_changed.emit(name, "online" if online else ("offline" if status == "offline" else "auth"))
+            if online:
+                self._ok += 1
+            if r.get("tcp_only") and online:
+                # легке опитування: оновлюємо лише пінг/час, метрики лишаємо попередні
+                self._touch_row(row, r, auth_failed=name in self._auth_fail)
+            else:
+                self._set_row(row, r)
+            self._track_presence(name, r.get("host", ""), r.get("ping") if status != "offline" else None)
+            if online and not r.get("tcp_only"):
+                self._check_alerts(name, r)
+                self._store_sample(name, r)
+            elif status == "offline" and self.store:
+                try:
+                    self.store.add(name, online=False)
+                    self.sample_added.emit(name)
+                except Exception:
+                    pass
+            self.summary.setText(f"Онлайн: {self._ok} з {self._total}")
+        except Exception:
+            pass
+
+    def _store_sample(self, name, r):
+        if not self.store:
+            return
+        try:
+            self.store.add(name, online=True, ping=r.get("ping"), temp=r.get("temp"), load=r.get("load"),
+                           mem=r.get("mem"), disk=r.get("disk"), throttled=r.get("throttled"),
+                           failed=r.get("failed"), clock=r.get("clock"), volts=r.get("volts"))
+            self.sample_added.emit(name)
+        except Exception:
+            pass
+
+    def _on_done(self, gen):
+        try:
+            if gen == self._gen:
+                self.btn_refresh.setEnabled(True)
+                self.summary.setText(f"Онлайн: {self._ok} з {self._total}  •  оновлено {time.strftime('%H:%M:%S')}")
+        except Exception:
+            pass
+
+    def _on_presence(self, gen, name, ms):
+        try:
+            if gen != self._pgen:
+                return
+            row = self._rows.get(name)
+            host = ""
+            sess = self._load_sessions().get(name, {})
+            if isinstance(sess, dict):
+                host = sess.get("host", "")
+            if name not in self._auth_fail:
+                self.status_changed.emit(name, "online" if ms is not None else "offline")
+            if self.chk_monitor.isChecked():
+                self._track_presence(name, host, ms)
+                if self.store:
+                    try:
+                        if self.store.add_presence(name, ms):
+                            self.sample_added.emit(name)
+                    except Exception:
+                        pass
+            if row is not None:
+                st = self.table.item(row, 2)
+                if ms is None:
+                    self._cell(row, 2, "○ offline", "#f87171")
+                    self._cell(row, 3, "—", None)
+                else:
+                    if st is not None and ("offline" in st.text() or st.text().strip() in ("—", "— —")):
+                        self._cell(row, 2, "● online", "#4ade80")
+                    pcol = "#4ade80" if ms < 100 else "#facc15" if ms < 400 else "#f87171"
+                    self._cell(row, 3, f"{ms} ms", pcol)
+                self._cell(row, 11, time.strftime("%H:%M:%S"))
+        except Exception:
+            pass
+
+    # ------------------------------------------------- events / notifications
+    def _emit_event(self, name, kind, text, popup=True, title=None):
+        stamp = time.strftime("%H:%M:%S")
+        it = QListWidgetItem(f"[{stamp}]  {text}")
+        col = {"online": "#4ade80", "offline": "#f87171", "alert": "#fb923c"}.get(kind)
+        if col:
+            it.setForeground(QColor(col))
+        self.event_list.insertItem(0, it)
+        while self.event_list.count() > 200:
+            self.event_list.takeItem(self.event_list.count() - 1)
+        if self.store:
+            try:
+                self.store.add_event(name, kind, text)
+            except Exception:
+                pass
+        if popup:
+            self.notify.emit(title or name, text, kind)
+
+    def _track_presence(self, name, host, ms):
+        st = self._dev.setdefault(name, {"state": None, "fails": 0, "alerts": set()})
+        if ms is not None:
+            st["fails"] = 0
+            if st["state"] != "online":
+                prev = st["state"]
+                st["state"] = "online"
+                if prev == "offline":
+                    self._emit_event(name, "online", f"🟢 {name} з'явився в мережі ({host})",
+                                     popup=self.chk_online.isChecked(), title="Пристрій з'явився")
+        else:
+            st["fails"] += 1
+            if st["state"] is None:
+                st["state"] = "offline"          # початковий стан, без сповіщення
+            elif st["state"] == "online" and st["fails"] >= 2:
+                st["state"] = "offline"
+                st["alerts"].clear()
+                self._emit_event(name, "offline", f"🔴 {name} зник з мережі ({host})",
+                                 popup=self.chk_offline.isChecked(), title="Пристрій зник")
+
+    def _check_alerts(self, name, r):
+        st = self._dev.setdefault(name, {"state": "online", "fails": 0, "alerts": set()})
+        thr = r.get("throttled")
+        conds = {
+            "temp": (r.get("temp") is not None and r["temp"] >= TEMP_WARN,
+                     f"🌡️ {name}: температура {r.get('temp')} °C (≥ {TEMP_WARN})", "Перегрів"),
+            "disk": (r.get("disk") is not None and r["disk"] >= DISK_WARN,
+                     f"💾 {name}: диск заповнений на {r.get('disk')}%", "Диск майже заповнений"),
+            "failed": (bool(r.get("failed")), f"❌ {name}: збійних сервісів — {r.get('failed')}", "Впав сервіс"),
+            "undervolt": (thr is not None and bool(thr & 1),
+                          f"⚡ {name}: недостатня напруга живлення! Перевірте блок живлення", "Недостатня напруга"),
+            "throttle": (thr is not None and bool(thr & 0b1110) and not (thr & 1),
+                         f"🔥 {name}: процесор знижує частоту (тротлінг)", "Тротлінг"),
+        }
+        for key, (active, text, title) in conds.items():
+            if active and key not in st["alerts"]:
+                st["alerts"].add(key)
+                self._emit_event(name, "alert", text, popup=self.chk_alerts.isChecked(), title=title)
+            elif not active and key in st["alerts"]:
+                st["alerts"].discard(key)
+
+    # --------------------------------------------------------------- table
+    def _cell(self, row, col, text, color=None):
+        it = self.table.item(row, col)
+        if it is None:
+            it = QTableWidgetItem()
+            self.table.setItem(row, col, it)
+        it.setText(text)
+        if color:
+            it.setForeground(QColor(color))
+        else:
+            it.setData(Qt.ItemDataRole.ForegroundRole, None)
+
+    def _touch_row(self, row, r, auth_failed=False):
+        ping = r.get("ping")
+        if auth_failed:
+            self._cell(row, 2, "○ помилка авторизації", "#f87171")
+        else:
+            self._cell(row, 2, "● online", "#4ade80")
+        pcol = None if ping is None else ("#4ade80" if ping < 100 else "#facc15" if ping < 400 else "#f87171")
+        self._cell(row, 3, "—" if ping is None else f"{ping} ms", pcol)
+        self._cell(row, 11, r.get("time", ""))
+
+    def _set_row(self, row, r):
+        status = r.get("status", "")
+        scolor = {"online": "#4ade80", "опитування…": "#7d8590", "—": "#7d8590"}.get(status, "#f87171")
+        self._cell(row, 0, r.get("name", ""))
+        self._cell(row, 1, r.get("host", ""))
+        self._cell(row, 2, ("● " if status == "online" else "○ ") + status, scolor)
+        ping = r.get("ping")
+        pcol = None if ping is None else ("#4ade80" if ping < 100 else "#facc15" if ping < 400 else "#f87171")
+        self._cell(row, 3, "—" if ping is None else f"{ping} ms", pcol)
+        t = r.get("temp")
+        self._cell(row, 4, "—" if t is None else f"{t}",
+                   None if t is None else ("#f87171" if t >= TEMP_WARN else "#facc15" if t >= 65 else "#4ade80"))
+        ld = r.get("load")
+        self._cell(row, 5, "—" if ld is None else f"{ld:.2f}")
+        d = r.get("disk")
+        self._cell(row, 6, "—" if d is None else f"{d}%",
+                   None if d is None else ("#f87171" if d >= DISK_WARN else "#facc15" if d >= 80 else None))
+        m = r.get("mem")
+        self._cell(row, 7, "—" if m is None else f"{m}%",
+                   None if m is None else ("#f87171" if m >= 90 else "#facc15" if m >= 80 else None))
+        self._cell(row, 8, fmt_uptime(r["uptime"]) if r.get("uptime") else "—")
+        f = r.get("failed")
+        self._cell(row, 9, "—" if f is None else str(f), "#fb923c" if f else None)
+        ptxt, pcol2 = power_status.short(r.get("throttled"))
+        self._cell(row, 10, ptxt, pcol2)
+        self._cell(row, 11, r.get("time", ""))
+        if r.get("error"):
+            self.table.item(row, 2).setToolTip(r["error"])
+
+    def _on_double(self, row, col):
+        it = self.table.item(row, 0)
+        if it:
+            self.open_profile.emit(it.text())
+
+    def shutdown(self):
+        self._presence_timer.stop()
+        self._metrics_timer.stop()
+        for t in (self._poll, self._presence):
+            if t:
+                try:
+                    t.stop()
+                    t.wait(2000)
+                except Exception:
+                    pass

@@ -1,0 +1,2684 @@
+import sys
+import os
+import time
+import posixpath
+import shlex
+import json
+import base64
+import subprocess
+import re
+from datetime import datetime
+
+from PyQt6.QtWidgets import (
+    QGridLayout,
+    QPushButton,
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QSplitter, QFileDialog, QHeaderView, QButtonGroup,
+    QMenu, QInputDialog, QScrollArea, QMessageBox, QTreeWidgetItem,
+    QFrame, QAbstractItemView,
+    QDialog, QTabWidget, QProgressBar
+)
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer
+from PyQt6.QtGui import QFont, QAction, QShortcut, QKeySequence, QCursor
+
+from qfluentwidgets import (
+    PushButton, PrimaryPushButton, LineEdit, PasswordLineEdit, ComboBox, RadioButton,
+    TreeWidget, TextEdit, CardWidget, SubtitleLabel, BodyLabel,
+    FluentIcon as FIF
+)
+
+from core.styles import setup_app_theme, apply_theme, terminal_style, TERMINAL_STYLE
+from core.app_settings import settings
+from .settings_panel import SettingsPanel
+from . import ansi_console as ansi_mod
+from .threads import (
+    RemoteMoveThread,
+    ConnectionThread, ScriptRunnerThread, TransferThread, ConnectionMonitorThread,
+    TerminalSessionThread
+)
+from .dialogs import (
+    ConnectionStatusDialog, ScriptExecutionDialog, CreateServiceDialog, RemoteFileEditorDialog, SudoPasswordDialog
+)
+from core.widgets import HistoryLineEdit, QuickMacroBar
+from .ansi_console import AnsiConsole
+from .nano_editor import NanoEditorDialog
+from .terminal_widget import InteractiveTerminalDialog, TerminalView
+from .remote_tree import RemoteTreeWidget
+from .remote_ops import FsWorker
+from .service_manager import CmdThread
+from .gpio_panel import GpioPanel
+from .command_bar import CommandBar
+from .file_tools import ChmodDialog, FileSearchDialog
+from .service_manager import ServiceManagerPanel
+from .group_status import GroupStatusPanel
+from .metrics_store import MetricsStore
+from .metrics_panel import MetricsPanel
+from core.notifier import Notifier, make_icon
+from . import profiles_io
+from . import secrets_store
+from .profile_editor import ProfileEditorDialog
+from .profile_sidebar import ProfileSidebar
+from .quick_switcher import QuickSwitcher, Entry
+
+from core.app_paths import data_file
+
+
+def _resolve_sessions_file():
+    return data_file("ssh_sessions.json")
+
+
+SESSIONS_FILE = _resolve_sessions_file()
+DEFAULT_GROUPS = []
+NO_GROUP_LABEL = "Без групи"
+
+
+class SSHFileManager(QMainWindow):
+    title_changed = pyqtSignal(str, str)     # текст вкладки, стан: idle|online|lost
+    sessions_changed = pyqtSignal()
+    profile_used = pyqtSignal(str)
+    show_metrics_requested = pyqtSignal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("SSH & SFTP manager")
+        self.resize(1340, 900)
+
+        self.ssh_client = None
+        self.sftp_client = None
+        self.current_remote_dir = "/"
+        self.initial_home_dir = "/"
+        self.sessions = {}
+        self.connected_user = None
+        self.terminal_thread = None
+        self.connection_monitor = None
+        self.reconnect_timer = None
+        self.reconnect_in_progress = False
+        self.connection_credentials = None
+        self.transfer_threads = []
+        self._connection_loss_handled = False
+        self.ansi_console = None
+        self._terminal_cwd = None
+        self._terminal_busy = False
+        self._tab_title = "Нове підключення"
+        self._sudo_pw_cache = None
+        self._conn_profile_name = ""
+        self._conn_profile = None
+        self._post_cmd_pending = False
+        self._fs = None
+        self._fs_cbs = {}
+        self._fs_token = 0
+        self._list_gen = 0
+        self._list_path = None
+        self._dir_cache = {}
+        self._sudo_threads = []
+
+        self.init_ui()
+        self.load_sessions_from_file()
+        self.apply_settings()
+
+    def init_ui(self):
+        main_widget = QWidget()
+        self.setCentralWidget(main_widget)
+        layout = QVBoxLayout(main_widget)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        layout.addWidget(self._build_connection_panel())
+        layout.addWidget(self._build_active_connection_panel())
+
+        main_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.main_splitter = main_splitter
+        self._splitter_sizes = {}
+        main_splitter.addWidget(self._build_tabs_section())
+        main_splitter.addWidget(self._build_terminal_section())
+        main_splitter.setSizes([420, 340])
+        self.tab_widget.currentChanged.connect(self._on_main_tab_changed)
+        self._last_main_tab = 0
+
+        layout.addWidget(main_splitter)
+
+    SYSTEM_EXACT_PATHS = {
+        "/", "", ".", "..",
+        "/bin", "/usr", "/etc", "/lib", "/lib64", "/sbin", "/boot",
+        "/sys", "/proc", "/var", "/opt", "/dev", "/run", "/mnt",
+        "/media", "/srv", "/snap", "/lost+found",
+        "/home",
+    }
+    SYSTEM_PATH_PREFIXES = (
+        "/bin/", "/usr/", "/etc/", "/lib/", "/lib64/", "/sbin/", "/boot/",
+        "/sys/", "/proc/", "/var/", "/opt/", "/dev/", "/run/", "/mnt/",
+        "/media/", "/srv/", "/snap/", "/lost+found/",
+    )
+
+    def validate_path_safety(self, path: str) -> bool:
+        if not path:
+            return False
+
+        norm_path = posixpath.normpath(path.replace("\\", "/"))
+
+        # Каталог юнітів systemd — свідомо дозволений для створення/редагування сервісів.
+        if norm_path.startswith("/etc/systemd/system/"):
+            return True
+
+        if norm_path in self.SYSTEM_EXACT_PATHS:
+            return False
+
+        if any(norm_path.startswith(prefix) for prefix in self.SYSTEM_PATH_PREFIXES):
+            return False
+
+        return True
+
+    def remote_join(self, *parts: str) -> str:
+        return posixpath.normpath(posixpath.join(*(p.replace("\\", "/") for p in parts)))
+
+    def _guard_remote_path(self, path: str, action_desc: str = "виконати операцію") -> bool:
+        if not self.validate_path_safety(path):
+            QMessageBox.critical(
+                self, "Помилка безпеки",
+                f"Неможливо {action_desc} — шлях є системним або небезпечним:\n{path}"
+            )
+            self.log(f"[БЕЗПЕКА] Заблоковано спробу {action_desc} за шляхом: {path}")
+            return False
+        return True
+
+    @staticmethod
+    def _field(caption, widget_or_layout):
+        """Поле з маленьким підписом зверху — охайна сітка форми."""
+        box = QVBoxLayout()
+        box.setSpacing(3)
+        box.setContentsMargins(0, 0, 0, 0)
+        lbl = BodyLabel(caption)
+        lbl.setStyleSheet("color:#8a8f98; font-size:11px; font-weight:600;")
+        box.addWidget(lbl)
+        if isinstance(widget_or_layout, QWidget):
+            box.addWidget(widget_or_layout)
+        else:
+            box.addLayout(widget_or_layout)
+        return box
+
+    @staticmethod
+    def _section_title(text):
+        lbl = BodyLabel(text)
+        lbl.setStyleSheet("color:#38bdf8; font-size:12px; font-weight:700; letter-spacing:1px;")
+        return lbl
+
+    def _build_connection_panel(self) -> CardWidget:
+        self.conn_panel = CardWidget()
+        root = QHBoxLayout(self.conn_panel)
+        root.setContentsMargins(18, 14, 18, 16)
+        root.setSpacing(22)
+
+        # ===================== ЛІВА КОЛОНКА: ПРОФІЛІ =====================
+        left = QVBoxLayout()
+        left.setSpacing(10)
+        left.addWidget(self._section_title("ПРОФІЛІ"))
+
+        self.session_search_input = LineEdit()
+        self.session_search_input.setPlaceholderText("Назва, host або група…")
+        self.session_search_input.setClearButtonEnabled(True)
+        self.session_search_input.textChanged.connect(self.update_session_combo)
+
+        self.group_filter_combo = ComboBox()
+        self.group_filter_combo.currentIndexChanged.connect(self.update_session_combo)
+
+        r1 = QHBoxLayout()
+        r1.setSpacing(10)
+        r1.addLayout(self._field("🔎 Пошук", self.session_search_input), 3)
+        r1.addLayout(self._field("Фільтр за групою", self.group_filter_combo), 2)
+        left.addLayout(r1)
+
+        self.session_combo = ComboBox()
+        self.session_combo.currentIndexChanged.connect(self.on_session_selected)
+        self.btn_del_session = PushButton("🗑️ Видалити")
+        self.btn_del_session.clicked.connect(self.delete_current_session)
+        r2 = QHBoxLayout()
+        r2.setSpacing(10)
+        r2.addLayout(self._field("Збережений профіль", self.session_combo), 1)
+        r2_btn = QVBoxLayout()
+        r2_btn.addStretch()
+        r2_btn.addWidget(self.btn_del_session)
+        r2.addLayout(r2_btn)
+        left.addLayout(r2)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet("color: rgba(128,128,128,0.35);")
+        left.addWidget(sep)
+
+        self.session_name_input = LineEdit()
+        self.session_name_input.setPlaceholderText("Напр. Raspberry Pi #1")
+        self.session_group_combo = ComboBox()
+        self.session_group_combo.setMinimumWidth(130)
+        self.btn_new_group = PushButton("➕")
+        self.btn_new_group.setFixedWidth(36)
+        self.btn_new_group.setToolTip("Створити нову групу профілів (напр. boxes, control)")
+        self.btn_new_group.clicked.connect(self.create_new_group)
+        self.btn_save_session = PushButton("💾 Зберегти")
+        self.btn_save_session.clicked.connect(self.save_current_session)
+
+        grp_row = QHBoxLayout()
+        grp_row.setSpacing(6)
+        grp_row.addWidget(self.session_group_combo, 1)
+        grp_row.addWidget(self.btn_new_group)
+        r3 = QHBoxLayout()
+        r3.setSpacing(10)
+        r3.addLayout(self._field("Зберегти як", self.session_name_input), 3)
+        r3.addLayout(self._field("Група профілю", grp_row), 2)
+        r3_btn = QVBoxLayout()
+        r3_btn.addStretch()
+        r3_btn.addWidget(self.btn_save_session)
+        r3.addLayout(r3_btn)
+        left.addLayout(r3)
+
+        # ===================== ПРАВА КОЛОНКА: ПІДКЛЮЧЕННЯ =====================
+        vline = QFrame()
+        vline.setFrameShape(QFrame.Shape.VLine)
+        vline.setStyleSheet("color: rgba(128,128,128,0.35);")
+
+        right = QVBoxLayout()
+        right.setSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(self._section_title("ПІДКЛЮЧЕННЯ"))
+        head.addSpacing(10)
+        self.profile_badge = BodyLabel("")
+        head.addWidget(self.profile_badge, 1)
+        self.btn_edit_profile = PushButton("✏️ Профіль…")
+        self.btn_edit_profile.setToolTip("Редагувати профіль (група, теги, колір, jump-хост, стартова папка…)")
+        self.btn_edit_profile.clicked.connect(self.edit_current_profile)
+        self.btn_save_profile = PushButton("💾 Зберегти як профіль…")
+        self.btn_save_profile.clicked.connect(self.save_as_profile)
+        head.addWidget(self.btn_edit_profile)
+        head.addWidget(self.btn_save_profile)
+        right.addLayout(head)
+
+        self.host_input = LineEdit()
+        self.host_input.setPlaceholderText("192.168.1.100")
+        self.port_input = LineEdit()
+        self.port_input.setText("22")
+        self.port_input.setFixedWidth(80)
+        self.user_input = LineEdit()
+        self.user_input.setPlaceholderText("root")
+
+        c_row = QHBoxLayout()
+        c_row.setSpacing(10)
+        c_row.addLayout(self._field("Host / IP", self.host_input), 3)
+        c_row.addLayout(self._field("Порт", self.port_input))
+        c_row.addLayout(self._field("Користувач", self.user_input), 2)
+        right.addLayout(c_row)
+
+        self.auth_bg = QButtonGroup(self)
+        self.radio_pass = RadioButton("Пароль")
+        self.radio_key = RadioButton("SSH-ключ")
+        self.radio_pass.setChecked(True)
+        self.auth_bg.addButton(self.radio_pass)
+        self.auth_bg.addButton(self.radio_key)
+        self.radio_pass.toggled.connect(self.toggle_auth_mode)
+        radios = QHBoxLayout()
+        radios.setSpacing(14)
+        radios.addWidget(self.radio_pass)
+        radios.addWidget(self.radio_key)
+        radios.addStretch()
+        radios_box = QWidget()
+        radios_box.setLayout(radios)
+        radios_box.setFixedHeight(33)
+
+        self.pass_input = PasswordLineEdit()
+        self.pass_input.setPlaceholderText("Пароль")
+        self.key_path_input = LineEdit()
+        self.key_path_input.setPlaceholderText("Шлях до ключа…")
+        self.key_path_input.hide()
+        self.btn_browse_key = PushButton("📂")
+        self.btn_browse_key.setFixedWidth(40)
+        self.btn_browse_key.clicked.connect(self.browse_key_file)
+        self.btn_browse_key.hide()
+        secret = QHBoxLayout()
+        secret.setSpacing(6)
+        secret.addWidget(self.pass_input, 1)
+        secret.addWidget(self.key_path_input, 1)
+        secret.addWidget(self.btn_browse_key)
+
+        a_row = QHBoxLayout()
+        a_row.setSpacing(10)
+        a_row.addLayout(self._field("Авторизація", radios_box))
+        a_row.addLayout(self._field("Пароль / ключ", secret), 1)
+        right.addLayout(a_row)
+
+        self.btn_connect = PrimaryPushButton("🔌  Підключитись")
+        self.btn_connect.setMinimumHeight(38)
+        self.btn_connect.clicked.connect(self.connect_ssh)
+        right.addSpacing(4)
+        right.addWidget(self.btn_connect)
+
+        # Старі елементи керування профілями (список/пошук/збереження) замінила бічна панель.
+        # Лишаємо їх у прихованому контейнері, щоб не ламати наявний код.
+        legacy = QWidget(self.conn_panel)
+        legacy.setLayout(left)
+        legacy.hide()
+        root.addLayout(right, 1)
+
+        self._refresh_group_combos()
+
+        return self.conn_panel
+
+    # ------------------------------ ГРУПИ ПРОФІЛІВ ------------------------------
+    def _known_groups(self):
+        """Список усіх відомих груп: попередньо задані + ті, що вже використані
+        у збережених профілях, відсортовані та без дублікатів."""
+        used = {s.get("group", "").strip() for s in self.sessions.values() if s.get("group", "").strip()}
+        all_groups = sorted(set(DEFAULT_GROUPS) | used, key=str.lower)
+        return all_groups
+
+    def _refresh_group_combos(self):
+        groups = self._known_groups()
+
+        current_filter = self.group_filter_combo.currentText() if self.group_filter_combo.count() else "Усі групи"
+        self.group_filter_combo.blockSignals(True)
+        self.group_filter_combo.clear()
+        self.group_filter_combo.addItem("Усі групи")
+        self.group_filter_combo.addItems(groups)
+        idx = self.group_filter_combo.findText(current_filter)
+        self.group_filter_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.group_filter_combo.blockSignals(False)
+
+        current_save_group = self.session_group_combo.currentText() if self.session_group_combo.count() else NO_GROUP_LABEL
+        self.session_group_combo.blockSignals(True)
+        self.session_group_combo.clear()
+        self.session_group_combo.addItem(NO_GROUP_LABEL)
+        self.session_group_combo.addItems(groups)
+        idx2 = self.session_group_combo.findText(current_save_group)
+        self.session_group_combo.setCurrentIndex(idx2 if idx2 >= 0 else 0)
+        self.session_group_combo.blockSignals(False)
+
+    def create_new_group(self):
+        name, ok = QInputDialog.getText(
+            self, "Нова група профілів",
+            "Назва групи (напр. lab, drones, servers):"
+        )
+        name = (name or "").strip()
+        if not ok or not name:
+            return
+
+        self._refresh_group_combos()
+        idx = self.session_group_combo.findText(name)
+        if idx < 0:
+            self.session_group_combo.addItem(name)
+            idx = self.session_group_combo.count() - 1
+        self.session_group_combo.setCurrentIndex(idx)
+        self.log(f"[СИСТЕМА] Створено групу профілів: {name}")
+
+    def _build_active_connection_panel(self) -> CardWidget:
+        self.active_conn_panel = CardWidget()
+        active_layout = QHBoxLayout(self.active_conn_panel)
+        active_layout.setContentsMargins(12, 8, 12, 8)
+
+        self.active_info_label = SubtitleLabel("🟢 Connected to: -")
+        self.active_info_label.setStyleSheet("color: #4ade80;")
+
+        self.ping_label = BodyLabel("Ping: —")
+        self.ping_label.setStyleSheet("color: #38bdf8; font-weight: 600;")
+
+        self.connection_state_label = BodyLabel("● ONLINE")
+        self.connection_state_label.setStyleSheet("color: #4ade80; font-weight: 700;")
+
+        self.connection_loader = QProgressBar()
+        self.connection_loader.setRange(0, 0)
+        self.connection_loader.setFixedWidth(90)
+        self.connection_loader.setFixedHeight(6)
+        self.connection_loader.hide()
+
+        self.btn_disconnect = PushButton("🔌 Disconnect")
+        self.btn_disconnect.clicked.connect(self.disconnect_ssh)
+
+        active_layout.addWidget(self.active_info_label, stretch=1)
+        active_layout.addWidget(self.connection_state_label)
+        active_layout.addWidget(self.connection_loader)
+        active_layout.addWidget(self.ping_label)
+        active_layout.addWidget(self.btn_disconnect)
+
+        self.active_conn_panel.hide()
+        return self.active_conn_panel
+
+    # ------------------ ВКЛАДКИ (Робоча директорія / Сервіси) ------------------
+    def _build_tabs_section(self) -> QWidget:
+        self.tab_widget = QTabWidget()
+
+        self.work_dir_widget = self._build_files_section()
+        self.tab_widget.addTab(self.work_dir_widget, "📁 Робоча директорія")
+
+        self.services_widget = self._build_services_section()
+        self.tab_widget.addTab(self._scroll_wrap(self.services_widget), "⚙️ Сервіси")
+
+        self.gpio_panel = GpioPanel(self)
+        self.tab_widget.addTab(self._scroll_wrap(self.gpio_panel), "🔌 GPIO")
+
+        return self.tab_widget
+
+    @staticmethod
+    def _scroll_wrap(widget) -> QScrollArea:
+        """Загортає вкладку в прокрутку: її мінімальний розмір більше не розтягує вікно
+        за межі екрана (на низьких/масштабованих дисплеях з'являється скрол)."""
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setWidget(widget)
+        return area
+
+    def open_gpio_tab(self):
+        self.tab_widget.setCurrentIndex(2)
+
+    def _build_services_section(self) -> QWidget:
+        self.service_panel = ServiceManagerPanel(self)
+        self.service_panel.failed_count.connect(self._on_failed_services)
+        return self.service_panel
+
+    def _on_main_tab_changed(self, idx):
+        """На вкладці «Сервіси» віддаємо більшу частину висоти логам; у «Файлах» — повертаємо
+        попередній розподіл між файлами й терміналом (кожна вкладка пам'ятає свій)."""
+        try:
+            sizes = self.main_splitter.sizes()
+            total = sum(sizes)
+            self._splitter_sizes[self._last_main_tab] = sizes
+            saved = self._splitter_sizes.get(idx)
+            if saved is None:
+                saved = [int(total * 0.80), int(total * 0.20)] if idx in (1, 2) else [int(total * 0.55), int(total * 0.45)]
+            self.main_splitter.setSizes(saved)
+            self._last_main_tab = idx
+        except Exception:
+            pass
+
+    def _on_failed_services(self, n):
+        try:
+            self.tab_widget.setTabText(1, "⚙️ Сервіси" + (f"  ({n} ✖)" if n else ""))
+        except Exception:
+            pass
+
+    def go_to_working_dir(self):
+        """Повертає файловий менеджер до початкової робочої директорії"""
+        if not self.sftp_client:
+            QMessageBox.warning(self, "Увага", "Спочатку підключіться до сервера!")
+            return
+        self.load_remote_files(self.initial_home_dir)
+        self.tab_widget.setCurrentIndex(0)
+
+    def go_to_services_dir(self):
+        """Переходить до папки системних сервісів"""
+        if not self.sftp_client:
+            QMessageBox.warning(self, "Увага", "Спочатку підключіться до сервера!")
+            return
+        self.load_remote_files("/etc/systemd/system")
+        self.tab_widget.setCurrentIndex(0)
+
+    def _build_files_section(self) -> QWidget:
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        files_widget = QWidget()
+        files_layout = QVBoxLayout(files_widget)
+        files_layout.setContentsMargins(0, 0, 0, 0)
+        files_layout.setSpacing(6)
+
+        # --- НОВИЙ БЛОК: Шлях та кнопки ---
+        path_layout = QHBoxLayout()
+        self.path_label = SubtitleLabel("📂 Remote Path: /")
+        self.path_label.setStyleSheet("color: #38bdf8; font-weight: bold;")
+
+        self.btn_path_home = PushButton("🏠 Home")
+        self.btn_path_home.clicked.connect(self.go_to_working_dir)
+
+        self.btn_path_services = PushButton("⚙️ Services")
+        self.btn_path_services.clicked.connect(self.go_to_services_dir)
+
+        self.path_edit = LineEdit()
+        self.path_edit.setPlaceholderText("Перейти до шляху… (Enter)")
+        self.path_edit.setClearButtonEnabled(True)
+        self.path_edit.setMinimumWidth(220)
+        self.path_edit.returnPressed.connect(lambda: self.load_remote_files(
+            self.path_edit.text().strip() or "/", sync_terminal=True))
+        self.btn_path_up = PushButton("⬆")
+        self.btn_path_up.setToolTip("На рівень вище")
+        self.btn_path_up.setFixedWidth(40)
+        self.btn_path_up.clicked.connect(lambda: self.load_remote_files(
+            posixpath.dirname(self.current_remote_dir.rstrip("/")) or "/", sync_terminal=True))
+
+        path_layout.addWidget(self.path_label, stretch=1)
+        path_layout.addWidget(self.path_edit, stretch=1)
+        path_layout.addWidget(self.btn_path_up)
+        path_layout.addWidget(self.btn_path_home)
+        path_layout.addWidget(self.btn_path_services)
+
+        files_layout.addLayout(path_layout)
+        # ----------------------------------
+
+        self.remote_tree = RemoteTreeWidget()
+        self.remote_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.remote_tree.setHeaderLabels(["Назва", "Розмір", "Права", "Дата зміни"])
+
+        self.remote_tree.setSortingEnabled(True)
+        self.remote_tree.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+
+        header = self.remote_tree.header()
+        header.setVisible(True)
+
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+
+        self.remote_tree.setColumnWidth(1, 110)
+        self.remote_tree.setColumnWidth(2, 80)
+        self.remote_tree.setColumnWidth(3, 140)
+
+        self.remote_tree.itemDoubleClicked.connect(self.on_remote_item_double_click)
+        self.remote_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.remote_tree.customContextMenuRequested.connect(self.show_context_menu)
+
+        self.fs_busy = QProgressBar()
+        self.fs_busy.setRange(0, 0)
+        self.fs_busy.setTextVisible(False)
+        self.fs_busy.setFixedHeight(3)
+        self.fs_busy.hide()
+        files_layout.addWidget(self.fs_busy)
+        self.hold_hint = BodyLabel("")
+        self.hold_hint.setStyleSheet("color:#4ade80;font-weight:600;")
+        self.hold_hint.hide()
+        files_layout.addWidget(self.hold_hint)
+        self.remote_tree.hold_state.connect(self._on_hold_hint)
+        self.remote_tree.itemSelectionChanged.connect(self._update_actions_state)
+        self.remote_tree.move_requested.connect(self.on_move_requested)
+        files_layout.addWidget(self.remote_tree)
+
+        actions_panel = CardWidget()
+        actions_layout = QVBoxLayout(actions_panel)
+        actions_layout.setContentsMargins(12, 12, 12, 12)
+        actions_layout.setSpacing(6)
+
+        def section(title):
+            lb = BodyLabel(title)
+            lb.setStyleSheet("color:#38bdf8; font-size:11px; font-weight:700; letter-spacing:1px; margin-top:4px;")
+            actions_layout.addWidget(lb)
+
+        def grid_of(buttons):
+            g = QGridLayout()
+            g.setSpacing(6)
+            for i, (btn, span) in enumerate(buttons):
+                r, c = divmod(i, 2)
+            row = col = 0
+            for btn, span in buttons:
+                if span == 2 and col == 1:
+                    row += 1
+                    col = 0
+                g.addWidget(btn, row, col, 1, span)
+                col += span
+                if col >= 2:
+                    row += 1
+                    col = 0
+            actions_layout.addLayout(g)
+
+        def mk(text, tip, slot, primary=False):
+            b = PrimaryPushButton(text) if primary else PushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            return b
+
+        # ---------------- ФАЙЛИ ----------------
+        section("ФАЙЛИ")
+        self.btn_upload = PushButton("⬆️ Завантажити ▾")
+        self.btn_upload.setToolTip("Завантажити файл або папку на сервер")
+        upload_menu = QMenu(self)
+        action_up_file = QAction("📄 Файл", self)
+        action_up_file.triggered.connect(lambda: self.upload_file())
+        action_up_dir = QAction("📁 Папку", self)
+        action_up_dir.triggered.connect(lambda: self.upload_folder())
+        upload_menu.addAction(action_up_file)
+        upload_menu.addAction(action_up_dir)
+        self.btn_upload.setMenu(upload_menu)
+        self.btn_download = mk("⬇️ Скачати", "Скачати вибраний файл або папку", self.download_file)
+        self.btn_new_file = mk("📄 Новий файл", "Створити порожній файл у поточній папці", self.ctx_create_file)
+        self.btn_new_dir = mk("📁 Нова папка", "Створити папку", self.ctx_create_dir)
+        self.btn_rename = mk("✏️ Перейменувати", "Перейменувати вибране (F2)", self.act_rename)
+        self.btn_chmod = mk("🔐 Права…", "Змінити права доступу (chmod)", self.act_chmod)
+        self.btn_copy_path = mk("📋 Копіювати шлях", "Скопіювати повний шлях у буфер обміну", self.act_copy_path)
+        self.btn_delete = mk("🗑️ Видалити", "Видалити вибране (Delete)", self.delete_remote_item)
+        self.btn_bookmarks = PushButton("⭐ Закладки ▾")
+        self.btn_bookmarks.setToolTip("Швидкі переходи до улюблених папок цього пристрою")
+        self.bookmarks_menu = QMenu(self)
+        self.bookmarks_menu.aboutToShow.connect(self._build_bookmarks_menu)
+        self.btn_bookmarks.setMenu(self.bookmarks_menu)
+        self.btn_search = mk("🔎 Пошук…", "Пошук файлів за назвою або тексту в файлах", self.act_search)
+        self.btn_refresh = mk("🔄 Оновити", "Перечитати вміст папки", lambda: self.load_remote_files(self.current_remote_dir))
+        self.btn_term_here = mk("💻 Термінал тут", "Перейти в термінал у цій папці", self.act_terminal_here)
+        grid_of([(self.btn_upload, 1), (self.btn_download, 1), (self.btn_new_file, 1), (self.btn_new_dir, 1),
+                 (self.btn_rename, 1), (self.btn_chmod, 1), (self.btn_copy_path, 1), (self.btn_delete, 1),
+                 (self.btn_bookmarks, 1), (self.btn_search, 1), (self.btn_refresh, 1), (self.btn_term_here, 1)])
+
+        # ---------------- ВИКОНАННЯ ----------------
+        section("ВИКОНАННЯ")
+        self.btn_run_sh = mk("🚀 Запустити .sh", "Виконати вибраний .sh скрипт із показом виводу", self.run_remote_sh, primary=True)
+        actions_layout.addWidget(self.btn_run_sh)
+
+        # ---------------- СИСТЕМА ----------------
+        section("СИСТЕМА")
+        self.btn_create_service = mk("⚙️ Створити сервіс", "Майстер створення systemd-сервісу з усіма параметрами",
+                                     self.create_systemd_service, primary=True)
+        actions_layout.addWidget(self.btn_create_service)
+        self.btn_gpio = mk("🔌 GPIO", "Стан пінів Raspberry Pi", self.open_gpio_tab)
+        self.btn_metrics = mk("📈 Метрики", "Графіки та живлення цього пристрою", self.act_metrics)
+        self.btn_services = mk("🧩 Сервіси", "Менеджер сервісів", lambda: self.tab_widget.setCurrentIndex(1))
+        self.btn_reload = mk("♻️ daemon-reload", "sudo systemctl daemon-reload", lambda: self.execute_macro_command("sudo systemctl daemon-reload"))
+        grid_of([(self.btn_gpio, 1), (self.btn_metrics, 1), (self.btn_services, 1), (self.btn_reload, 1)])
+
+        actions_layout.addStretch()
+
+        splitter.addWidget(files_widget)
+        actions_scroll = QScrollArea()
+        actions_scroll.setWidgetResizable(True)
+        actions_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        actions_scroll.setMinimumWidth(340)
+        actions_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        actions_scroll.setWidget(actions_panel)
+        splitter.addWidget(actions_scroll)
+        splitter.setSizes([860, 350])
+
+        return splitter
+
+    def _build_terminal_section(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+
+        macro_scroll = QScrollArea()
+        macro_scroll.setWidgetResizable(True)
+        macro_scroll.setFixedHeight(46)
+        macro_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        macro_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        macro_bar = CommandBar(self.execute_macro_command, actions={"gpio": self.open_gpio_tab},
+                               vars_cb=lambda: {"dir": shlex.quote(self.current_remote_dir)})
+        macro_scroll.setWidget(macro_bar)
+        layout.addWidget(macro_scroll)
+
+        # Термінал (справжній PTY-емулятор) + окрема вкладка "Журнал" для службових повідомлень програми
+        self.term_tabs = QTabWidget()
+        self.term_tabs.setDocumentMode(True)
+        self.terminal_view = TerminalView()
+        self.terminal_view.send_bytes.connect(self._on_term_keys)
+        self.terminal_view.resized.connect(self._on_term_resized)
+        self.term_tabs.addTab(self.terminal_view, "🖥️ Термінал")
+
+        self.console = TextEdit()
+        self.console.setReadOnly(True)
+        self.console.setFont(QFont("Consolas", 10))
+        self.console.setStyleSheet(TERMINAL_STYLE)
+        self.console.setAcceptRichText(False)
+        self.console.setLineWrapMode(TextEdit.LineWrapMode.WidgetWidth)
+        self.term_tabs.addTab(self.console, "📋 Журнал")
+        self.term_tabs.currentChanged.connect(self._on_term_tab_changed)
+        layout.addWidget(self.term_tabs, stretch=1)
+        self.ansi_console = AnsiConsole(self.console)
+
+        transfer_panel = QFrame()
+        transfer_layout = QVBoxLayout(transfer_panel)
+        transfer_layout.setContentsMargins(4, 2, 4, 2)
+        transfer_layout.setSpacing(3)
+
+        self.transfer_status = BodyLabel("")
+        self.transfer_status.hide()
+        self.transfer_progress = QProgressBar()
+        self.transfer_progress.setRange(0, 100)
+        self.transfer_progress.setValue(0)
+        self.transfer_progress.hide()
+        self.transfer_progress.setTextVisible(True)
+        self.transfer_speed_label = BodyLabel("")
+        self.transfer_speed_label.hide()
+
+        transfer_layout.addWidget(self.transfer_status)
+        transfer_layout.addWidget(self.transfer_progress)
+        transfer_layout.addWidget(self.transfer_speed_label)
+        layout.addWidget(transfer_panel)
+
+        return widget
+
+    def load_sessions_from_file(self):
+        try:
+            self.sessions = profiles_io.load_profiles(force=True)
+            self.update_session_combo()
+        except Exception as e:
+            self.log(f"[ПОМИЛКА] Помилка зчитування профілів: {e}")
+
+    def _reload_sessions_dict(self):
+        """Підтягує актуальні профілі (їх могла змінити інша вкладка або бічна панель)."""
+        try:
+            self.sessions = profiles_io.load_profiles()
+        except Exception:
+            pass
+
+    def reload_sessions(self):
+        self._reload_sessions_dict()
+        self.update_session_combo()
+
+    # ---------------------- профіль цієї вкладки ----------------------
+    def _form_data(self):
+        port = self.port_input.text().strip()
+        return {
+            "host": self.host_input.text().strip(),
+            "port": int(port) if port.isdigit() else 22,
+            "username": self.user_input.text().strip(),
+            "auth_type": "key" if self.radio_key.isChecked() else "password",
+            "password": self.pass_input.text() if not self.radio_key.isChecked() else "",
+            "key_path": self.key_path_input.text().strip(),
+        }
+
+    def _update_badge(self):
+        n = self._conn_profile_name
+        if n:
+            col = (self._conn_profile or {}).get("color") or "#38bdf8"
+            self.profile_badge.setText(f"🏷 <span style='color:{col};font-weight:700'>{n}</span>")
+            self.profile_badge.setStyleSheet("")
+        else:
+            self.profile_badge.setText("незбережене підключення")
+            self.profile_badge.setStyleSheet("color:#7d8590;")
+        self.btn_save_profile.setText("💾 Зберегти як новий…" if n else "💾 Зберегти як профіль…")
+
+    def _groups_and_names(self):
+        profs = profiles_io.load_profiles()
+        return sorted(set(profiles_io.all_groups(profs)) | set(settings.get("extra_groups") or []), key=str.lower), list(profs)
+
+    def save_as_profile(self):
+        base = dict(self._conn_profile or {})
+        base.update(self._form_data())
+        groups, names = self._groups_and_names()
+        dlg = ProfileEditorDialog(self, "", base, groups, names)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            name = dlg.result_name()
+            profiles_io.upsert(name, dlg.result_profile())
+            self._conn_profile_name = name
+            self._conn_profile = profiles_io.get_profile(name)
+            self._update_badge()
+            self.sessions_changed.emit()
+            self.log(f"[УСПІХ] Профіль «{name}» збережено")
+
+    def edit_current_profile(self):
+        name = self._conn_profile_name
+        if not name or not profiles_io.get_profile(name):
+            self.save_as_profile()
+            return
+        p = profiles_io.get_profile(name)
+        p.update(self._form_data())
+        groups, names = self._groups_and_names()
+        dlg = ProfileEditorDialog(self, name, p, groups, names)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            new = dlg.result_name()
+            prof = dlg.result_profile()
+            prof["last_used"] = p.get("last_used", 0)
+            profiles_io.upsert(new, prof, old_name=name)
+            self._conn_profile_name = new
+            self._conn_profile = profiles_io.get_profile(new)
+            self._apply_profile_to_form(self._conn_profile)
+            self._update_badge()
+            self.sessions_changed.emit()
+
+    def _apply_profile_to_form(self, p):
+        self.host_input.setText(p.get("host", ""))
+        self.port_input.setText(str(p.get("port", 22)))
+        self.user_input.setText(p.get("username", ""))
+        if p.get("auth_type") == "key":
+            self.radio_key.setChecked(True)
+            self.key_path_input.setText(p.get("key_path", ""))
+        else:
+            self.radio_pass.setChecked(True)
+            self.pass_input.setText(p.get("password", ""))
+
+    def connect_profile(self, name):
+        """Заповнити форму з профілю й одразу підключитись (бічна панель, Dashboard, Ctrl+K)."""
+        p = profiles_io.get_profile(name)
+        if not p:
+            self.log(f"[ПОМИЛКА] Профіль «{name}» не знайдено")
+            return
+        self._conn_profile_name = name
+        self._conn_profile = p
+        self._apply_profile_to_form(p)
+        self._update_badge()
+        QTimer.singleShot(0, self.connect_ssh)
+
+    def save_sessions_to_file(self):
+        try:
+            profiles_io.save_profiles(self.sessions)
+            self.sessions_changed.emit()
+        except Exception as e:
+            self.log(f"[ПОМИЛКА] Не вдалося зберегти профілі: {e}")
+
+    def update_session_combo(self):
+        """Перебудовує список профілів з урахуванням фільтра за групою
+        та тексту пошуку (за назвою / host / групою)."""
+        self._refresh_group_combos()
+
+        group_filter = self.group_filter_combo.currentText() if self.group_filter_combo.count() else "Усі групи"
+        query = self.session_search_input.text().strip().lower() if hasattr(self, "session_search_input") else ""
+
+        prev_selected = self.session_combo.currentText() if self.session_combo.count() else None
+
+        self.session_combo.blockSignals(True)
+        self.session_combo.clear()
+        self.session_combo.addItem("-- Нове підключення --")
+
+        for name, s in self.sessions.items():
+            group = (s.get("group") or NO_GROUP_LABEL).strip() or NO_GROUP_LABEL
+
+            if group_filter and group_filter != "Усі групи" and group != group_filter:
+                continue
+
+            if query:
+                haystack = f"{name} {s.get('host', '')} {group}".lower()
+                if query not in haystack:
+                    continue
+
+            label = f"{name}  [{group}]" if group != NO_GROUP_LABEL else name
+            self.session_combo.addItem(label, userData=name)
+
+        if prev_selected:
+            idx = self.session_combo.findData(prev_selected.split("  [")[0] if "  [" in prev_selected else prev_selected)
+            if idx < 0:
+                idx = self.session_combo.findText(prev_selected)
+            if idx >= 0:
+                self.session_combo.setCurrentIndex(idx)
+
+        self.session_combo.blockSignals(False)
+
+    def on_session_selected(self, index):
+        if index <= 0:
+            self.session_name_input.clear()
+            self.host_input.clear()
+            self.port_input.setText("22")
+            self.user_input.clear()
+            self.pass_input.clear()
+            self.key_path_input.clear()
+            idx0 = self.session_group_combo.findText(NO_GROUP_LABEL)
+            self.session_group_combo.setCurrentIndex(idx0 if idx0 >= 0 else 0)
+            return
+
+        name = self.session_combo.itemData(index) or self.session_combo.currentText()
+        s = self.sessions.get(name, {})
+
+        self.session_name_input.setText(name)
+        self.host_input.setText(s.get("host", ""))
+        self.port_input.setText(str(s.get("port", 22)))
+        self.user_input.setText(s.get("username", ""))
+
+        group = (s.get("group") or NO_GROUP_LABEL).strip() or NO_GROUP_LABEL
+        g_idx = self.session_group_combo.findText(group)
+        self.session_group_combo.setCurrentIndex(g_idx if g_idx >= 0 else 0)
+
+        if s.get("auth_type") == "key":
+            self.radio_key.setChecked(True)
+            self.key_path_input.setText(s.get("key_path", ""))
+        else:
+            self.radio_pass.setChecked(True)
+            self.pass_input.setText(s.get("password", ""))
+
+    def _parse_port(self):
+        raw = self.port_input.text().strip() or "22"
+        try:
+            port = int(raw)
+        except ValueError:
+            QMessageBox.warning(self, "Помилка", f"Некоректний порт: '{raw}'. Введіть число (напр. 22).")
+            return None
+
+        if not (1 <= port <= 65535):
+            QMessageBox.warning(self, "Помилка", f"Порт має бути в діапазоні 1-65535 (отримано {port}).")
+            return None
+
+        return port
+
+    def save_current_session(self):
+        name = self.session_name_input.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Увага", "Введіть назву профілю!")
+            return
+
+        port = self._parse_port()
+        if port is None:
+            return
+
+        group = self.session_group_combo.currentText().strip()
+        if group == NO_GROUP_LABEL:
+            group = ""
+
+        self._reload_sessions_dict()
+        self.sessions[name] = {
+            "host": self.host_input.text().strip(),
+            "port": port,
+            "username": self.user_input.text().strip(),
+            "auth_type": "key" if self.radio_key.isChecked() else "password",
+            "password": self.pass_input.text(),
+            "key_path": self.key_path_input.text().strip(),
+            "group": group,
+        }
+        self.save_sessions_to_file()
+        self.update_session_combo()
+        idx = self.session_combo.findData(name)
+        if idx >= 0:
+            self.session_combo.setCurrentIndex(idx)
+        QMessageBox.information(self, "Успіх", f"Профіль '{name}' збережено!")
+
+    def delete_current_session(self):
+        index = self.session_combo.currentIndex()
+        name = self.session_combo.itemData(index) or self.session_combo.currentText()
+        self._reload_sessions_dict()
+        if name in self.sessions:
+            del self.sessions[name]
+            self.save_sessions_to_file()
+            self.update_session_combo()
+            self.on_session_selected(0)
+
+    def toggle_auth_mode(self):
+        is_pass = self.radio_pass.isChecked()
+        self.pass_input.setVisible(is_pass)
+        self.key_path_input.setVisible(not is_pass)
+        self.btn_browse_key.setVisible(not is_pass)
+
+    def browse_key_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Оберіть SSH Ключ", "", "SSH Keys (*.pem *.id_rsa *);;All Files (*)"
+        )
+        if path:
+            self.key_path_input.setText(path)
+
+    def connect_ssh(self):
+        host = self.host_input.text().strip()
+        user = self.user_input.text().strip()
+
+        if not host or not user:
+            QMessageBox.warning(self, "Помилка", "Вкажіть Host та Username!")
+            return
+
+        port = self._parse_port()
+        if port is None:
+            return
+
+        auth_type = "key" if self.radio_key.isChecked() else "password"
+        key_path = self.key_path_input.text().strip()
+        password = self.pass_input.text()
+
+        # Профіль вважаємо чинним, лише якщо форму не змінили вручну.
+        prof = self._conn_profile
+        if prof and not (prof.get("host") == host and prof.get("username") == user and int(prof.get("port", 22)) == port):
+            self._conn_profile_name, self._conn_profile, prof = "", None, None
+            self._update_badge()
+        jump = profiles_io.resolve_jump(prof) if prof else None
+        if prof and prof.get("jump") and jump is None:
+            QMessageBox.warning(self, "Jump host", f"Проміжний профіль «{prof['jump']}» не знайдено.")
+            return
+        self.connection_credentials = {
+            "host": host, "port": port, "user": user,
+            "auth_type": auth_type, "password": password, "key_path": key_path, "jump": jump
+        }
+
+        if auth_type == "key" and not os.path.exists(key_path):
+            QMessageBox.warning(self, "Помилка", "Вказаного файла ключа не існує!")
+            return
+
+        status_dialog = ConnectionStatusDialog(self, host, port, user)
+        self.conn_thread = ConnectionThread(host, port, user, auth_type, password, key_path, jump=jump)
+
+        def on_success(ssh, sftp):
+            self.ssh_client = ssh
+            self.sftp_client = sftp
+            self.connected_user = user
+            status_dialog.set_success()
+            self.log(f"[СИСТЕМА] Успішно підключено до {user}@{host}:{port}")
+
+            self.conn_panel.hide()
+            self.active_info_label.setText(f"🟢 Connected to: {user}@{host}:{port}")
+            self.active_conn_panel.show()
+            self._connection_loss_handled = False
+            self._start_connection_monitor(host)
+            self._tab_title = self._conn_profile_name or f"{user}@{host}"
+            self.title_changed.emit(self._tab_title, "online")
+            if self._conn_profile_name:
+                self.profile_used.emit(self._conn_profile_name)
+
+            try:
+                home_dir = self.sftp_client.normalize(".")
+            except Exception:
+                home_dir = f"/home/{user}" if user != "root" else "/root"
+            start_dir = (prof or {}).get("start_dir", "")
+            if start_dir:
+                try:
+                    self.sftp_client.stat(start_dir)
+                    home_dir = start_dir
+                except Exception:
+                    self.log(f"[СИСТЕМА] Стартова папка «{start_dir}» недоступна — відкриваю домашню.")
+            self._post_cmd = (prof or {}).get("post_cmd", "")
+
+            self.initial_home_dir = home_dir
+            self.current_remote_dir = home_dir
+            self._dir_cache.clear()
+            self._start_fs_worker()
+            self.load_remote_files(self.current_remote_dir)
+            self._start_terminal_session(home_dir)
+            self.service_panel.on_connected()
+
+        def on_failed(error_msg):
+            status_dialog.set_error(error_msg)
+            self.log(f"[ПОМИЛКА] {error_msg}")
+
+        self.conn_thread.success.connect(on_success)
+        self.conn_thread.failed.connect(on_failed)
+        self.conn_thread.start()
+        status_dialog.exec()
+
+    # ------------------------------ ПОСТІЙНА ТЕРМІНАЛ-СЕСІЯ ------------------------------
+    def _start_terminal_session(self, initial_dir):
+        """Запускає ОДНУ постійну bash-сесію (invoke_shell) на весь час з'єднання.
+        Клавіші з вікна терміналу йдуть напряму в PTY, а вивід малює емулятор."""
+        self._stop_terminal_session()
+        self._terminal_cwd = None
+        self._terminal_busy = False
+        self._post_cmd_pending = bool(getattr(self, "_post_cmd", ""))
+        self.terminal_view.reset()
+
+        cols, rows = self.terminal_view.current_size()
+        self.terminal_thread = TerminalSessionThread(self.ssh_client, initial_dir, cols=cols, rows=rows)
+        self.terminal_thread.output_bytes.connect(self.terminal_view.feed)
+        self.terminal_thread.pwd_signal.connect(self._on_terminal_pwd_changed)
+        self.terminal_thread.connection_lost.connect(self.handle_connection_loss)
+        self.terminal_thread.finished_signal.connect(
+            lambda t=self.terminal_thread: self._on_terminal_finished(t))
+        self.terminal_thread.start()
+        self.terminal_view.setFocus()
+
+    def _on_term_keys(self, data: bytes):
+        t = self.terminal_thread
+        if t and t.isRunning():
+            if b"\r" in data:
+                self._terminal_busy = True       # користувач запустив команду
+            t.send_input(data)
+
+    def _on_term_resized(self, cols, rows):
+        t = self.terminal_thread
+        if t and t.isRunning():
+            t.resize(cols, rows)
+
+    def _on_term_tab_changed(self, idx):
+        if idx == 1:
+            self.term_tabs.setTabText(1, "📋 Журнал")
+        elif idx == 0:
+            self.terminal_view.setFocus()
+
+    def _on_terminal_finished(self, thread):
+        """Якщо bash завершився (напр. користувач ввів `exit`), а зв'язок живий — перезапускаємо сесію."""
+        if thread is not self.terminal_thread or self._connection_loss_handled or not self.ssh_client:
+            return
+        try:
+            tr = self.ssh_client.get_transport()
+            if tr and tr.is_active():
+                self.log("[СИСТЕМА] Сесію bash завершено — запускаю нову.")
+                QTimer.singleShot(300, lambda: self._start_terminal_session(self.current_remote_dir))
+        except Exception:
+            pass
+
+    def _stop_terminal_session(self):
+        if self.terminal_thread:
+            try:
+                self.terminal_thread.stop()
+                self.terminal_thread.wait(1500)
+            except Exception:
+                pass
+            self.terminal_thread = None
+
+    def _on_terminal_pwd_changed(self, new_pwd):
+        self._terminal_busy = False
+        if self._post_cmd_pending and new_pwd:        # перший промпт — виконуємо «команду після входу»
+            self._post_cmd_pending = False
+            cmd = self._post_cmd
+            QTimer.singleShot(150, lambda: self.terminal_send_line(cmd))
+        if new_pwd:
+            self._terminal_cwd = new_pwd
+        if new_pwd and new_pwd != self.current_remote_dir:
+            self.load_remote_files(new_pwd)
+
+    def _start_connection_monitor(self, host):
+        self._stop_connection_monitor()
+        self.connection_monitor = ConnectionMonitorThread(
+            self.ssh_client, host,
+            busy_check=lambda: any(t.isRunning() for t in list(self.transfer_threads)))
+        self.connection_monitor.ping_signal.connect(self._update_ping)
+        self.connection_monitor.state_signal.connect(self._on_link_state)
+        self.connection_monitor.connection_lost.connect(lambda msg: self.handle_connection_loss(msg, force=True))
+        self.connection_monitor.start()
+
+    def _stop_connection_monitor(self):
+        if self.connection_monitor:
+            try:
+                self.connection_monitor.stop()
+                self.connection_monitor.wait(1000)
+            except Exception:
+                pass
+            self.connection_monitor = None
+
+    def _update_ping(self, ms):
+        """Показуємо ЛЮБИЙ пінг (навіть > 1000 мс), без обрізання до 'timeout'."""
+        if ms is None or ms < 0:
+            self.ping_label.setText("Ping: —")
+            self.ping_label.setStyleSheet("color: #f87171; font-weight: 600;")
+            return
+        ms = int(ms)
+        self.ping_label.setText(f"Ping: {ms:,} ms".replace(",", " "))
+        if ms < 80:
+            color = "#4ade80"
+        elif ms < 250:
+            color = "#facc15"
+        elif ms < 1000:
+            color = "#fb923c"
+        else:
+            color = "#f87171"
+        self.ping_label.setStyleSheet(f"color: {color}; font-weight: 600;")
+
+    def _on_link_state(self, state):
+        """'ok' | 'unstable' — лоадер з'являється одразу, щойно зв'язок перестав відповідати,
+        не чекаючи, поки TCP остаточно впаде."""
+        if self._connection_loss_handled:
+            return
+        if state == "unstable":
+            self.connection_state_label.setText("⟳ ЗВ'ЯЗОК ВТРАЧЕНО — ОЧІКУЙТЕ…")
+            self.connection_state_label.setStyleSheet("color: #facc15; font-weight: 700;")
+            self.connection_loader.show()
+            self.active_info_label.setStyleSheet("color: #facc15;")
+        else:
+            self.connection_state_label.setText("● ONLINE")
+            self.connection_state_label.setStyleSheet("color: #4ade80; font-weight: 700;")
+            self.connection_loader.hide()
+            self.active_info_label.setStyleSheet("color: #4ade80;")
+
+    def handle_connection_loss(self, message, force=False):
+        if self._connection_loss_handled:
+            return
+        # Захист від ХИБНИХ тривог: якщо SSH-транспорт живий, а сигнал прийшов не від
+        # монітора (напр. закрився shell, помилка файлу) — це не втрата зв'язку.
+        try:
+            tr = self.ssh_client.get_transport() if self.ssh_client else None
+            if not force and tr is not None and tr.is_active():
+                self.log(f"[СИСТЕМА] Ігнорую хибний сигнал обриву (зв'язок живий): {message}")
+                return
+        except Exception:
+            pass
+        self._connection_loss_handled = True
+        self.title_changed.emit(self._tab_title, "lost")
+
+        self.log(f"[⚠️ CONNECTION LOST] {message}")
+        self.connection_state_label.setText("⟳ CONNECTION LOST — WAITING…")
+        self.connection_state_label.setStyleSheet("color: #facc15; font-weight: 700;")
+        self.connection_loader.show()
+        self.active_info_label.setStyleSheet("color: #facc15;")
+        self.btn_disconnect.setEnabled(False)
+
+        self._stop_connection_monitor()
+        self._stop_terminal_session()
+        self._stop_fs_worker()
+        self.service_panel.stop_stream()
+
+        if self.reconnect_timer is None:
+            self.reconnect_timer = QTimer(self)
+            self.reconnect_timer.setInterval(3000)
+            self.reconnect_timer.timeout.connect(self._try_reconnect)
+        self.reconnect_timer.start()
+        self._try_reconnect()
+
+    def _try_reconnect(self):
+        if self.reconnect_in_progress or not self.connection_credentials:
+            return
+        self.reconnect_in_progress = True
+        c = self.connection_credentials
+        self.log("[СИСТЕМА] Спроба відновити SSH-з'єднання…")
+
+        thread = ConnectionThread(
+            c["host"], c["port"], c["user"], c["auth_type"],
+            c["password"], c["key_path"], jump=c.get("jump")
+        )
+        self.reconnect_thread = thread
+
+        def success(ssh, sftp):
+            if self.reconnect_timer:
+                self.reconnect_timer.stop()
+            self.reconnect_in_progress = False
+
+            # Закриваємо "мертвий" попередній клієнт, якщо він ще існує.
+            try:
+                if self.sftp_client:
+                    self.sftp_client.close()
+            except Exception:
+                pass
+            try:
+                if self.ssh_client:
+                    self.ssh_client.close()
+            except Exception:
+                pass
+
+            self.ssh_client = ssh
+            self.sftp_client = sftp
+            self.connected_user = c["user"]
+            self._connection_loss_handled = False
+
+            self.active_info_label.setText(
+                f"🟢 Connected to: {c['user']}@{c['host']}:{c['port']}"
+            )
+            self.active_info_label.setStyleSheet("color: #4ade80;")
+            self.connection_state_label.setText("● ONLINE")
+            self.connection_state_label.setStyleSheet("color: #4ade80; font-weight: 700;")
+            self.connection_loader.hide()
+            self.btn_disconnect.setEnabled(True)
+
+            try:
+                self.initial_home_dir = self.sftp_client.normalize(".")
+                self.current_remote_dir = self.initial_home_dir
+            except Exception:
+                pass
+
+            self._start_connection_monitor(c["host"])
+            self.title_changed.emit(self._tab_title, "online")
+            self._start_fs_worker()
+            self.load_remote_files(self.current_remote_dir)
+            self._start_terminal_session(self.current_remote_dir)
+            self.service_panel.on_reconnected()
+            self.log("[СИСТЕМА] SSH-з'єднання відновлено.")
+
+        def failed(error):
+            self.reconnect_in_progress = False
+            self.log(f"[RECONNECT] Не вдалося: {error}. Наступна спроба через 3 с.")
+
+        thread.success.connect(success)
+        thread.failed.connect(failed)
+        thread.start()
+
+    def closeEvent(self, event):
+        self.shutdown()
+        event.accept()
+
+    def shutdown(self):
+        try:
+            self.service_panel.shutdown()
+            self.gpio_panel.shutdown()
+        except Exception:
+            pass
+        self._stop_fs_worker()
+        self._stop_connection_monitor()
+        if self.reconnect_timer:
+            self.reconnect_timer.stop()
+        self._stop_terminal_session()
+        for t in list(self.transfer_threads):
+            try:
+                t.stop()
+            except Exception:
+                pass
+            try:
+                t.wait(1000)
+            except Exception:
+                pass
+        self.disconnect_ssh()
+
+    def disconnect_ssh(self):
+        self._stop_connection_monitor()
+        if self.reconnect_timer:
+            self.reconnect_timer.stop()
+            self.reconnect_timer = None
+        self.reconnect_in_progress = False
+        self._stop_terminal_session()
+        self._stop_fs_worker()
+        self._dir_cache.clear()
+
+        if self.sftp_client:
+            try:
+                self.sftp_client.close()
+            except Exception:
+                pass
+            self.sftp_client = None
+
+        if self.ssh_client:
+            try:
+                self.ssh_client.close()
+            except Exception:
+                pass
+            self.ssh_client = None
+
+        self.connected_user = None
+        self.remote_tree.clear()
+        self.path_label.setText("📂 Remote Path: /")
+        self.log("[СИСТЕМА] Відключено від сервера.")
+
+        self.active_conn_panel.hide()
+        self.conn_panel.show()
+        self._tab_title = "Нове підключення"
+        self._sudo_pw_cache = None
+        self.service_panel.on_disconnected()
+        self.gpio_panel.on_disconnected()
+        self.title_changed.emit(self._tab_title, "idle")
+
+
+    def _sync_terminal_cd(self, path):
+        """UI -> консоль: після переходу по вкладці файлів виконуємо `cd` у bash-сесії."""
+        t = self.terminal_thread
+        if not t or not t.isRunning() or path == self._terminal_cwd:
+            return
+        if self._terminal_busy or self.terminal_view.screen.alt_active:
+            self.log("[СИСТЕМА] Термінал зараз виконує команду — `cd` не виконано (перервіть її Ctrl+C).")
+            return
+        self._terminal_busy = True
+        # Ctrl+U очищає недодруковане в рядку, щоб `cd` не склеївся з чужим текстом
+        t.send_input("\x15cd -- " + shlex.quote(path) + "\r")
+
+    def open_editor(self, remote_path):
+        if not self.sftp_client:
+            return
+        if remote_path.startswith(("/proc/", "/sys/", "/dev/")):
+            QMessageBox.warning(self, "Увага", "Редагування системних псевдо-файлів заборонено.")
+            return
+        editor = NanoEditorDialog(self, self.sftp_client, remote_path,
+                                  sudo_runner=self.run_sudo_command, ssh_client=self.ssh_client)
+        editor.exec()
+        return getattr(editor, "saved", False)
+
+    # ---------------------- фонове читання каталогів ----------------------
+    def _start_fs_worker(self):
+        self._stop_fs_worker()
+        if not self.ssh_client:
+            return
+        self._fs = FsWorker(self.ssh_client)
+        self._fs.listed.connect(self._on_listed)
+        self._fs.op_done.connect(self._on_fs_done)
+        self._fs.busy_changed.connect(self._on_fs_busy)
+        self._fs.problem.connect(lambda msg: self.handle_connection_loss(msg))
+        self._fs.start()
+
+    def _stop_fs_worker(self):
+        if self._fs:
+            try:
+                self._fs.stop()
+                self._fs.wait(1500)
+            except Exception:
+                pass
+            self._fs = None
+        self._fs_cbs.clear()
+        self.fs_busy.hide()
+
+    def _on_fs_busy(self, n):
+        self.fs_busy.setVisible(n > 0)
+
+    def fs_submit(self, fn, on_ok=None, on_err=None):
+        """Виконати fn(sftp, ssh) у фоновому потоці; результат — у головному потоці через on_ok/on_err."""
+        if not self._fs:
+            if on_err:
+                on_err("Немає активного SSH-з'єднання")
+            return
+        self._fs_token += 1
+        self._fs_cbs[self._fs_token] = (on_ok, on_err)
+        self._fs.submit(self._fs_token, fn)
+
+    def _on_fs_done(self, token, ok, result, err):
+        on_ok, on_err = self._fs_cbs.pop(token, (None, None))
+        try:
+            if ok and on_ok:
+                on_ok(result)
+            elif not ok and on_err:
+                on_err(err)
+            elif not ok:
+                self.log(f"[ПОМИЛКА] {err}")
+        except Exception as e:
+            self.log(f"[ПОМИЛКА] {e}")
+
+    def sudo_async(self, cmd, done):
+        """sudo-команда у фоні (пароль — з профілю/кешу/діалогу). done(code, output)."""
+        pw = self._get_sudo_password()
+        if pw is None:
+            return False
+        t = CmdThread(self.ssh_client, cmd, tag="sudo", sudo_password=pw, timeout=600)
+        self._sudo_threads.append(t)
+
+        def finished(code, out, tag, th=t):
+            if th in self._sudo_threads:
+                self._sudo_threads.remove(th)
+            low = out.lower()
+            if "incorrect password" in low or "sorry, try again" in low:
+                self._sudo_pw_cache = None
+            done(code, out)
+        t.done.connect(finished)
+        t.start()
+        return True
+
+    def load_remote_files(self, path, sync_terminal=False):
+        if not self._fs:
+            return
+
+        if sync_terminal:
+            self._sync_terminal_cd(path)
+
+        self._list_gen += 1
+        self._list_path = path
+        cached = self._dir_cache.get(path)
+        if cached:
+            self._render_listing(path, cached[1])          # миттєво показуємо кеш, свіжі дані прийдуть у фоні
+        else:
+            self.path_label.setText(f"📂 ⏳ {path}")
+        self._fs.list(self._list_gen, path)
+
+    def _on_listed(self, gen, path, entries, err):
+        if gen != self._list_gen:
+            return                                         # застаріла відповідь (користувач уже пішов далі)
+        if entries is None:
+            self.path_label.setText(f"📂 Remote Path: {self.current_remote_dir}")
+            self.log(f"[ПОМИЛКА читання папки] {path}: {err}")
+            if "ermission" in (err or ""):
+                QMessageBox.warning(self, "Немає доступу", f"Не вдалося відкрити «{path}»:\n{err}")
+            return
+        self._dir_cache[path] = (time.time(), entries)
+        if len(self._dir_cache) > 60:
+            self._dir_cache.pop(next(iter(self._dir_cache)))
+        self._render_listing(path, entries)
+
+    @staticmethod
+    def _fmt_size(size):
+        if size < 1024:
+            return f"{size} B"
+        if size < 1024 * 1024:
+            return f"{size / 1024:.1f} KB"
+        if size < 1024 ** 3:
+            return f"{size / (1024 * 1024):.1f} MB"
+        return f"{size / (1024 ** 3):.1f} GB"
+
+    def _render_listing(self, path, entries):
+        tree = self.remote_tree
+        same_dir = (path == self.current_remote_dir)
+        selected = {i.data(1, Qt.ItemDataRole.UserRole) for i in tree.selectedItems()} if same_dir else set()
+        scroll = tree.verticalScrollBar().value() if same_dir else 0
+        hdr = tree.header()
+        sort_col, sort_order = hdr.sortIndicatorSection(), hdr.sortIndicatorOrder()
+
+        tree.setUpdatesEnabled(False)
+        tree.setSortingEnabled(False)
+        tree.clear()
+        self.current_remote_dir = path
+        self.path_label.setText(f"📂 Remote Path: {path}")
+        if hasattr(self, "path_edit") and not self.path_edit.hasFocus():
+            self.path_edit.setText(path)
+
+        items = []
+        if path != "/":
+            up = QTreeWidgetItem(["📁 .. (нагору ⬆)", "", "", ""])
+            up.setData(0, Qt.ItemDataRole.UserRole, "DIR")
+            up.setData(1, Qt.ItemDataRole.UserRole, "..")
+            items.append(up)
+
+        for e in entries:
+            is_dir = e["is_dir"]
+            icon = ("🔗📁 " if e["is_link"] else "📁 ") if is_dir else ("🔗 " if e["is_link"] else "📄 ")
+            size_str = "<DIR>" if is_dir else self._fmt_size(e["size"])
+            mtime = datetime.fromtimestamp(e["mtime"]).strftime('%Y-%m-%d %H:%M:%S') if e["mtime"] else ""
+            item = QTreeWidgetItem([f"{icon}{e['name']}", size_str, e["perm"], mtime])
+            item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            item.setTextAlignment(2, Qt.AlignmentFlag.AlignCenter)
+            item.setTextAlignment(3, Qt.AlignmentFlag.AlignCenter)
+            item.setData(0, Qt.ItemDataRole.UserRole, "DIR" if is_dir else "FILE")
+            item.setData(1, Qt.ItemDataRole.UserRole, e["name"])
+            if e["is_link"] and e["target"]:
+                item.setToolTip(0, f"Символічне посилання → {e['target']}")
+            items.append(item)
+        tree.addTopLevelItems(items)
+        tree.setSortingEnabled(True)
+        tree.sortByColumn(sort_col, sort_order)
+        for it in items:
+            if it.data(1, Qt.ItemDataRole.UserRole) in selected:
+                it.setSelected(True)
+        tree.verticalScrollBar().setValue(scroll)
+        tree.setUpdatesEnabled(True)
+        self._update_actions_state()
+        if getattr(self, "_reveal_name", None):
+            self._select_reveal()
+
+    def _update_actions_state(self):
+        sel = [i for i in self.remote_tree.selectedItems() if i.data(1, Qt.ItemDataRole.UserRole) != ".."]
+        has = bool(sel) and self._fs is not None
+        one = len(sel) == 1 and self._fs is not None
+        for b in (self.btn_download, self.btn_delete):
+            b.setEnabled(has)
+        for b in (self.btn_rename, self.btn_chmod, self.btn_copy_path):
+            b.setEnabled(one)
+
+    # ----------------------- нові дії панелі «Швидкі дії» -----------------------
+    def _sel_one(self):
+        sel = [i for i in self.remote_tree.selectedItems() if i.data(1, Qt.ItemDataRole.UserRole) != ".."]
+        if len(sel) != 1:
+            return None
+        return sel[0].data(1, Qt.ItemDataRole.UserRole), sel[0].data(0, Qt.ItemDataRole.UserRole), sel[0].text(2)
+
+    def act_rename(self):
+        s = self._sel_one()
+        if s:
+            self.ctx_rename(s[0])
+
+    def act_copy_path(self):
+        s = self._sel_one()
+        if s:
+            self.ctx_copy_path(s[0])
+
+    def act_chmod(self):
+        s = self._sel_one()
+        if s:
+            self.ctx_chmod(s[0], s[1] == "DIR", s[2] or "0644")
+
+    def ctx_chmod(self, name, is_dir=False, perm="0644"):
+        path = self.remote_join(self.current_remote_dir, name)
+        if not self._guard_remote_path(path, "змінити права для"):
+            return
+        dlg = ChmodDialog(self, name, perm, is_dir)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.mode():
+            return
+        mode, recursive = dlg.mode(), dlg.recursive.isChecked() and is_dir
+
+        def work(sftp, ssh):
+            if recursive:
+                i, o, e = ssh.exec_command(f"chmod -R {mode} {shlex.quote(path)}")
+                err = e.read().decode("utf-8", errors="replace").strip()
+                if o.channel.recv_exit_status() != 0:
+                    raise RuntimeError(err or "chmod завершився з помилкою")
+            else:
+                sftp.chmod(path, int(mode, 8))
+
+        def err(e):
+            if ("ermission" in e or "not permitted" in e) and QMessageBox.question(
+                    self, "Немає прав", "Недостатньо прав змінити права. Спробувати через sudo?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+                cmd = f"chmod {'-R ' if recursive else ''}{mode} {shlex.quote(path)}"
+                self.sudo_async(cmd, lambda c, o: (self.load_remote_files(self.current_remote_dir),
+                                                   None if c == 0 else self.log(f"[ПОМИЛКА] {o.strip()}")))
+            else:
+                QMessageBox.critical(self, "Помилка", e)
+        self.fs_submit(work, on_ok=lambda _: (self.log(f"[УСПІХ] Права {name}: {mode}"),
+                                              self.load_remote_files(self.current_remote_dir)), on_err=err)
+
+    def act_search(self):
+        if not self.ssh_client:
+            return
+        FileSearchDialog(self).exec()
+
+    def reveal_path(self, path):
+        """Перейти до папки файлу й виділити його."""
+        self._reveal_name = posixpath.basename(path.rstrip("/"))
+        parent = posixpath.dirname(path.rstrip("/")) or "/"
+        self.tab_widget.setCurrentIndex(0)
+        if parent == self.current_remote_dir:
+            self._select_reveal()
+        else:
+            self.load_remote_files(parent, sync_terminal=True)
+
+    def _select_reveal(self):
+        name = getattr(self, "_reveal_name", None)
+        if not name:
+            return
+        self._reveal_name = None
+        for i in range(self.remote_tree.topLevelItemCount()):
+            it = self.remote_tree.topLevelItem(i)
+            if it.data(1, Qt.ItemDataRole.UserRole) == name:
+                self.remote_tree.clearSelection()
+                it.setSelected(True)
+                self.remote_tree.scrollToItem(it)
+                break
+
+    def act_terminal_here(self):
+        if self._terminal_cwd and self._terminal_cwd != self.current_remote_dir and not self._terminal_busy:
+            self._sync_terminal_cd(self.current_remote_dir)
+        self.term_tabs.setCurrentWidget(self.terminal_view)
+        self.terminal_view.setFocus()
+
+    def act_metrics(self):
+        name = self._conn_profile_name
+        if not name:
+            QMessageBox.information(self, "Метрики", "Збережіть підключення як профіль («💾 Зберегти як профіль…»), "
+                                                     "щоб збирати й дивитись метрики пристрою.")
+            return
+        self.show_metrics_requested.emit(name)
+
+    # ------------------------------ закладки ------------------------------
+    def _bookmark_key(self):
+        return self._conn_profile_name or f"{self.user_input.text().strip()}@{self.host_input.text().strip()}"
+
+    def _build_bookmarks_menu(self):
+        menu = self.bookmarks_menu
+        menu.clear()
+        key = self._bookmark_key()
+        marks = list((settings.get("bookmarks") or {}).get(key, []))
+        cur = self.current_remote_dir
+        a_add = QAction(f"➕ Додати поточну папку ({cur})", menu)
+        a_add.setEnabled(cur not in marks)
+        a_add.triggered.connect(lambda: self._add_bookmark(cur))
+        menu.addAction(a_add)
+        if marks:
+            menu.addSeparator()
+        for p in marks:
+            a = QAction("📁 " + p, menu)
+            a.triggered.connect(lambda _=False, path=p: self.load_remote_files(path, sync_terminal=True))
+            menu.addAction(a)
+        if marks:
+            menu.addSeparator()
+            rm = menu.addMenu("🗑 Видалити закладку")
+            for p in marks:
+                ra = QAction(p, rm)
+                ra.triggered.connect(lambda _=False, path=p: self._remove_bookmark(path))
+                rm.addAction(ra)
+
+    def _add_bookmark(self, path):
+        data = dict(settings.get("bookmarks") or {})
+        key = self._bookmark_key()
+        data[key] = list(data.get(key, [])) + [path]
+        settings.put(bookmarks=data)
+        self.log(f"[УСПІХ] Закладку додано: {path}")
+
+    def _remove_bookmark(self, path):
+        data = dict(settings.get("bookmarks") or {})
+        key = self._bookmark_key()
+        data[key] = [p for p in data.get(key, []) if p != path]
+        settings.put(bookmarks=data)
+
+    def on_remote_item_double_click(self, item, column):
+        file_type = item.data(0, Qt.ItemDataRole.UserRole)
+        raw_name = item.data(1, Qt.ItemDataRole.UserRole)
+
+        if raw_name == "..":
+            new_path = posixpath.dirname(self.current_remote_dir.rstrip('/'))
+            self.load_remote_files(new_path if new_path else "/", sync_terminal=True)
+        elif file_type == "DIR":
+            new_path = self.remote_join(self.current_remote_dir, raw_name)
+            self.load_remote_files(new_path, sync_terminal=True)
+        elif file_type == "FILE":
+            remote_file_path = self.remote_join(self.current_remote_dir, raw_name)
+            self.open_editor(remote_file_path)
+
+    # ------------------ КОНТЕКСТНЕ МЕНЮ ТА SUDO NANO ------------------
+    def show_context_menu(self, position):
+        if not self.sftp_client:
+            return
+
+        item = self.remote_tree.itemAt(position)
+        menu = QMenu(self)
+
+        action_new_file = QAction("📄 Новий файл", self)
+        action_new_dir = QAction("📁 Нова папка", self)
+        action_new_file.triggered.connect(self.ctx_create_file)
+        action_new_dir.triggered.connect(self.ctx_create_dir)
+
+        menu.addAction(action_new_file)
+        menu.addAction(action_new_dir)
+
+        if item:
+            raw_name = item.data(1, Qt.ItemDataRole.UserRole)
+            file_type = item.data(0, Qt.ItemDataRole.UserRole)
+
+            if raw_name != "..":
+                menu.addSeparator()
+
+                if file_type == "DIR":
+                    action_dl_dir = QAction("⬇️ Скачати папку", self)
+                    action_dl_dir.triggered.connect(lambda: self.download_folder(raw_name))
+                    menu.addAction(action_dl_dir)
+                    menu.addSeparator()
+
+                if file_type == "FILE":
+                    action_dl_file = QAction("⬇️ Скачати файл", self)
+                    action_dl_file.triggered.connect(self.download_file)
+                    menu.addAction(action_dl_file)
+                    action_edit = QAction("📝 Редагувати (nano-редактор, запис через sudo при потребі)", self)
+                    action_edit.triggered.connect(lambda: self.open_file_sudo_nano(raw_name))
+                    menu.addAction(action_edit)
+                    action_sudo_nano = QAction("⌨️ Відкрити в терміналі: sudo nano", self)
+                    action_sudo_nano.triggered.connect(lambda: self.open_interactive_terminal(
+                        "sudo nano " + shlex.quote(self.remote_join(self.current_remote_dir, raw_name))))
+                    menu.addAction(action_sudo_nano)
+                    menu.addSeparator()
+
+                action_rename = QAction("✏️ Перейменувати", self)
+                action_copy_path = QAction("📋 Скопіювати шлях", self)
+                action_delete = QAction("🗑️ Видалити", self)
+
+                action_rename.triggered.connect(lambda: self.ctx_rename(raw_name))
+                action_copy_path.triggered.connect(lambda: self.ctx_copy_path(raw_name))
+                action_delete.triggered.connect(self.delete_remote_item)
+
+                menu.addAction(action_rename)
+                menu.addAction(action_copy_path)
+                action_chmod = QAction("🔐 Права доступу…", self)
+                action_chmod.triggered.connect(lambda: self.ctx_chmod(raw_name, file_type == "DIR", item.text(2) or "0644"))
+                menu.addAction(action_chmod)
+                menu.addAction(action_delete)
+
+        menu.exec(self.remote_tree.viewport().mapToGlobal(position))
+
+    def open_file_sudo_nano(self, filename):
+        if not self.sftp_client:
+            QMessageBox.warning(self, "Увага", "Спочатку підключіться до сервера!")
+            return
+
+        remote_path = self.remote_join(self.current_remote_dir, filename)
+
+        try:
+            self.open_editor(remote_path)
+            self.load_remote_files(self.current_remote_dir)
+        except Exception as e:
+            QMessageBox.critical(self, "Помилка", f"Не вдалося відкрити файл: {e}")
+
+    def ctx_create_file(self):
+        name, ok = QInputDialog.getText(self, "Новий файл", "Назва файлу:")
+        if not (ok and name.strip()):
+            return
+        path = self.remote_join(self.current_remote_dir, name.strip())
+        if not self._guard_remote_path(path, "створити файл за шляхом"):
+            return
+
+        def work(sftp, ssh):
+            sftp.open(path, "w").close()
+            sftp.chmod(path, 0o644)
+
+        def err(_e):
+            # Немає прав на запис у каталог (напр. /etc/systemd/system) — створюємо через sudo.
+            q = shlex.quote(path)
+            self.sudo_async(f"sh -c {shlex.quote('touch ' + q + ' && chmod 644 ' + q)}",
+                            lambda c, o: (self.load_remote_files(self.current_remote_dir),
+                                          None if c == 0 else QMessageBox.critical(self, "Помилка", o.strip())))
+        self.fs_submit(work, on_ok=lambda _: self.load_remote_files(self.current_remote_dir), on_err=err)
+
+    def ctx_create_dir(self):
+        name, ok = QInputDialog.getText(self, "Нова папка", "Назва папки:")
+        if not (ok and name.strip()):
+            return
+        path = self.remote_join(self.current_remote_dir, name.strip())
+        if not self._guard_remote_path(path, "створити папку за шляхом"):
+            return
+
+        def work(sftp, ssh):
+            sftp.mkdir(path)
+            sftp.chmod(path, 0o755)
+
+        def err(e):
+            if "ermission" in e and QMessageBox.question(
+                    self, "Немає прав", "Недостатньо прав створити папку тут. Спробувати через sudo?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+                self.sudo_async(f"mkdir -p {shlex.quote(path)}",
+                                lambda c, o: (self.load_remote_files(self.current_remote_dir),
+                                              None if c == 0 else self.log(f"[ПОМИЛКА] {o.strip()}")))
+            else:
+                QMessageBox.critical(self, "Помилка", e)
+        self.fs_submit(work, on_ok=lambda _: self.load_remote_files(self.current_remote_dir), on_err=err)
+
+    def ctx_rename(self, old_name):
+        new_name, ok = QInputDialog.getText(self, "Перейменування", "Нова назва:", text=old_name)
+        if not (ok and new_name.strip() and new_name != old_name):
+            return
+        old_path = self.remote_join(self.current_remote_dir, old_name)
+        new_path = self.remote_join(self.current_remote_dir, new_name.strip())
+        if not self._guard_remote_path(old_path, "перейменувати") or not self._guard_remote_path(new_path, "перейменувати у"):
+            return
+        self.fs_submit(lambda sftp, ssh: sftp.rename(old_path, new_path),
+                       on_ok=lambda _: self.load_remote_files(self.current_remote_dir),
+                       on_err=lambda e: QMessageBox.critical(self, "Помилка", e))
+
+    def ctx_copy_path(self, name):
+        path = self.remote_join(self.current_remote_dir, name)
+        QApplication.clipboard().setText(path)
+        self.log(f"[СИСТЕМА] Скопійовано: {path}")
+
+    def terminal_send_line(self, cmd):
+        """Виконати команду в терміналі так, ніби її надруковано (швидкі команди, меню)."""
+        if not self.ssh_client or not self.terminal_thread or not self.terminal_thread.isRunning():
+            self.log("[ПОМИЛКА] Немає активної SSH-сесії. Спочатку підключіться до сервера!")
+            return
+        self.term_tabs.setCurrentWidget(self.terminal_view)
+        self._terminal_busy = True
+        self.terminal_thread.send_input("\x15" + cmd + "\r")
+        self.terminal_view.setFocus()
+
+    def execute_macro_command(self, cmd):
+        self.terminal_send_line(cmd)
+
+    def open_interactive_terminal(self, command):
+        """nano / sudo nano / vim / htop ... тепер працюють просто в головному терміналі."""
+        self.terminal_send_line(command)
+
+    def send_terminal_interrupt(self):
+        if self.terminal_thread and self.terminal_thread.isRunning():
+            self.terminal_thread.interrupt()
+
+    def clear_console(self):
+        self.terminal_view.clear_scrollback()
+
+    def _get_sudo_password(self):
+        """Пароль для sudo: з профілю, з кешу сесії або через діалог (None — скасовано)."""
+        pw = self.pass_input.text()
+        if pw:
+            return pw
+        if self._sudo_pw_cache:
+            return self._sudo_pw_cache
+        dialog = SudoPasswordDialog(self, "[sudo] password for user:", self.connected_user or "")
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        self._sudo_pw_cache = dialog.password()
+        return self._sudo_pw_cache
+
+    def run_sudo_command(self, cmd):
+        """
+        Синхронна sudo-операція для службових функцій.
+        Якщо пароль не заданий у профілі — показуємо нормальний діалог.
+        """
+        if not self.ssh_client:
+            raise ConnectionError("SSH connection is not active")
+
+        sudo_pass = self._get_sudo_password()
+        if sudo_pass is None:
+            raise RuntimeError("Введення sudo-пароля скасовано")
+
+        full_cmd = f"printf '%s\\n' {shlex.quote(sudo_pass)} | sudo -S -p '' {cmd}"
+        stdin, stdout, stderr = self.ssh_client.exec_command(full_cmd, get_pty=True)
+        exit_code = stdout.channel.recv_exit_status()
+        out = stdout.read().decode('utf-8', errors='replace').strip()
+        err = stderr.read().decode('utf-8', errors='replace').strip()
+        return exit_code, out, err
+
+    def grant_remote_permissions(self, remote_dir):
+        if not self._guard_remote_path(remote_dir, "рекурсивно змінити права для"):
+            return False
+
+        user = self.connected_user
+        if not user:
+            QMessageBox.critical(
+                self, "Помилка безпеки",
+                "Не вдалося визначити користувача активного SSH-з'єднання. "
+                "Зміну власника скасовано, щоб не призначити його помилково."
+            )
+            return False
+
+        reply = QMessageBox.question(
+            self,
+            "Permission Denied",
+            f"Немає прав на запис у: {remote_dir}\n\n"
+            f"Буде виконано (тільки в межах цієї папки, без переходу на інші змонтовані диски):\n"
+            f"  • власник → {user}:{user}\n"
+            f"  • папки → 755, файли → 644 (окрім .sh/.py/.exe/.bat → 755)\n\n"
+            f"Продовжити через sudo?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return False
+
+        q_user = shlex.quote(user)
+        q_dir = shlex.quote(remote_dir)
+
+        chown_cmd = f"find {q_dir} -xdev -exec chown {q_user}:{q_user} {{}} +"
+        chmod_dirs_cmd = f"find {q_dir} -xdev -type d -exec chmod 755 {{}} +"
+        chmod_scripts_cmd = (
+            f"find {q_dir} -xdev -type f "
+            f"\\( -name '*.sh' -o -name '*.py' -o -name '*.exe' -o -name '*.bat' \\) "
+            f"-exec chmod 755 {{}} +"
+        )
+        chmod_other_files_cmd = (
+            f"find {q_dir} -xdev -type f "
+            f"! \\( -name '*.sh' -o -name '*.py' -o -name '*.exe' -o -name '*.bat' \\) "
+            f"-exec chmod 644 {{}} +"
+        )
+
+        full_cmd = f"{chown_cmd} && {chmod_dirs_cmd} && {chmod_scripts_cmd} && {chmod_other_files_cmd}"
+        code, out, err = self.run_sudo_command(full_cmd)
+        if code == 0:
+            self.log(f"[СИСТЕМА] Права успішно надано на {remote_dir}")
+            return True
+
+        QMessageBox.critical(self, "Помилка", err)
+        return False
+
+    def create_systemd_service(self):
+        if not self.ssh_client:
+            QMessageBox.warning(self, "Увага", "Спочатку підключіться до сервера!")
+            return
+        from .service_wizard import ServiceWizardDialog
+        dlg = ServiceWizardDialog(self, self.current_remote_dir, self.user_input.text().strip())
+        if dlg.exec() != ServiceWizardDialog.DialogCode.Accepted:
+            return
+        self.service_panel.install_unit(dlg.get_result())
+
+    def _show_transfer(self, title):
+        self.transfer_status.setText(title)
+        self.transfer_status.show()
+        self.transfer_progress.setValue(0)
+        self.transfer_progress.show()
+        self.transfer_speed_label.setText("Підготовка…")
+        self.transfer_speed_label.show()
+
+    def _finish_transfer(self, thread, success, message):
+        if thread in self.transfer_threads:
+            self.transfer_threads.remove(thread)
+        self.transfer_status.setText(message)
+        self.transfer_progress.setValue(100 if success else self.transfer_progress.value())
+        self.transfer_speed_label.setText("Готово" if success else "Передачу перервано")
+        QTimer.singleShot(2500, self._hide_transfer)
+        if success:
+            self.load_remote_files(self.current_remote_dir)
+        try:
+            thread.deleteLater()
+        except Exception:
+            pass
+
+    def _hide_transfer(self):
+        self.transfer_status.hide()
+        self.transfer_progress.hide()
+        self.transfer_speed_label.hide()
+
+    def _transfer_progress(self, transferred, total, speed, filename):
+        if total > 0:
+            percent = int((transferred / total) * 100)
+            self.transfer_progress.setValue(max(0, min(100, percent)))
+            self.transfer_status.setText(
+                f"{filename} — {self._format_bytes(transferred)} / {self._format_bytes(total)}"
+            )
+        else:
+            self.transfer_status.setText(filename)
+        self.transfer_speed_label.setText(f"{self._format_bytes(speed)}/с")
+
+    @staticmethod
+    def _format_bytes(value):
+        value = float(value or 0)
+        units = ("B", "KB", "MB", "GB", "TB")
+        for unit in units:
+            if value < 1024 or unit == units[-1]:
+                return f"{value:.1f} {unit}"
+            value /= 1024
+        return f"{value:.1f} TB"
+
+    def _start_transfer(self, mode, local_path, remote_path, label):
+        if not self.ssh_client or not self.sftp_client:
+            QMessageBox.warning(self, "Увага", "Немає активного SSH/SFTP з'єднання!")
+            return
+
+        self._show_transfer(label)
+        thread = TransferThread(
+            self.ssh_client,
+            mode,
+            local_path,
+            remote_path
+        )
+        self.transfer_threads.append(thread)
+        thread.progress_signal.connect(self._transfer_progress)
+        thread.log_signal.connect(self.log)
+        thread.connection_lost.connect(lambda msg: self.handle_connection_loss(msg))
+        thread.finished_signal.connect(
+            lambda ok, msg, t=thread: self._finish_transfer(t, ok, msg)
+        )
+        thread.start()
+
+    def upload_file(self, local_path=None):
+        if not self.sftp_client:
+            return
+
+        if not local_path:
+            local_path, _ = QFileDialog.getOpenFileName(self, "Оберіть файл для завантаження")
+        if not local_path:
+            return
+
+        filename = os.path.basename(local_path)
+        remote_path = self.remote_join(self.current_remote_dir, filename)
+
+        if not self._guard_remote_path(remote_path, "завантажити файл у"):
+            return
+
+        self._start_transfer(
+            "upload", local_path, remote_path,
+            f"⬆️ Завантаження: {filename}"
+        )
+
+    def upload_folder(self, local_folder=None):
+        if not self.sftp_client:
+            return
+
+        if not local_folder:
+            local_folder = QFileDialog.getExistingDirectory(self, "Оберіть папку для завантаження")
+        if not local_folder:
+            return
+
+        folder_name = os.path.basename(local_folder)
+        remote_target_dir = self.remote_join(self.current_remote_dir, folder_name)
+
+        if not self._guard_remote_path(remote_target_dir, "завантажити папку у"):
+            return
+
+        self._show_transfer(f"⬆️ Завантаження папки: {folder_name}")
+        thread = TransferThread(
+            self.ssh_client, "upload_dir", local_folder, remote_target_dir
+        )
+        self.transfer_threads.append(thread)
+        thread.progress_signal.connect(self._transfer_progress)
+        thread.log_signal.connect(self.log)
+        thread.connection_lost.connect(lambda msg: self.handle_connection_loss(msg))
+        thread.finished_signal.connect(
+            lambda ok, msg, t=thread: self._finish_transfer(t, ok, msg)
+        )
+        thread.start()
+
+    def download_file(self):
+        selected = [i for i in self.remote_tree.selectedItems()
+                    if i.data(1, Qt.ItemDataRole.UserRole) != ".."]
+        if not selected:
+            QMessageBox.warning(self, "Увага", "Оберіть файл або папку для скачування!")
+            return
+
+        item = selected[0]
+        kind = item.data(0, Qt.ItemDataRole.UserRole)
+        name = item.data(1, Qt.ItemDataRole.UserRole)
+        remote_path = self.remote_join(self.current_remote_dir, name)
+
+        if kind == "DIR":
+            self.download_folder(name)
+            return
+
+        local_path, _ = QFileDialog.getSaveFileName(self, "Зберегти файл як...", name)
+        if local_path:
+            self._start_transfer("download", local_path, remote_path, f"⬇️ Скачування: {name}")
+
+    def download_folder(self, folder_name):
+        """Скачує цілу папку (рекурсивно) з сервера з загальним прогресом."""
+        if not self.ssh_client:
+            return
+        dest_parent = QFileDialog.getExistingDirectory(self, f"Куди скачати папку «{folder_name}»?")
+        if not dest_parent:
+            return
+        local_dir = os.path.join(dest_parent, folder_name)
+        if os.path.exists(local_dir):
+            r = QMessageBox.question(
+                self, "Папка вже існує",
+                f"«{local_dir}» вже існує.\nПродовжити та перезаписати файли з однаковими іменами?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        remote_dir = self.remote_join(self.current_remote_dir, folder_name)
+        self._start_transfer("download_dir", local_dir, remote_dir, f"⬇️ Скачування папки: {folder_name}")
+
+    # ---------------- Перенесення файлів/папок (drag & drop) ----------------
+    def apply_settings(self):
+        """Застосовує тему/кольори/шрифт консолі з налаштувань до цієї вкладки."""
+        try:
+            ansi_mod.set_theme_colors(settings.get("console_fg"), settings.get("console_bg"))
+            self.console.setStyleSheet(terminal_style())
+            f = QFont(settings.get("console_font"))
+            f.setPointSize(max(8, int(settings.get("console_font_size") * 0.75)))
+            self.console.setFont(f)
+            self.terminal_view.apply_settings()
+            if self.ansi_console:
+                self.ansi_console._reset_state()
+            self.remote_tree.HOLD_MS = int(settings.get("hold_seconds")) * 1000
+        except Exception:
+            pass
+
+    def _on_hold_hint(self, text):
+        if text:
+            self.hold_hint.setText(text)
+            self.hold_hint.show()
+        else:
+            self.hold_hint.hide()
+
+    def on_move_requested(self, names, target_name):
+        if not self.sftp_client or self._connection_loss_handled:
+            return
+        cur = self.current_remote_dir.rstrip("/") or "/"
+        if target_name == "..":
+            target_dir = posixpath.dirname(cur) or "/"
+        else:
+            target_dir = self.remote_join(cur, target_name)
+
+        pairs = []
+        for n in names:
+            src = self.remote_join(cur, n)
+            dst = self.remote_join(target_dir, n)
+            if src == dst:
+                continue
+            if target_dir == src or target_dir.startswith(src.rstrip("/") + "/"):
+                self.log(f"[ПОМИЛКА] Не можна перемістити «{n}» саму в себе.")
+                continue
+            if not self._guard_remote_path(src, "перемістити") or not self._guard_remote_path(dst, "перемістити в"):
+                return
+            pairs.append((src, dst))
+        if not pairs:
+            return
+
+        self.log(f"[СИСТЕМА] Переміщення {len(pairs)} елемент(ів) → {target_dir}")
+        thread = RemoteMoveThread(self.ssh_client, pairs)
+        self._move_thread = thread
+        thread.connection_lost.connect(lambda msg: self.handle_connection_loss(msg))
+        thread.finished_signal.connect(self._on_move_finished)
+        thread.start()
+
+    def _on_move_finished(self, results):
+        ok = [r for r in results if r[2] == "ok"]
+        perm = [r for r in results if r[2] == "perm"]
+        bad = [r for r in results if r[2] in ("exists", "error")]
+        for src, dst, st, msg in bad:
+            self.log(f"[ПОМИЛКА] {posixpath.basename(src)}: {msg}")
+        if ok:
+            self.log(f"[УСПІХ] Переміщено: {len(ok)}")
+
+        if perm:
+            names = ", ".join(posixpath.basename(r[0]) for r in perm[:5])
+            r = QMessageBox.question(
+                self, "Немає прав",
+                f"Недостатньо прав, щоб перемістити: {names}.\nСпробувати через sudo?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if r == QMessageBox.StandardButton.Yes:
+                for src, dst, _, _ in perm:
+                    try:
+                        code, out, err = self.run_sudo_command(
+                            f"mv -n -- {shlex.quote(src)} {shlex.quote(dst)}")
+                        if code == 0:
+                            self.log(f"[УСПІХ] (sudo) Переміщено: {posixpath.basename(src)}")
+                        else:
+                            self.log(f"[ПОМИЛКА] sudo mv {posixpath.basename(src)}: {err or out}")
+                    except Exception as e:
+                        self.log(f"[ПОМИЛКА] sudo mv: {e}")
+        self.load_remote_files(self.current_remote_dir)
+
+    def run_remote_sh(self):
+        if not self.ssh_client:
+            QMessageBox.warning(self, "Увага", "Спочатку підключіться до сервера!")
+            return
+
+        script_name = None
+        selected = self.remote_tree.selectedItems()
+
+        if selected and selected[0].data(0, Qt.ItemDataRole.UserRole) == "FILE":
+            raw_filename = selected[0].data(1, Qt.ItemDataRole.UserRole)
+            if raw_filename.endswith(".sh"):
+                script_name = raw_filename
+
+        if not script_name:
+            sh_files = [
+                f.filename for f in self.sftp_client.listdir_attr(self.current_remote_dir)
+                if not str(f.st_mode).startswith('d') and f.filename.endswith('.sh')
+            ]
+            if not sh_files:
+                QMessageBox.warning(self, "Увага", "В поточній папці немає .sh файлів!")
+                return
+
+            item, ok = QInputDialog.getItem(self, "Вибір .sh скрипта", "Скрипт:", sh_files, 0, False)
+            if ok and item:
+                script_name = item
+            else:
+                return
+
+        exec_dialog = ScriptExecutionDialog(self, script_name)
+        self.runner_thread = ScriptRunnerThread(self.ssh_client, self.current_remote_dir, script_name)
+
+        self.runner_thread.log_signal.connect(exec_dialog.append_log)
+        self.runner_thread.log_signal.connect(self.log)
+        self.runner_thread.finished_signal.connect(exec_dialog.set_finished)
+        self.runner_thread.finished_signal.connect(lambda: self.load_remote_files(self.current_remote_dir))
+
+        self.runner_thread.start()
+        exec_dialog.exec()
+
+    def delete_remote_item(self):
+        selected = self.remote_tree.selectedItems()
+        items_to_delete = [i for i in selected if i.data(1, Qt.ItemDataRole.UserRole) != ".."]
+        if not items_to_delete:
+            return
+
+        if len(items_to_delete) == 1:
+            msg = f"Видалити '{items_to_delete[0].data(1, Qt.ItemDataRole.UserRole)}'?"
+        else:
+            msg = f"Видалити обрані елементи ({len(items_to_delete)} шт.)?"
+        if QMessageBox.question(self, "Видалення", msg,
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+
+        targets = []
+        for item in items_to_delete:
+            name = item.data(1, Qt.ItemDataRole.UserRole)
+            kind = item.data(0, Qt.ItemDataRole.UserRole)
+            path = self.remote_join(self.current_remote_dir, name)
+            if self._guard_remote_path(path, "видалити"):
+                targets.append((name, kind, path))
+        if not targets:
+            return
+
+        def work(sftp, ssh):
+            failed = []
+            for name, kind, path in targets:
+                try:
+                    if kind == "DIR":
+                        i, o, e = ssh.exec_command(f"rm -rf {shlex.quote(path)}")
+                        err = e.read().decode("utf-8", errors="replace").strip()
+                        if o.channel.recv_exit_status() != 0:
+                            raise RuntimeError(err or "rm завершився з помилкою")
+                    else:
+                        sftp.remove(path)
+                except Exception as ex:
+                    failed.append((name, kind, path, str(ex)))
+            return failed
+
+        self.log(f"[СИСТЕМА] Видалення {len(targets)} елемент(ів)…")
+        self.fs_submit(work, on_ok=lambda failed, n=len(targets): self._after_delete(failed, n),
+                       on_err=lambda e: self.log(f"[ПОМИЛКА] Видалення: {e}"))
+
+    def _after_delete(self, failed, total):
+        perm = [f for f in failed if "ermission" in f[3]]
+        other = [f for f in failed if "ermission" not in f[3]]
+        for name, _, _, err in other:
+            self.log(f"[ПОМИЛКА] {name}: {err}")
+        ok = total - len(failed)
+        if ok:
+            self.log(f"[УСПІХ] Видалено: {ok}")
+        self.load_remote_files(self.current_remote_dir)
+        if perm:
+            names = ", ".join(f[0] for f in perm[:5])
+            if QMessageBox.question(self, "Немає прав", f"Недостатньо прав, щоб видалити: {names}.\nСпробувати через sudo?",
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+                cmd = "rm -rf " + " ".join(shlex.quote(f[2]) for f in perm)
+
+                def done(code, out):
+                    self.log("[УСПІХ] (sudo) Видалено" if code == 0 else f"[ПОМИЛКА] sudo rm: {out.strip()}")
+                    self.load_remote_files(self.current_remote_dir)
+                self.sudo_async(cmd, done)
+
+    def log(self, text):
+        """Службові повідомлення менеджера (не сирий вивід термінала) -
+        кольорові, завжди з нового рядка, як системні рядки в реальних клієнтах."""
+        if not text:
+            return
+
+        color = "#7d8590"
+        low = text.lower()
+        if text.startswith("[ПОМИЛКА") or "connection lost" in low or "[безпека]" in low:
+            color = "#f87171"
+        elif text.startswith("[УСПІХ") or "відновлено" in low or "підключено" in low:
+            color = "#4ade80"
+        elif text.startswith("[СИСТЕМА"):
+            color = "#38bdf8"
+        elif text.startswith("[RECONNECT"):
+            color = "#facc15"
+
+        if self.ansi_console:
+            self.ansi_console.write_system_line(text, color=color)
+        else:
+            self.console.append(text)
+
+        # Помилки не губимо: якщо відкрито вкладку "Термінал" — позначаємо "Журнал".
+        try:
+            if color == "#f87171" and self.term_tabs.currentWidget() is not self.console:
+                self.term_tabs.setTabText(1, "📋 Журнал ❗")
+        except Exception:
+            pass
+
+
+class SshWorkspace(QMainWindow):
+    """SSH-робоче середовище: Dashboard + метрики + кілька незалежних SSH-підключень.
+
+    Вбудовується в головне вікно програми як сторінка (Qt.WindowType.Widget). Живе весь час роботи
+    програми, тож моніторинг груп і збір метрик працюють, навіть коли відкрито інший розділ."""
+
+    activate_requested = pyqtSignal()   # попросити оболонку показати SSH-розділ
+
+    def __init__(self, notifier=None):
+        super().__init__()
+        self.setWindowFlags(Qt.WindowType.Widget)
+        self.setWindowTitle("SSH & SFTP manager")
+
+        self.tabs = QTabWidget()
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
+        self.tabs.setDocumentMode(True)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        # Ліворуч — бічна панель профілів, праворуч — вкладки
+        self.sidebar = ProfileSidebar()
+        self.split = QSplitter(Qt.Orientation.Horizontal)
+        self.split.addWidget(self.sidebar)
+        self.split.addWidget(self.tabs)
+        self.split.setStretchFactor(0, 0)
+        self.split.setStretchFactor(1, 1)
+        self.split.setChildrenCollapsible(False)
+        w = int(settings.get("sidebar_width") or 290)
+        self.split.setSizes([w, max(600, 1400 - w)])
+        self.sidebar.setMinimumWidth(220)
+        self.sidebar.setVisible(bool(settings.get("sidebar_visible")))
+        self.split.splitterMoved.connect(lambda *_: settings.put(sidebar_width=self.sidebar.width())
+                                         if self.sidebar.isVisible() else None)
+        self.setCentralWidget(self.split)
+
+        corner = QPushButton("➕ Нове підключення")
+        corner.clicked.connect(lambda: self.new_connection_tab())
+        self.tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
+
+        # Кнопка у лівому куті: сховати / показати бічну панель профілів
+        self.btn_sidebar = QPushButton()
+        self.btn_sidebar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_sidebar.clicked.connect(lambda: self.toggle_sidebar())
+        self.tabs.setCornerWidget(self.btn_sidebar, Qt.Corner.TopLeftCorner)
+
+        self.store = MetricsStore(data_file("metrics.db"),
+                                  retention_days=int(settings.get("metrics_retention_days") or 30))
+        self._own_notifier = notifier is None
+        self.notifier = notifier if notifier is not None else Notifier(self)
+        if self._own_notifier:
+            self.notifier.open_requested.connect(self.show_dashboard)
+        self._migrate_passwords()
+
+        self.dashboard = GroupStatusPanel(SESSIONS_FILE, DEFAULT_GROUPS, NO_GROUP_LABEL, store=self.store)
+        self.dashboard.open_profile.connect(self.open_profile_in_new_tab)
+        self.dashboard.notify.connect(self.notifier.show_message)
+        self.dashboard.notify.connect(self._badge_dashboard)
+        self.dashboard.status_changed.connect(self.sidebar.set_status)
+        self.tabs.addTab(self.dashboard, "📊 Стан груп")
+
+        self.metrics = MetricsPanel(self.store, SESSIONS_FILE)
+        self.dashboard.sample_added.connect(self.metrics.on_sample)
+        self.tabs.addTab(self.metrics, "📈 Метрики")
+        self.tabs.currentChanged.connect(self._on_top_tab)
+
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_switcher)
+        QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
+        QShortcut(QKeySequence("Ctrl+T"), self, activated=lambda: self.new_connection_tab())
+        QShortcut(QKeySequence("Ctrl+W"), self, activated=lambda: self.close_tab(self.tabs.currentIndex()))
+
+        self.settings_panel = SettingsPanel()
+        self.tabs.addTab(self.settings_panel, "⚙️ Налаштування")
+        for i in (0, 1, 2):
+            self.tabs.tabBar().setTabButton(i, self.tabs.tabBar().ButtonPosition.RightSide, None)
+            self.tabs.tabBar().setTabButton(i, self.tabs.tabBar().ButtonPosition.LeftSide, None)
+
+        settings.changed.connect(self._apply_all)
+        self._style_tabs()
+
+        self.sidebar.hide_requested.connect(lambda: self.toggle_sidebar(False))
+        self._update_sidebar_button()
+        self.sidebar.open_requested.connect(self.open_profiles)
+        self.sidebar.metrics_requested.connect(self.show_metrics_for)
+        self.sidebar.check_requested.connect(self.dashboard.presence_tick)
+        self.sidebar.data_changed.connect(lambda: self._on_sessions_changed(None, skip_sidebar=True))
+
+        # Легка перевірка доступності (лише TCP) — щоб кольорові крапки в списку профілів були актуальні
+        self._status_timer = QTimer(self)
+        self._status_timer.setInterval(45_000)
+        self._status_timer.timeout.connect(self._light_status_check)
+        self._status_timer.start()
+        QTimer.singleShot(1200, self.dashboard.presence_tick)
+
+        self._open_queue_names = []
+        self._open_queue_wait = None
+        self.new_connection_tab()
+        self.tabs.setCurrentIndex(3)
+
+    def _migrate_passwords(self):
+        try:
+            n = profiles_io.migrate_plaintext_passwords()
+            if n:
+                self.notifier.show_message(
+                    "🔐 Паролі захищено",
+                    f"{n} паролів перенесено з файлу в системне сховище ({secrets_store.backend_name()}).", "info")
+        except Exception:
+            pass
+
+    def _light_status_check(self):
+        if not self.dashboard.chk_monitor.isChecked():
+            self.dashboard.presence_tick()
+
+    def toggle_sidebar(self, visible=None):
+        vis = self.sidebar.isHidden() if visible is None else bool(visible)
+        self.sidebar.setVisible(vis)
+        settings.put(sidebar_visible=vis)
+        self._update_sidebar_button()
+
+    def _update_sidebar_button(self):
+        vis = not self.sidebar.isHidden()
+        self.btn_sidebar.setText("🗂 ◀" if vis else "🗂 ▶")
+        self.btn_sidebar.setToolTip(("Сховати" if vis else "Показати") + " панель профілів (Ctrl+B)")
+
+    def _current_page(self):
+        w = self.tabs.currentWidget()
+        return w if isinstance(w, SSHFileManager) else None
+
+    def show_metrics_for(self, name):
+        self.tabs.setCurrentIndex(1)
+        self.metrics.reload_devices()
+        self.metrics.select_device(name)
+
+    # ------------------------- відкриття профілів -------------------------
+    def open_profiles(self, names):
+        """Відкрити кілька профілів у вкладках по черзі (щоб діалоги підключення не накладались)."""
+        self._open_queue_names.extend(n for n in names if n not in self._open_queue_names)
+        self._open_queue_step()
+
+    def _open_queue_step(self):
+        if not self._open_queue_names:
+            self._open_queue_wait = None
+            return
+        if self._open_queue_wait is not None:
+            page, t0 = self._open_queue_wait
+            if page.ssh_client is None and time.time() - t0 < 20:
+                QTimer.singleShot(300, self._open_queue_step)
+                return
+        name = self._open_queue_names.pop(0)
+        page = self.open_profile_in_new_tab(name)
+        self._open_queue_wait = (page, time.time())
+        QTimer.singleShot(300, self._open_queue_step)
+
+    def _on_profile_used(self, name):
+        try:
+            profiles_io.touch_used(name)
+            self.sidebar.reload()
+        except Exception:
+            pass
+
+    # --------------------------- Ctrl+K ---------------------------------
+    def _switcher_entries(self):
+        profs = profiles_io.load_profiles()
+        st = self.sidebar.status
+        dot = {"online": "🟢", "offline": "🔴", "auth": "🟠", "unknown": "⚪"}
+        entries = []
+        order = sorted(profs, key=lambda n: (not profs[n].get("favorite"), -profs[n].get("last_used", 0), n.lower()))
+        for n in order:
+            p = profs[n]
+            detail = " · ".join(x for x in [p.get("host", ""), p.get("group", ""), " ".join("#" + t for t in p.get("tags", []))] if x)
+            kw = f"{p.get('username', '')} {p.get('notes', '')}"
+            entries.append(Entry(n, detail, kw, lambda n=n: self.open_profile_in_new_tab(n),
+                                 icon=("⭐" if p.get("favorite") else dot.get(st.get(n, "unknown"), "⚪"))))
+        entries += [
+            Entry("Новий профіль", "", "новий створити додати profile new", lambda: self.sidebar.new_profile(), icon="➕"),
+            Entry("Стан груп", "панель моніторингу", "стан груп dashboard монітор", lambda: self.tabs.setCurrentIndex(0), icon="📊"),
+            Entry("Метрики", "графіки і живлення", "метрики графіки живлення temperature", lambda: self.tabs.setCurrentIndex(1), icon="📈"),
+            Entry("Налаштування", "", "налаштування тема кольори settings", lambda: self.tabs.setCurrentIndex(2), icon="⚙️"),
+            Entry("Показати / сховати бічну панель", "Ctrl+B", "бічна панель профілі sidebar", self.toggle_sidebar, icon="🗂"),
+        ]
+        for n in order:
+            p = profs[n]
+            entries.append(Entry(f"Метрики: {n}", "графіки температури, RAM, живлення", "метрики графіки температура живлення metrics",
+                                 lambda n=n: self.show_metrics_for(n), icon="📈", hidden_until_match=True))
+            entries.append(Entry(f"Редагувати: {n}", "", "редагувати змінити профіль edit",
+                                 lambda n=n: self.sidebar.edit_profile(n), icon="✏️", hidden_until_match=True))
+            fav = p.get("favorite")
+            entries.append(Entry(("Прибрати з обраних: " if fav else "Додати в обрані: ") + n, "", "обрані обране зірка favorite",
+                                 lambda n=n: self.sidebar.toggle_favorite([n]), icon="⭐", hidden_until_match=True))
+        page = self._current_page()
+        if page and page.ssh_client is not None:
+            tab = self.tabs.tabText(self.tabs.currentIndex())
+            entries.append(Entry("Відключити поточну вкладку", tab, "відключити disconnect вийти", page.disconnect_ssh, icon="🔌",
+                                 hidden_until_match=True))
+            for unit in sorted(page.service_panel.units):
+                kw = unit.lower()
+                for label, act, words, ic in (("Перезапустити", "restart", "перезапустити перезапуск рестарт restart", "🔄"),
+                                              ("Зупинити", "stop", "зупинити стоп stop", "⏹️"),
+                                              ("Запустити", "start", "запустити старт start", "▶️")):
+                    entries.append(Entry(f"{label} {unit}", tab, f"{words} {kw} сервіс service",
+                                         lambda a=act, u=unit, pg=page: pg.service_panel.do_action(a, name=u),
+                                         icon=ic, hidden_until_match=True))
+                entries.append(Entry(f"Логи {unit}", tab, f"логи журнал logs journal {kw} сервіс service",
+                                     lambda u=unit, pg=page: self._show_service_logs(pg, u), icon="📜", hidden_until_match=True))
+        return entries
+
+    def _show_service_logs(self, page, unit):
+        self.tabs.setCurrentWidget(page)
+        page.tab_widget.setCurrentIndex(1)
+        page.service_panel.select_unit(unit)
+
+    def open_switcher(self):
+        dlg = QuickSwitcher(self, self._switcher_entries())
+        dlg.exec()
+
+    def _badge_dashboard(self, *_):
+        if self.tabs.currentIndex() != 0:
+            self.tabs.setTabText(0, "📊 Стан груп ●")
+
+    def _on_top_tab(self, idx):
+        if idx == 0:
+            self.tabs.setTabText(0, "📊 Стан груп")
+        elif idx == 1:
+            self.metrics.reload_devices()
+
+    def show_dashboard(self):
+        self.activate_requested.emit()
+        if self.isWindow():
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+        self.tabs.setCurrentIndex(0)
+
+    def show_settings(self):
+        self.activate_requested.emit()
+        self.tabs.setCurrentWidget(self.settings_panel)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self._own_notifier:
+            try:
+                self.notifier.reposition()
+            except Exception:
+                pass
+
+    def _style_tabs(self):
+        acc = settings.get("accent")
+        self.tabs.setStyleSheet(
+            "QTabWidget::pane { border: none; border-top: 1px solid rgba(128,128,128,0.35); }"
+            "QTabBar::tab { padding: 9px 18px; min-width: 110px; margin-right: 2px; border: none;"
+            " border-bottom: 2px solid transparent; background: transparent; }"
+            "QTabBar::tab:hover { background: rgba(128,128,128,0.16); }"
+            f"QTabBar::tab:selected {{ border-bottom: 2px solid {acc}; font-weight: 600; }}")
+        sb = self.tabs.cornerWidget(Qt.Corner.TopLeftCorner)
+        if sb:
+            sb.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 6px;"
+                             " padding: 6px 12px; margin: 4px 6px; font-weight: 600; }"
+                             "QPushButton:hover { background: rgba(128,128,128,0.22); }")
+        corner = self.tabs.cornerWidget(Qt.Corner.TopRightCorner)
+        if corner:
+            corner.setStyleSheet(
+                f"QPushButton {{ background: {acc}; color: #ffffff; border: none; border-radius: 6px;"
+                " padding: 6px 14px; font-weight: 600; margin: 4px 8px; }"
+                "QPushButton:hover { opacity: 0.9; }")
+
+    def _apply_all(self):
+        try:
+            apply_theme(QApplication.instance())
+            self._style_tabs()
+            for p in self._pages():
+                p.apply_settings()
+        except Exception:
+            pass
+
+    def _pages(self):
+        return [self.tabs.widget(i) for i in range(self.tabs.count())
+                if isinstance(self.tabs.widget(i), SSHFileManager)]
+
+    def new_connection_tab(self):
+        page = SSHFileManager()
+        page.setWindowFlags(Qt.WindowType.Widget)
+        idx = self.tabs.addTab(page, "Нове підключення")
+        page.apply_settings()
+        page.profile_used.connect(self._on_profile_used)
+        page.show_metrics_requested.connect(self.show_metrics_for)
+        page.terminal_view.app_shortcut.connect(lambda _=None: self.open_switcher())
+        page.title_changed.connect(lambda text, state, p=page: self._on_title(p, text, state))
+        page.sessions_changed.connect(lambda p=page: self._on_sessions_changed(p))
+        self.tabs.setCurrentIndex(idx)
+        return page
+
+    def _on_title(self, page, text, state):
+        i = self.tabs.indexOf(page)
+        if i < 0:
+            return
+        icon = {"online": "🟢", "lost": "🟡", "idle": "⚪"}.get(state, "⚪")
+        self.tabs.setTabText(i, f"{icon} {text}")
+        self.tabs.setTabToolTip(i, text)
+
+    def _on_sessions_changed(self, source, skip_sidebar=False):
+        if not skip_sidebar:
+            self.sidebar.reload()
+        for p in self._pages():
+            if p is not source:
+                try:
+                    p.reload_sessions()
+                except Exception:
+                    pass
+        self.dashboard.reload_groups()
+        self.metrics.reload_devices()
+
+    def open_profile_in_new_tab(self, name):
+        """Профіль відкривається в порожній вкладці, якщо така є, інакше — у новій."""
+        page = self._current_page()
+        if not (page and page.ssh_client is None and not page.host_input.text().strip()
+                and not page.reconnect_in_progress):
+            page = self.new_connection_tab()
+        self.tabs.setCurrentWidget(page)
+        page.connect_profile(name)
+        return page
+
+    def close_tab(self, index):
+        w = self.tabs.widget(index)
+        if not isinstance(w, SSHFileManager):
+            return
+        if w.ssh_client is not None:
+            r = QMessageBox.question(
+                self, "Закрити вкладку", f"Закрити активне підключення «{self.tabs.tabText(index)}»?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            w.shutdown()
+        except Exception:
+            pass
+        self.tabs.removeTab(index)
+        w.deleteLater()
+        if not self._pages():
+            self.new_connection_tab()
+
+    def summary(self):
+        """Короткий стан для головного меню: скільки профілів онлайн / офлайн, чи активний моніторинг."""
+        st = dict(getattr(self.sidebar, "status", {}) or {})
+        return {
+            "online": sum(1 for v in st.values() if v == "online"),
+            "offline": sum(1 for v in st.values() if v in ("offline", "auth")),
+            "total": len(profiles_io.load_profiles()),
+            "monitor": bool(self.dashboard.chk_monitor.isChecked()),
+            "sessions": sum(1 for p in self._pages() if p.ssh_client is not None),
+        }
+
+    def shutdown(self):
+        """Коректно зупинити потоки моніторингу, сесії та закрити базу метрик (викликає оболонка)."""
+        if getattr(self, "_shut", False):
+            return
+        self._shut = True
+        if not self.sidebar.isHidden():
+            settings.put(sidebar_width=self.sidebar.width())
+        self._status_timer.stop()
+        self.dashboard.shutdown()
+        if self._own_notifier:
+            self.notifier.shutdown()
+        for p in self._pages():
+            try:
+                p.shutdown()
+            except Exception:
+                pass
+        self.store.close()
+
+    def closeEvent(self, event):
+        self.shutdown()
+        event.accept()
+
+
+MainWindow = SshWorkspace  # сумісність зі старим кодом

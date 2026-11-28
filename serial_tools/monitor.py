@@ -1,0 +1,1720 @@
+"""Serial-монітор: термінал (Text/HEX), живий графік, аналізатор пакетів з перевіркою CRC, макроси."""
+import codecs
+import os
+import re
+import time
+from collections import deque
+
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QKeySequence, QShortcut, QTextCharFormat, QTextCursor, QTextFormat
+from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QHeaderView,
+                             QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSplitter,
+                             QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
+from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton, SpinBox,
+                            ToolButton, TransparentPushButton, FluentIcon as FIF)
+
+from core.app_settings import settings
+from core.ui import (Card, Chip, PageHeader, copy_text, escape_text_to_bytes, field, human_size, kind_color,
+                     mono_font, parse_hex_bytes)
+from core.widgets import HistoryLineEdit
+from . import crc as crcmod
+from .crash import format_frame
+from .crash_panel import CrashPanel
+from .protocols.page import ProtocolPage
+from .plotter import LivePlot, PALETTE, fmt_num, parse_line
+from .ports import FAMILY_ICON, PortRegistry, PortWatcher
+from .net_io import NetWorker
+from .session_rec import ReplayWorker, SessionRecorder
+from .sim.engine import SimWorker
+from .serial_io import BAUD_RATES, LINE_ENDING_KEYS, LINE_ENDINGS, SerialWorker
+
+OWNER = "Serial-монітор"
+ANSI_RE = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
+ESP_LVL = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)?([EWIDV]) \(\d+\)")
+ERR_WORDS = re.compile(r"\b(error|err|fail(ed|ure)?|fatal|panic|abort(ed)?|exception|guru meditation|assert(ion)?|"
+                       r"brownout|hardfault|stack overflow|помилка)\b", re.I)
+WARN_WORDS = re.compile(r"\b(warn(ing)?|timeout|retry|попередження)\b", re.I)
+ANSI_KIND = {"31": "err", "91": "err", "33": "warn", "93": "warn", "32": "ok", "92": "ok", "36": "debug",
+             "96": "debug", "34": "info", "94": "info", "35": "sys", "95": "sys"}
+ESP_KIND = {"E": "err", "W": "warn", "I": "ok", "D": "debug", "V": "debug"}
+RAW_CAP = 4 * 1024 * 1024
+
+
+def classify(text):
+    m = ESP_LVL.match(text)
+    if m:
+        return ESP_KIND[m.group(1)]
+    for code_m in ANSI_RE.finditer(text):
+        for code in code_m.group(1).split(";"):
+            if code in ANSI_KIND:
+                return ANSI_KIND[code]
+    if ERR_WORDS.search(text):
+        return "err"
+    if WARN_WORDS.search(text):
+        return "warn"
+    return "rx"
+
+
+def strip_ansi(text):
+    return ANSI_RE.sub("", text)
+
+
+def ts_str(ts):
+    return time.strftime("%H:%M:%S", time.localtime(ts)) + f".{int((ts % 1) * 1000):03d}"
+
+
+class TextLines:
+    """Байти → завершені рядки + незавершений «хвіст». Розуміє \\n, \\r\\n і \\r."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.partial = ""
+        self.partial_ts = None
+        self.last_cr = False
+
+    def feed(self, data, ts):
+        s = self.dec.decode(data)
+        if not s:
+            return []
+        if self.last_cr and s.startswith("\n"):
+            s = s[1:]
+        self.last_cr = s.endswith("\r")
+        s = s.replace("\r\n", "\n").replace("\r", "\n")
+        parts = s.split("\n")
+        out = []
+        if self.partial_ts is None and parts[0]:
+            self.partial_ts = ts
+        self.partial += parts[0]
+        for p in parts[1:]:
+            out.append((self.partial_ts or ts, self.partial))
+            self.partial = p
+            self.partial_ts = ts if p else None
+        return out
+
+    def flush(self):
+        if not self.partial:
+            return None
+        r = (self.partial_ts, self.partial)
+        self.partial, self.partial_ts = "", None
+        return r
+
+    def tail(self):
+        return (self.partial_ts, self.partial) if self.partial else None
+
+
+class HexRows:
+    """Байти → рядки hex-дампу по 16; новий рядок при паузі > gap або зміні напряму."""
+
+    def __init__(self, gap=0.02):
+        self.gap = gap
+        self.reset()
+
+    def reset(self):
+        self.row = bytearray()
+        self.row_ts = None
+        self.last_ts = 0.0
+        self.dir = "rx"
+
+    @staticmethod
+    def fmt(row):
+        hx = " ".join(f"{b:02X}" for b in row)
+        asc = "".join(chr(b) if 32 <= b < 127 else "·" for b in row)
+        return f"{hx:<47}  │{asc}"
+
+    def feed(self, data, ts, direction="rx"):
+        out = []
+        if self.row and (ts - self.last_ts > self.gap or direction != self.dir):
+            out.append((self.row_ts, self.fmt(self.row), self.dir))
+            self.row = bytearray()
+        self.dir = direction
+        for b in data:
+            if not self.row:
+                self.row_ts = ts
+            self.row.append(b)
+            if len(self.row) == 16:
+                out.append((self.row_ts, self.fmt(self.row), direction))
+                self.row = bytearray()
+        self.last_ts = ts
+        return out
+
+    def tail(self):
+        return (self.row_ts, self.fmt(self.row), self.dir) if self.row else None
+
+
+class FrameSplitter:
+    """Нарізка RX-потоку на пакети: за паузою (мс) або за байтом-роздільником."""
+
+    def __init__(self):
+        self.gap = 0.02
+        self.delim = b""
+        self.buf = bytearray()
+        self.ts = None
+        self.last = 0.0
+
+    def feed(self, data, ts):
+        out = []
+        if self.buf and not self.delim and ts - self.last > self.gap:
+            out.append((self.ts, bytes(self.buf)))
+            self.buf = bytearray()
+        for b in data:
+            if not self.buf:
+                self.ts = ts
+            self.buf.append(b)
+            if self.delim and self.buf.endswith(self.delim):
+                out.append((self.ts, bytes(self.buf)))
+                self.buf = bytearray()
+        self.last = ts
+        return out
+
+    def idle(self, now):
+        if self.buf and not self.delim and now - self.last > self.gap:
+            r = (self.ts, bytes(self.buf))
+            self.buf = bytearray()
+            return r
+        return None
+
+
+class MacroDialog(QDialog):
+    def __init__(self, macros, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Макроси")
+        self.resize(620, 380)
+        lay = QVBoxLayout(self)
+        hint = QLabel("Текст підтримує \\n, \\r, \\t, \\xNN. Позначте HEX, щоб задати сирі байти (напр. «AA 55 01 FF»).")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Назва", "Дані", "HEX"])
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        lay.addWidget(self.table, 1)
+        for m in macros:
+            self._add(m.get("name", ""), m.get("data", ""), m.get("hex", False))
+        row = QHBoxLayout()
+        b_add = PushButton("➕ Додати")
+        b_add.clicked.connect(lambda: self._add("", "", False))
+        b_del = PushButton("🗑 Видалити")
+        b_del.clicked.connect(lambda: [self.table.removeRow(r) for r in sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)])
+        row.addWidget(b_add)
+        row.addWidget(b_del)
+        row.addStretch(1)
+        lay.addLayout(row)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def _add(self, name, data, is_hex):
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        self.table.setItem(r, 0, QTableWidgetItem(name))
+        self.table.setItem(r, 1, QTableWidgetItem(data))
+        it = QTableWidgetItem()
+        it.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+        it.setCheckState(Qt.CheckState.Checked if is_hex else Qt.CheckState.Unchecked)
+        self.table.setItem(r, 2, it)
+
+    def macros(self):
+        out = []
+        for r in range(self.table.rowCount()):
+            name = (self.table.item(r, 0).text() if self.table.item(r, 0) else "").strip()
+            data = self.table.item(r, 1).text() if self.table.item(r, 1) else ""
+            if not name and not data:
+                continue
+            out.append({"name": name or data[:12], "data": data,
+                        "hex": self.table.item(r, 2).checkState() == Qt.CheckState.Checked})
+        return out
+
+
+class SerialMonitorPage(QWidget):
+    status_changed = pyqtSignal(str, str)   # текст, стан: idle | online | lost
+    notify = pyqtSignal(str, str, str)      # title, text, kind
+    open_simulator = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.worker = None
+        self._rec = None
+        self.watcher = PortWatcher.instance()
+        self.registry = PortRegistry.instance()
+        self.raw = deque()
+        self.raw_size = 0
+        self.pending = []
+        self.disp_text = TextLines()
+        self.disp_hex = HexRows()
+        self.line_text = TextLines()
+        self.frames = FrameSplitter()
+        self.frame_count = 0
+        self._need_block = False
+        self._tail_active = False
+        self._log_file = None
+        self._log_binary = False
+        self._suspended_for = None
+        self._want_reconnect = None
+        self._rate_rx = deque(maxlen=5)
+        self._last_rx_total = 0
+        self._rx_total = 0
+        self._tx_total = 0
+        self._lines_total = 0
+        self.paused = False
+        self._plot_dirty = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 12, 16, 12)
+        root.setSpacing(10)
+        header = PageHeader("📟", "Serial-монітор", "Читання/запис UART, графіки, пакети з CRC, макроси")
+        self.chip_state = Chip("● Відключено", "dim")
+        header.right.addWidget(self.chip_state)
+        root.addWidget(header)
+        root.addWidget(self._build_conn_bar())
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.addTab(self._build_terminal(), "🖥 Термінал")
+        self.tabs.addTab(self._build_plot(), "📈 Графік")
+        self.tabs.addTab(self._build_packets(), "📦 Пакети")
+        self.proto = ProtocolPage()
+        self.proto.send_bytes.connect(self._proto_send)
+        self.proto.apply_port.connect(self._proto_port)
+        self.tabs.addTab(self.proto, "🧩 Протоколи")
+        self.crash = CrashPanel()
+        self.crash.decoded.connect(self._on_crash_decoded)
+        self.crash.count_changed.connect(lambda n: self.tabs.setTabText(self.tabs.indexOf(self.crash),
+                                                                        f"💥 Збої ({n})" if n else "💥 Збої"))
+        self.tabs.addTab(self.crash, "💥 Збої")
+        self.proto.plot_samples.connect(self._proto_plot)
+        root.addWidget(self.tabs, 1)
+        root.addWidget(self._build_send_bar())
+
+        self._flush_timer = QTimer(self)
+        self._flush_timer.setInterval(40)
+        self._flush_timer.timeout.connect(self._flush)
+        self._flush_timer.start()
+        self._stats_timer = QTimer(self)
+        self._stats_timer.setInterval(1000)
+        self._stats_timer.timeout.connect(self._update_stats)
+        self._stats_timer.start()
+        self._repeat_timer = QTimer(self)
+        self._repeat_timer.timeout.connect(self.send_current)
+        self._reconnect_timer = QTimer(self)
+        self._reconnect_timer.setInterval(800)
+        self._reconnect_timer.timeout.connect(self._try_reconnect)
+
+        self.watcher.changed.connect(self._on_ports)
+        self.registry.release_requested.connect(self._on_release_requested)
+        self.registry.reclaim_allowed.connect(self._on_reclaim)
+        self._on_ports(self.watcher.ports)
+        self._set_connected_ui(False)
+        settings.changed.connect(self._rerender)
+        QShortcut(QKeySequence("Ctrl+L"), self, activated=self.clear_terminal)
+
+    # =============================== UI ===============================
+    def _build_conn_bar(self):
+        card = Card()
+        row = QHBoxLayout()
+        row.setSpacing(8)
+
+        def fw(label, widget, stretch=0):
+            w = QWidget()
+            lay = field(label, widget)
+            lay.setContentsMargins(0, 0, 0, 0)
+            w.setLayout(lay)
+            row.addWidget(w, stretch)
+            return w
+
+        self.mode_combo = ComboBox()
+        for k, v in (("serial", "🔌 USB / COM"), ("tcp", "🌐 TCP-клієнт"), ("tcpserver", "🌐 TCP-сервер"),
+                     ("udp", "📡 UDP"), ("rfc2217", "🌐 RFC2217"), ("sim", "🧪 Симулятор"),
+                     ("replay", "▶ Відтворення запису")):
+            self.mode_combo.addItem(v, userData=k)
+        self.mode_combo.setToolTip("USB / COM — звичайний послідовний порт.\n"
+                                   "TCP-клієнт — WiFi-UART мости (ESP-Link, ser2net raw, ESP32 «telnet»), порт 23/2323/8880.\n"
+                                   "TCP-сервер — пристрій сам підключається до цього ПК.\n"
+                                   "UDP — MAVLink (SITL, телеметрія по Wi-Fi: слухати 14550), NMEA (10110).\n"
+                                   "RFC2217 — віддалений COM-порт з керуванням швидкістю/DTR/RTS (ser2net telnet, ESP-Link).\n"
+                                   "Симулятор — віртуальний пристрій (GPS, CRSF, MAVLink, MSP, Modbus, свій протокол…) без заліза.\n"
+                                   "Відтворення — програти записану сесію (.serrec) з тими самими таймінгами.")
+        self._w_mode = fw("Підключення", self.mode_combo)
+        self.port_combo = EditableComboBox()
+        self.port_combo.setPlaceholderText("/dev/ttyUSB0 або COM3")
+        self.port_combo.setMinimumWidth(300)
+        self._w_port = fw("Порт", self.port_combo, 3)
+        self.btn_refresh = ToolButton(FIF.SYNC)
+        self.btn_refresh.setToolTip("Оновити список портів")
+        self.btn_refresh.clicked.connect(self.watcher.poll)
+        self._w_refresh = fw(" ", self.btn_refresh)
+        self.host_edit = EditableComboBox()
+        self.host_edit.setPlaceholderText("192.168.4.1 або esp-link.local")
+        self.host_edit.addItems([h for h in (settings.get("serial_net_hosts") or []) if h])
+        self.host_edit.setText(settings.get("serial_net_host") or "")
+        self.host_edit.setMinimumWidth(220)
+        self._w_host = fw("Адреса (IP / ім'я)", self.host_edit, 3)
+        self.rport_spin = SpinBox()
+        self.rport_spin.setRange(0, 65535)
+        self.rport_spin.setValue(int(settings.get("serial_net_port") or 23))
+        self.rport_spin.setToolTip("Порт пристрою. UDP: 0 — відповідати тому, хто надіслав дані")
+        self._w_rport = fw("Порт", self.rport_spin)
+        self.lport_spin = SpinBox()
+        self.lport_spin.setRange(0, 65535)
+        self.lport_spin.setValue(int(settings.get("serial_net_local") or 14550))
+        self.lport_spin.setToolTip("Локальний порт, який слухає програма (MAVLink: 14550, NMEA: 10110)")
+        self._w_lport = fw("Слухати порт", self.lport_spin)
+        self.sim_combo = ComboBox()
+        self.sim_combo.setMinimumWidth(260)
+        self._w_sim = fw("Сценарій симуляції", self.sim_combo, 3)
+        self.btn_sim_edit = PushButton("⚙ Сценарії…")
+        self.btn_sim_edit.setToolTip("Створити / змінити сценарії на сторінці «🧪 Симулятор пристроїв»")
+        self.btn_sim_edit.clicked.connect(self.open_simulator.emit)
+        self._w_sim_edit = fw(" ", self.btn_sim_edit)
+        self.replay_edit = EditableComboBox()
+        self.replay_edit.setPlaceholderText("файл запису .serrec (або .log / .bin)")
+        self.replay_edit.addItems([p for p in (settings.get("serial_replay_recent") or []) if p])
+        self.replay_edit.setText(settings.get("serial_replay_file") or "")
+        self.replay_edit.setMinimumWidth(300)
+        self._w_replay = fw("Запис", self.replay_edit, 3)
+        self.btn_replay_pick = ToolButton(FIF.FOLDER)
+        self.btn_replay_pick.clicked.connect(self._pick_replay)
+        self._w_replay_pick = fw(" ", self.btn_replay_pick)
+        self.replay_speed = ComboBox()
+        for k, v in ((0.25, "×0.25"), (0.5, "×0.5"), (1.0, "×1 (реальний час)"), (2.0, "×2"), (5.0, "×5"),
+                     (20.0, "×20"), (0.0, "максимально")):
+            self.replay_speed.addItem(v, userData=k)
+        self.replay_speed.setCurrentIndex(2)
+        self._w_replay_speed = fw("Швидкість", self.replay_speed)
+        self.baud_combo = EditableComboBox()
+        self.baud_combo.addItems([str(b) for b in BAUD_RATES])
+        self.baud_combo.setText(str(settings.get("serial_baud")))
+        self.baud_combo.setMinimumWidth(120)
+        self._w_baud = fw("Швидкість", self.baud_combo, 1)
+        self.bits_combo = ComboBox()
+        self.bits_combo.addItems(["8", "7", "6", "5"])
+        self.bits_combo.setCurrentText(str(settings.get("serial_databits")))
+        self._w_bits = fw("Біти", self.bits_combo)
+        self.parity_combo = ComboBox()
+        for k, v in (("N", "None"), ("E", "Even"), ("O", "Odd"), ("M", "Mark"), ("S", "Space")):
+            self.parity_combo.addItem(v, userData=k)
+        self.parity_combo.setCurrentIndex(["N", "E", "O", "M", "S"].index(settings.get("serial_parity") or "N"))
+        self._w_parity = fw("Парність", self.parity_combo)
+        self.stop_combo = ComboBox()
+        self.stop_combo.addItems(["1", "1.5", "2"])
+        self.stop_combo.setCurrentText(str(settings.get("serial_stopbits")))
+        self._w_stop = fw("Стоп", self.stop_combo)
+        self.flow_combo = ComboBox()
+        for k, v in (("none", "Немає"), ("rtscts", "RTS/CTS"), ("xonxoff", "XON/XOFF"), ("dsrdtr", "DSR/DTR")):
+            self.flow_combo.addItem(v, userData=k)
+        self.flow_combo.setCurrentIndex(["none", "rtscts", "xonxoff", "dsrdtr"].index(settings.get("serial_flow") or "none"))
+        self._w_flow = fw("Потік", self.flow_combo)
+        self.btn_connect = PrimaryPushButton("Підключити")
+        self.btn_connect.setMinimumWidth(140)
+        self.btn_connect.clicked.connect(self.toggle_connection)
+        fw(" ", self.btn_connect)
+        card.body.addLayout(row)
+        mode = settings.get("serial_conn_mode") or "serial"
+        self.mode_combo.setCurrentIndex(max(0, self.mode_combo.findData(mode)))
+        self.mode_combo.currentIndexChanged.connect(self._on_mode)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(10)
+        self.chk_dtr = CheckBox("DTR")
+        self.chk_rts = CheckBox("RTS")
+        self.chk_dtr.setToolTip("Data Terminal Ready. Для нативного USB (RP2040, Leonardo, STM32 CDC, ESP32-S3 CDC)\n"
+                                "часто треба увімкнути, інакше плата не надсилає даних.")
+        self.chk_rts.setToolTip("Request To Send. На ESP32 DevKit RTS керує EN (reset).")
+        self.chk_dtr.toggled.connect(lambda v: self.worker and self.worker.set_dtr(v))
+        self.chk_rts.toggled.connect(lambda v: self.worker and self.worker.set_rts(v))
+        row2.addWidget(self.chk_dtr)
+        row2.addWidget(self.chk_rts)
+        self.btn_reset = PushButton("🔄 Reset плати")
+        m = QMenu(self)
+        m.addAction("ESP32 / ESP8266 (RTS→EN)", lambda: self._reset("esp"))
+        m.addAction("Arduino (імпульс DTR)", lambda: self._reset("arduino"))
+        m.addAction("Надіслати BREAK", self._send_break)
+        self.btn_reset.setMenu(m)
+        row2.addWidget(self.btn_reset)
+        self.chk_autoreconnect = CheckBox("Автоперепідключення")
+        self.chk_autoreconnect.setChecked(True)
+        self.chk_autoreconnect.setToolTip("Якщо плату відключили/перезавантажили (USB перепідключився) або обірвалось "
+                                          "мережеве з'єднання — підключитися знову")
+        row2.addWidget(self.chk_autoreconnect)
+        self.chk_replay_loop = CheckBox("По колу")
+        self.chk_replay_tx = CheckBox("Разом з TX")
+        self.chk_replay_tx.setToolTip("Показувати і надіслані тоді дані (як RX)")
+        row2.addWidget(self.chk_replay_loop)
+        row2.addWidget(self.chk_replay_tx)
+        self.btn_replay_pause = PushButton("⏸")
+        self.btn_replay_pause.setCheckable(True)
+        self.btn_replay_pause.toggled.connect(self._replay_pause)
+        row2.addWidget(self.btn_replay_pause)
+        from PyQt6.QtWidgets import QSlider
+        self.replay_slider = QSlider(Qt.Orientation.Horizontal)
+        self.replay_slider.setRange(0, 1000)
+        self.replay_slider.setMinimumWidth(240)
+        self.replay_slider.sliderReleased.connect(
+            lambda: isinstance(self.worker, ReplayWorker) and self.worker.seek(self.replay_slider.value() / 1000))
+        row2.addWidget(self.replay_slider, 2)
+        self.lbl_replay = QLabel("")
+        row2.addWidget(self.lbl_replay)
+        self.lbl_port_info = QLabel("")
+        self.lbl_port_info.setStyleSheet("color: gray;")
+        row2.addWidget(self.lbl_port_info, 1)
+        self.lbl_lines = QLabel("")
+        self.lbl_lines.setStyleSheet("color: gray;")
+        row2.addWidget(self.lbl_lines)
+        card.body.addLayout(row2)
+        self.port_combo.currentIndexChanged.connect(self._on_port_selected)
+        self._on_mode()
+        return card
+
+    def conn_mode(self):
+        return self.mode_combo.currentData() or "serial"
+
+    def _on_mode(self, *_):
+        m = self.conn_mode()
+        net = m in ("tcp", "tcpserver", "udp", "rfc2217")
+        self._w_port.setVisible(m == "serial")
+        self._w_refresh.setVisible(m == "serial")
+        self._w_host.setVisible(m in ("tcp", "udp", "rfc2217"))
+        self._w_rport.setVisible(m in ("tcp", "udp", "rfc2217"))
+        self._w_lport.setVisible(m in ("udp", "tcpserver"))
+        for w in (self._w_sim, self._w_sim_edit):
+            w.setVisible(m == "sim")
+        for w in (self._w_replay, self._w_replay_pick, self._w_replay_speed, self.chk_replay_loop, self.chk_replay_tx,
+                  self.btn_replay_pause, self.replay_slider, self.lbl_replay):
+            w.setVisible(m == "replay")
+        if m == "sim":
+            self.reload_scenarios()
+        self.chk_autoreconnect.setVisible(m not in ("sim", "replay"))
+        for w in (self._w_baud, self._w_bits, self._w_parity, self._w_stop, self._w_flow):
+            w.setVisible(m in ("serial", "rfc2217"))
+        for w in (self.chk_dtr, self.chk_rts, self.btn_reset):
+            w.setVisible(m in ("serial", "rfc2217"))
+        self._w_host.findChildren(QLabel)[0].setText("Адреса пристрою (необов'язково)" if m == "udp" else "Адреса (IP / ім'я)")
+        if m == "udp" and not self.host_edit.text().strip():
+            self.rport_spin.setValue(0)
+        hints = {"tcp": "WiFi-UART міст / ser2net (raw) / сокет-сервер на пристрої. Типові порти: 23, 2323, 8880.",
+                 "tcpserver": "Програма слухає порт; пристрій (ESP, модем) підключається сам. Один клієнт одночасно.",
+                 "udp": "Слухаємо локальний порт; відповіді — на вказану адресу або тому, хто надіслав дані останнім. "
+                        "MAVLink: 14550, NMEA: 10110.",
+                 "rfc2217": "Віддалений COM-порт з керуванням швидкістю, DTR/RTS (ser2net у режимі telnet, ESP-Link).",
+                 "sim": "Віртуальний пристрій: дані генеруються програмою, протокол вмикається сам. Ваші команди йдуть «пристрою».",
+                 "replay": "Програвання запису з тими самими паузами. Записати сесію: «⏺ Запис у файл» → формат .serrec."}
+        if net or m in ("sim", "replay"):
+            self.lbl_port_info.setText("ℹ️ " + hints[m])
+        else:
+            self._on_port_selected()
+        settings.put(serial_conn_mode=m)
+
+    def _build_terminal(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 8, 0, 0)
+        lay.setSpacing(6)
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        self.view_combo = ComboBox()
+        self.view_combo.addItem("Текст", userData="text")
+        self.view_combo.addItem("HEX-дамп", userData="hex")
+        self.view_combo.setCurrentIndex(1 if settings.get("serial_view") == "hex" else 0)
+        self.view_combo.currentIndexChanged.connect(lambda: (settings.put(serial_view=self.view_combo.currentData()),
+                                                             self._rerender()))
+        bar.addWidget(self.view_combo)
+        self.chk_ts = CheckBox("Час")
+        self.chk_ts.setChecked(bool(settings.get("serial_timestamps")))
+        self.chk_ts.toggled.connect(lambda v: (settings.put(serial_timestamps=v), self._rerender()))
+        bar.addWidget(self.chk_ts)
+        self.chk_hl = CheckBox("Підсвічування")
+        self.chk_hl.setToolTip("Кольори рівнів логів ESP-IDF (E/W/I/D), ANSI-кольори, слова error/warning")
+        self.chk_hl.setChecked(bool(settings.get("serial_highlight")))
+        self.chk_hl.toggled.connect(lambda v: (settings.put(serial_highlight=v), self._rerender()))
+        bar.addWidget(self.chk_hl)
+        self.chk_echo = CheckBox("Відправлене")
+        self.chk_echo.setChecked(True)
+        self.chk_echo.setToolTip("Показувати надіслані дані (→)")
+        self.chk_echo.toggled.connect(lambda _: self._rerender())
+        bar.addWidget(self.chk_echo)
+        self.chk_autoscroll = CheckBox("Автопрокрутка")
+        self.chk_autoscroll.setChecked(True)
+        bar.addWidget(self.chk_autoscroll)
+        self.chk_wrap = CheckBox("Перенос")
+        self.chk_wrap.setChecked(True)
+        self.chk_wrap.toggled.connect(lambda v: self.term.setLineWrapMode(
+            QPlainTextEdit.LineWrapMode.WidgetWidth if v else QPlainTextEdit.LineWrapMode.NoWrap))
+        bar.addWidget(self.chk_wrap)
+        bar.addStretch(1)
+        self.filter_edit = LineEdit()
+        self.filter_edit.setPlaceholderText("Фільтр рядків (re:… для regex)")
+        self.filter_edit.setClearButtonEnabled(True)
+        self.filter_edit.setFixedWidth(220)
+        self._filter_timer = QTimer(self)
+        self._filter_timer.setSingleShot(True)
+        self._filter_timer.setInterval(250)
+        self._filter_timer.timeout.connect(self._rerender)
+        self.filter_edit.textChanged.connect(lambda _: self._filter_timer.start())
+        bar.addWidget(self.filter_edit)
+        self.search_edit = LineEdit()
+        self.search_edit.setPlaceholderText("Пошук… (Enter)")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setFixedWidth(170)
+        self.search_edit.textChanged.connect(self._highlight_search)
+        self.search_edit.returnPressed.connect(lambda: self._find(False))
+        bar.addWidget(self.search_edit)
+        b_up = ToolButton(FIF.UP)
+        b_up.clicked.connect(lambda: self._find(True))
+        b_dn = ToolButton(FIF.DOWN)
+        b_dn.clicked.connect(lambda: self._find(False))
+        bar.addWidget(b_up)
+        bar.addWidget(b_dn)
+        self.btn_pause = PushButton("⏸ Пауза")
+        self.btn_pause.setCheckable(True)
+        self.btn_pause.toggled.connect(self._toggle_pause)
+        bar.addWidget(self.btn_pause)
+        b_clear = PushButton("🧹 Очистити")
+        b_clear.setToolTip("Ctrl+L")
+        b_clear.clicked.connect(self.clear_terminal)
+        bar.addWidget(b_clear)
+        self.btn_log = PushButton("⏺ Запис у файл")
+        self.btn_log.setCheckable(True)
+        self.btn_log.setToolTip("*.bin — сирі байти RX; інше розширення — текст з часом і напрямком")
+        self.btn_log.toggled.connect(self._toggle_logging)
+        bar.addWidget(self.btn_log)
+        b_save = PushButton("💾")
+        b_save.setToolTip("Зберегти вміст термінала / сирі дані")
+        b_save.clicked.connect(self._save_buffer)
+        bar.addWidget(b_save)
+        lay.addLayout(bar)
+
+        self.term = QPlainTextEdit()
+        self.term.setReadOnly(True)
+        self.term.setFont(mono_font(11))
+        self.term.setMaximumBlockCount(int(settings.get("serial_max_lines") or 20000))
+        self.term.setUndoRedoEnabled(False)
+        self.term.setStyleSheet("QPlainTextEdit { border-radius: 8px; padding: 6px; }")
+        lay.addWidget(self.term, 1)
+        return w
+
+    def _build_plot(self):
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 8, 0, 0)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        self.plot = LivePlot(int(settings.get("serial_plot_points") or 500))
+        self.plot.series_added.connect(self._on_series_added)
+        split.addWidget(self.plot)
+        side = QWidget()
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(8, 0, 0, 0)
+        self.series_list = QListWidget()
+        self.series_list.itemChanged.connect(lambda it: self.plot.set_visible(it.data(Qt.ItemDataRole.UserRole),
+                                                                              it.checkState() == Qt.CheckState.Checked))
+        sl.addWidget(QLabel("Серії (зніміть позначку, щоб сховати):"))
+        sl.addWidget(self.series_list, 1)
+        self.stats_label = QLabel("")
+        self.stats_label.setFont(mono_font(9.5))
+        self.stats_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.stats_label.setWordWrap(True)
+        sl.addWidget(self.stats_label)
+        r = QHBoxLayout()
+        self.pts_spin = SpinBox()
+        self.pts_spin.setRange(50, 20000)
+        self.pts_spin.setValue(self.plot.max_points)
+        self.pts_spin.valueChanged.connect(lambda v: (self.plot.set_max_points(v), settings.put(serial_plot_points=v)))
+        r.addLayout(field("Точок у вікні", self.pts_spin))
+        sl.addLayout(r)
+        self.chk_named = CheckBox("Лише іменовані (a:1, b=2)")
+        self.chk_named.setToolTip("Ігнорувати рядки без «назва:значення» — зручно, коли в потоці є звичайні логи")
+        sl.addWidget(self.chk_named)
+        self.plot_filter = LineEdit()
+        self.plot_filter.setPlaceholderText("Лише рядки з… (напр. DATA або re:^>)")
+        sl.addWidget(self.plot_filter)
+        r2 = QHBoxLayout()
+        self.btn_plot_pause = PushButton("⏸")
+        self.btn_plot_pause.setCheckable(True)
+        self.btn_plot_pause.setToolTip("Зупинити графік (дані далі йдуть у термінал)")
+        self.btn_plot_pause.toggled.connect(lambda v: setattr(self.plot, "paused", v))
+        b_cl = PushButton("🧹")
+        b_cl.setToolTip("Очистити графік")
+        b_cl.clicked.connect(self._clear_plot)
+        b_csv = PushButton("CSV")
+        b_csv.setToolTip("Експорт даних графіка в CSV")
+        b_csv.clicked.connect(self._export_csv)
+        b_png = PushButton("PNG")
+        b_png.setToolTip("Зберегти картинку графіка")
+        b_png.clicked.connect(self._export_png)
+        for b in (self.btn_plot_pause, b_cl, b_csv, b_png):
+            r2.addWidget(b)
+        sl.addLayout(r2)
+        split.addWidget(side)
+        split.setStretchFactor(0, 1)
+        split.setSizes([900, 260])
+        lay.addWidget(split)
+        return w
+
+    def _build_packets(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 8, 0, 0)
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        self.gap_spin = SpinBox()
+        self.gap_spin.setRange(1, 5000)
+        self.gap_spin.setValue(int(settings.get("serial_frame_gap_ms") or 20))
+        self.gap_spin.valueChanged.connect(self._apply_frame_cfg)
+        bar.addLayout(field("Пауза між пакетами, мс", self.gap_spin))
+        self.delim_edit = LineEdit()
+        self.delim_edit.setPlaceholderText("напр. 0A або 7E (порожньо — за паузою)")
+        self.delim_edit.setFixedWidth(240)
+        self.delim_edit.editingFinished.connect(self._apply_frame_cfg)
+        bar.addLayout(field("Кінець пакета (HEX)", self.delim_edit))
+        self.pk_crc = ComboBox()
+        self.pk_crc.addItem("— без перевірки —", userData=None)
+        for s in crcmod.CATALOG:
+            self.pk_crc.addItem(s.name, userData=("crc", s.name))
+        for n, wbits, _f, _note in crcmod.CHECKSUMS[:3]:
+            self.pk_crc.addItem(n, userData=("sum", n))
+        self.pk_crc.setMinimumWidth(240)
+        self.pk_crc.currentIndexChanged.connect(self._recheck_packets)
+        bar.addLayout(field("CRC в кінці пакета", self.pk_crc))
+        self.pk_order = ComboBox()
+        self.pk_order.addItem("LE (молодший першим)", userData="little")
+        self.pk_order.addItem("BE (старший першим)", userData="big")
+        self.pk_order.currentIndexChanged.connect(self._recheck_packets)
+        bar.addLayout(field("Порядок байтів CRC", self.pk_order))
+        self.pk_skip = SpinBox()
+        self.pk_skip.setRange(0, 64)
+        self.pk_skip.setToolTip("Скільки байтів на початку пакета (заголовок / sync) не входить у CRC")
+        self.pk_skip.valueChanged.connect(self._recheck_packets)
+        bar.addLayout(field("Пропустити на початку", self.pk_skip))
+        self.pk_tail = SpinBox()
+        self.pk_tail.setRange(0, 64)
+        self.pk_tail.setToolTip("Байти після CRC (напр. роздільник \\n), які не входять у CRC")
+        self.pk_tail.valueChanged.connect(self._recheck_packets)
+        bar.addLayout(field("Після CRC", self.pk_tail))
+        bar.addStretch(1)
+        b = PushButton("🧹 Очистити")
+        b.clicked.connect(self._clear_packets)
+        bar.addLayout(field(" ", b))
+        lay.addLayout(bar)
+        self.pk_summary = QLabel("Пакетів: 0")
+        self.pk_summary.setStyleSheet("color: gray;")
+        lay.addWidget(self.pk_summary)
+        self.pk_table = QTableWidget(0, 7)
+        self.pk_table.setHorizontalHeaderLabels(["#", "Час", "Δ мс", "Довж.", "HEX", "ASCII", "CRC"])
+        hh = self.pk_table.horizontalHeader()
+        hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        for i, wdt in ((0, 60), (1, 110), (2, 70), (3, 60), (5, 200), (6, 150)):
+            self.pk_table.setColumnWidth(i, wdt)
+        self.pk_table.verticalHeader().setVisible(False)
+        self.pk_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.pk_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.pk_table.setFont(mono_font(10))
+        self.pk_table.cellDoubleClicked.connect(lambda r, c: copy_text(self.pk_table.item(r, 4).text()))
+        self.pk_table.setToolTip("Подвійний клік — скопіювати HEX пакета")
+        lay.addWidget(self.pk_table, 1)
+        self._packets = []
+        self._last_frame_ts = None
+        self._crc_ok = 0
+        self._crc_bad = 0
+        self._apply_frame_cfg()
+        return w
+
+    def _build_send_bar(self):
+        card = Card()
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.send_edit = HistoryLineEdit()
+        self.send_edit.setPlaceholderText("Дані для відправки…  (↑/↓ — історія, Ctrl+C — надіслати ETX 0x03)")
+        self.send_edit.history = list(settings.get("serial_history") or [])[-200:]
+        self.send_edit.returnPressed.connect(self.send_current)
+        self.send_edit.interrupt_requested.connect(lambda: self._send_bytes(b"\x03", "^C"))
+        self.send_edit.setFont(mono_font(10.5))
+        row.addWidget(self.send_edit, 1)
+        self.send_mode = ComboBox()
+        self.send_mode.addItem("Текст", userData="text")
+        self.send_mode.addItem("HEX", userData="hex")
+        self.send_mode.setToolTip("Текст: підтримує \\n \\r \\t \\xNN.  HEX: «AA 55 01» або «AA5501»")
+        row.addWidget(self.send_mode)
+        self.eol_combo = ComboBox()
+        self.eol_combo.addItems(list(LINE_ENDINGS))
+        self.eol_combo.setCurrentText(LINE_ENDING_KEYS.get(settings.get("serial_line_ending"), "LF (\\n)"))
+        self.eol_combo.currentTextChanged.connect(
+            lambda t: settings.put(serial_line_ending={v: k for k, v in LINE_ENDING_KEYS.items()}.get(t, "LF")))
+        row.addWidget(self.eol_combo)
+        self.btn_send = PrimaryPushButton("Надіслати")
+        self.btn_send.clicked.connect(self.send_current)
+        row.addWidget(self.btn_send)
+        self.chk_repeat = CheckBox("Кожні")
+        self.chk_repeat.toggled.connect(self._toggle_repeat)
+        row.addWidget(self.chk_repeat)
+        self.repeat_ms = SpinBox()
+        self.repeat_ms.setRange(10, 3_600_000)
+        self.repeat_ms.setValue(1000)
+        self.repeat_ms.setSuffix(" мс")
+        self.repeat_ms.valueChanged.connect(lambda v: self._repeat_timer.setInterval(v))
+        row.addWidget(self.repeat_ms)
+        b_file = PushButton("📄 Файл")
+        b_file.setToolTip("Надіслати вміст файлу як є (сирі байти)")
+        b_file.clicked.connect(self._send_file)
+        row.addWidget(b_file)
+        card.body.addLayout(row)
+        self.macro_row = QHBoxLayout()
+        self.macro_row.setSpacing(6)
+        card.body.addLayout(self.macro_row)
+        self._rebuild_macros()
+        return card
+
+    def _rebuild_macros(self):
+        while self.macro_row.count():
+            it = self.macro_row.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        lbl = QLabel("Макроси:")
+        lbl.setStyleSheet("color: gray;")
+        self.macro_row.addWidget(lbl)
+        for m in settings.get("serial_macros") or []:
+            b = TransparentPushButton(m.get("name") or "?")
+            b.setToolTip(("HEX: " if m.get("hex") else "") + m.get("data", ""))
+            b.clicked.connect(lambda _=False, m=m: self._send_macro(m))
+            self.macro_row.addWidget(b)
+        edit = TransparentPushButton("✎ Редагувати")
+        edit.clicked.connect(self._edit_macros)
+        self.macro_row.addWidget(edit)
+        self.macro_row.addStretch(1)
+
+    # ============================ порти ============================
+    def _on_ports(self, ports):
+        current = self.current_port()
+        self.port_combo.blockSignals(True)
+        self.port_combo.clear()
+        for p in ports:
+            label = p.short()
+            if p.vidpid:
+                label += f"  [{p.vidpid}]"
+            self.port_combo.addItem(label, userData=p.device)
+        want = current or settings.get("serial_last_port")
+        idx = next((i for i, p in enumerate(ports) if p.device == want), -1)
+        if idx >= 0:
+            self.port_combo.setCurrentIndex(idx)
+        elif want:
+            self.port_combo.setText(want)
+        elif ports:
+            self.port_combo.setCurrentIndex(0)
+        self.port_combo.blockSignals(False)
+        self._on_port_selected()
+
+    def current_port(self):
+        idx = self.port_combo.currentIndex()
+        text = self.port_combo.text().strip() if hasattr(self.port_combo, "text") else ""
+        if 0 <= idx < self.port_combo.count():
+            data = self.port_combo.itemData(idx)
+            label = self.port_combo.itemText(idx) if hasattr(self.port_combo, "itemText") else ""
+            if data and (not text or text == label or text.startswith(str(data))):
+                return data
+        if not text:
+            return ""
+        token = text.split(" — ")[0].strip()
+        for ic in FAMILY_ICON.values():
+            token = token.replace(ic, "").strip()
+        return token
+
+    def _on_port_selected(self, *_):
+        p = self.watcher.find(self.current_port())
+        if p is None:
+            self.lbl_port_info.setText("")
+            return
+        bits = [x for x in (p.manufacturer, p.product, f"S/N {p.serial_number}" if p.serial_number else "",
+                            p.hint) if x]
+        self.lbl_port_info.setText(" · ".join(bits))
+        if not self.worker:
+            self.chk_dtr.setChecked(p.family == "rp2040" or (p.vid, p.pid) in ((0x0483, 0x5740), (0x16C0, 0x0483)))
+
+    # ========================== з'єднання ==========================
+    def toggle_connection(self):
+        if self.worker:
+            self._want_reconnect = None
+            self._reconnect_timer.stop()
+            self.disconnect_port()
+        else:
+            self.connect_port()
+
+    def open_port(self, device, baud=None):
+        """Відкрити порт ззовні (з головного меню / після прошивки / з конструктора)."""
+        self._suspended_for = None
+        if self.conn_mode() != "serial":
+            self.mode_combo.setCurrentIndex(self.mode_combo.findData("serial"))
+        if self.worker and self.worker.port == device and (baud is None or str(baud) == self.baud_combo.text()):
+            return
+        if self.worker:
+            self.disconnect_port()
+            if self.worker:
+                self.worker.wait(1500)
+        idx = next((i for i in range(self.port_combo.count()) if self.port_combo.itemData(i) == device), -1)
+        if idx >= 0:
+            self.port_combo.setCurrentIndex(idx)
+        else:
+            self.port_combo.setText(device)
+        if baud:
+            self.baud_combo.setText(str(baud))
+        QTimer.singleShot(100, self.connect_port)
+
+    def connect_port(self):
+        mode = self.conn_mode()
+        if mode in ("tcp", "tcpserver", "udp"):
+            return self._connect_net(mode)
+        if mode in ("sim", "replay"):
+            return self._connect_virtual(mode)
+        port = self.current_port() if mode == "serial" else self._rfc_url()
+        if not port:
+            QMessageBox.warning(self, "Serial", "Оберіть або введіть порт.")
+            return
+        try:
+            baud = int(self.baud_combo.text().strip())
+        except ValueError:
+            QMessageBox.warning(self, "Serial", "Некоректна швидкість (baudrate).")
+            return
+        owner = self.registry.owner_of(port) if mode == "serial" else None
+        if owner and owner != OWNER:
+            QMessageBox.warning(self, "Serial", f"Порт {port} зараз використовує: {owner}.")
+            return
+        stop = float(self.stop_combo.currentText())
+        stop = int(stop) if stop.is_integer() else stop
+        self.worker = SerialWorker(port, baud, int(self.bits_combo.currentText()), self.parity_combo.currentData(),
+                                   stop, self.flow_combo.currentData(),
+                                   dtr=self.chk_dtr.isChecked(), rts=self.chk_rts.isChecked())
+        self.worker.data.connect(self._on_data)
+        self.worker.error.connect(self._on_error)
+        self.worker.opened.connect(self._on_opened)
+        self.worker.closed.connect(self._on_closed)
+        self.worker.lines_changed.connect(self._on_lines)
+        self.btn_connect.setEnabled(False)
+        self.chip_state.set("◌ Підключення…", "warn")
+        self.worker.start()
+
+    def _rfc_url(self):
+        host = self.host_edit.text().strip()
+        if not host or not self.rport_spin.value():
+            QMessageBox.warning(self, "RFC2217", "Вкажіть адресу і порт (ser2net telnet: зазвичай 2000+, ESP-Link: 23).")
+            return ""
+        return f"rfc2217://{host}:{self.rport_spin.value()}"
+
+    def _connect_net(self, mode):
+        host = self.host_edit.text().strip()
+        if mode == "tcp" and (not host or not self.rport_spin.value()):
+            QMessageBox.warning(self, "TCP", "Вкажіть IP-адресу (або ім'я) і порт пристрою.")
+            return
+        if mode == "udp" and host and not self.rport_spin.value():
+            host = ""
+        self.worker = NetWorker(mode, host, self.rport_spin.value(), self.lport_spin.value())
+        self.worker.data.connect(self._on_data)
+        self.worker.error.connect(self._on_error)
+        self.worker.opened.connect(self._on_opened)
+        self.worker.closed.connect(self._on_closed)
+        self.worker.note.connect(lambda t: (self._sys(t), self.chip_state.set(f"● {self.worker.describe()}", "ok")
+                                            if self.worker else None))
+        self.btn_connect.setEnabled(False)
+        self.chip_state.set("◌ Підключення…", "warn")
+        self.worker.start()
+
+    # ---------- симулятор / відтворення ----------
+    def reload_scenarios(self, select=None):
+        cur = select or self.sim_combo.currentData() or settings.get("serial_sim_last")
+        self.sim_combo.blockSignals(True)
+        self.sim_combo.clear()
+        for sc in settings.get("serial_sim_scenarios") or []:
+            self.sim_combo.addItem(sc["name"], userData=sc["id"])
+        if self.sim_combo.count() == 0:
+            self.sim_combo.addItem("(немає — створіть у «⚙ Сценарії…»)", userData=None)
+        i = self.sim_combo.findData(cur)
+        self.sim_combo.setCurrentIndex(max(0, i))
+        self.sim_combo.blockSignals(False)
+
+    def start_simulation(self, scenario_id):
+        """Запустити сценарій у моніторі (зі сторінки симулятора)."""
+        if self.worker:
+            self.disconnect_port()
+            self.worker.wait(1500) if self.worker else None
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData("sim"))
+        self.reload_scenarios(scenario_id)
+        QTimer.singleShot(150, self.connect_port)
+
+    def open_recording(self, path):
+        if self.worker:
+            self.disconnect_port()
+            self.worker.wait(1500) if self.worker else None
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData("replay"))
+        self.replay_edit.setText(path)
+        QTimer.singleShot(150, self.connect_port)
+
+    def _pick_replay(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Запис сесії", os.path.dirname(self.replay_edit.text()),
+                                           "Записи (*.serrec *.log *.txt *.bin);;Усі (*)")
+        if p:
+            self.replay_edit.setText(p)
+
+    def _replay_pause(self, on):
+        if isinstance(self.worker, ReplayWorker):
+            self.worker.paused = on
+        self.btn_replay_pause.setText("▶" if on else "⏸")
+
+    def _replay_progress(self, cur, dur):
+        if not self.replay_slider.isSliderDown():
+            self.replay_slider.setValue(int(cur / dur * 1000) if dur else 0)
+        self.lbl_replay.setText(f"{cur:.1f} / {dur:.1f} с")
+
+    def _connect_virtual(self, mode):
+        if mode == "sim":
+            sid = self.sim_combo.currentData()
+            sc = next((s for s in settings.get("serial_sim_scenarios") or [] if s["id"] == sid), None)
+            if not sc:
+                QMessageBox.information(self, "Симулятор", "Спочатку створіть сценарій: «⚙ Сценарії…».")
+                return
+            settings.put(serial_sim_last=sid)
+            self.worker = SimWorker(sc)
+            dec = self.worker.decoder
+            if dec:
+                self.proto.select_protocol(dec)
+        else:
+            path = self.replay_edit.text().strip()
+            if not os.path.isfile(path):
+                QMessageBox.warning(self, "Відтворення", "Оберіть файл запису.")
+                return
+            rec = [p for p in (settings.get("serial_replay_recent") or []) if p != path]
+            settings.put(serial_replay_file=path, serial_replay_recent=[path] + rec[:9])
+            self.worker = ReplayWorker(path, self.replay_speed.currentData(), self.chk_replay_loop.isChecked(),
+                                       self.chk_replay_tx.isChecked())
+            self.worker.progress.connect(self._replay_progress)
+            self.btn_replay_pause.setChecked(False)
+        self.proto.reset()
+        self.worker.data.connect(self._on_data)
+        self.worker.error.connect(self._on_error)
+        self.worker.opened.connect(self._on_opened)
+        self.worker.closed.connect(self._on_closed)
+        self.worker.note.connect(self._sys)
+        self.btn_connect.setEnabled(False)
+        self.worker.start()
+
+    def disconnect_port(self):
+        if self.worker:
+            self.worker.stop()
+
+    def _on_opened(self):
+        w = self.worker
+        virt = isinstance(w, (SimWorker, ReplayWorker))
+        net = isinstance(w, NetWorker) or virt
+        if (isinstance(w, NetWorker) or "rfc2217://" in w.port) and not virt:
+            host = self.host_edit.text().strip()
+            hosts = [h for h in (settings.get("serial_net_hosts") or []) if h and h != host]
+            if host:
+                hosts.insert(0, host)
+                if self.host_edit.findText(host) < 0:
+                    self.host_edit.insertItem(0, host)
+            settings.put(serial_net_host=host, serial_net_hosts=hosts[:15], serial_net_port=self.rport_spin.value(),
+                         serial_net_local=self.lport_spin.value())
+        if isinstance(w, SerialWorker):
+            if "://" not in w.port:
+                self.registry.claim(w.port, OWNER)
+                settings.put(serial_last_port=w.port)
+            settings.put(serial_baud=int(w.params["baud"]),
+                         serial_databits=int(w.params["bytesize"]), serial_parity=w.params["parity"],
+                         serial_stopbits=w.params["stopbits"], serial_flow=w.params["flow"])
+        self._set_connected_ui(True)
+        if virt and isinstance(w, ReplayWorker) and w.meta.get("protocol"):
+            self.proto.select_protocol(w.meta["protocol"])
+        if net:
+            extra = {"udp": " — чекаю на дані", "tcpserver": " — чекаю на клієнта"}.get(w.mode, "")
+            self._sys(f"Підключено: {w.describe()}{extra}")
+        else:
+            self._sys(f"Підключено до {w.port} @ {w.params['baud']} "
+                      f"{w.params['bytesize']}{w.params['parity']}{w.params['stopbits']}")
+        self._reconnect_timer.stop()
+        self._reconnect_timer.setInterval(800)
+        self._want_reconnect = None
+        self.status_changed.emit(w.describe(), "online")
+
+    def _on_closed(self, reason):
+        w = self.worker
+        port = w.port if w else ""
+        params = dict(w.params) if w else {}
+        if w:
+            try:
+                w.wait(1000)
+            except Exception:
+                pass
+        net = isinstance(w, NetWorker) or "://" in port
+        virt = isinstance(w, (SimWorker, ReplayWorker))
+        self.worker = None
+        if not net:
+            self.registry.release(port, OWNER)
+        self._set_connected_ui(False)
+        if self.chk_repeat.isChecked():
+            self.chk_repeat.setChecked(False)
+        tail = self.disp_text.flush()
+        if tail:
+            self.pending.append(("flush", b"", time.time()))
+        if reason == "end":
+            self._sys("▶ Відтворення завершено")
+            self.status_changed.emit("", "idle")
+            return
+        if virt:
+            self._sys(f"Зупинено: {w.describe()}")
+            self.status_changed.emit("", "idle")
+            return
+        if reason == "lost":
+            self._sys(f"З'єднання {port} втрачено" if net else f"Порт {port} зник (відключено / перезавантаження USB)", "warn")
+            if self.chk_autoreconnect.isChecked():
+                self._want_reconnect = params
+                if net:
+                    self._want_reconnect["netmode"] = True
+                    self._reconnect_timer.setInterval(2000)
+                self._reconnect_timer.start()
+                self.chip_state.set("◌ Чекаю на пристрій…", "warn")
+                self.status_changed.emit(f"{port}: чекаю на пристрій", "lost")
+                return
+        elif reason == "":
+            if self._suspended_for:
+                self._sys(f"Порт {port} тимчасово звільнено для прошивки", "warn")
+            else:
+                self._sys(f"Відключено від {port}")
+        elif reason == "error" and self._want_reconnect:
+            self._reconnect_timer.start()   # пристрій ще не готовий — пробуємо далі
+            return
+        self.status_changed.emit("", "idle")
+
+    def _try_reconnect(self):
+        if not self._want_reconnect or self.worker:
+            self._reconnect_timer.stop()
+            return
+        if self._want_reconnect.get("netmode"):
+            self._reconnect_timer.stop()
+            self.connect_port()      # поля підключення не змінювались (були заблоковані)
+            return
+        port = self._want_reconnect["port"]
+        if self.watcher.find(port) is None and not os.path.exists(port):
+            return
+        if self.registry.owner_of(port):
+            return
+        self._reconnect_timer.stop()
+        self.baud_combo.setText(str(self._want_reconnect["baud"]))
+        idx = next((i for i in range(self.port_combo.count()) if self.port_combo.itemData(i) == port), -1)
+        if idx >= 0:
+            self.port_combo.setCurrentIndex(idx)
+        else:
+            self.port_combo.setText(port)
+        self.connect_port()
+
+    def _on_error(self, text):
+        if self.worker and not self.worker.ser:
+            self.btn_connect.setEnabled(True)
+            if self._want_reconnect:
+                return  # ще не готовий після перепідключення — спробуємо пізніше
+            QMessageBox.warning(self, "Serial", text)
+        else:
+            self._sys(text, "err")
+
+    def _on_release_requested(self, device):
+        if self.worker and self.worker.port == device:
+            self._suspended_for = {"port": device, "baud": self.worker.params["baud"]}
+            self._reconnect_timer.stop()
+            self._want_reconnect = None
+            self.worker.stop()
+            self.worker.wait(2000)
+            self.registry.release(device, OWNER)
+
+    def _on_reclaim(self, device):
+        if self._suspended_for and self._suspended_for["port"] == device:
+            info = self._suspended_for
+            self._suspended_for = None
+            self._want_reconnect = {**info, "bytesize": 8, "parity": "N", "stopbits": 1, "flow": "none"}
+            self._reconnect_timer.start()
+
+    def _on_lines(self, st):
+        txt = "  ".join(f"{'●' if v else '○'} {k}" for k, v in st.items())
+        self.lbl_lines.setText(txt)
+
+    def _set_connected_ui(self, on):
+        self.btn_connect.setEnabled(True)
+        self.btn_connect.setText("Відключити" if on else "Підключити")
+        for wdg in (self.port_combo, self.baud_combo, self.bits_combo, self.parity_combo, self.stop_combo,
+                    self.flow_combo, self.btn_refresh, self.mode_combo, self.host_edit, self.rport_spin, self.lport_spin,
+                    self.sim_combo, self.replay_edit, self.btn_replay_pick, self.replay_speed, self.chk_replay_loop,
+                    self.chk_replay_tx):
+            wdg.setEnabled(not on)
+        self.btn_send.setEnabled(on)
+        self.btn_reset.setEnabled(on)
+        if on:
+            self.chip_state.set(f"● {self.worker.describe()}", "ok")
+        else:
+            self.chip_state.set("● Відключено", "dim")
+            self.lbl_lines.setText("")
+
+    def _reset(self, style):
+        if self.worker:
+            self.worker.pulse_reset(style)
+            self._sys(f"Reset ({'ESP' if style == 'esp' else 'Arduino'})")
+            self.chk_rts.blockSignals(True)
+            self.chk_rts.setChecked(False)
+            self.chk_rts.blockSignals(False)
+            if style == "esp":
+                self.chk_dtr.blockSignals(True)
+                self.chk_dtr.setChecked(False)
+                self.chk_dtr.blockSignals(False)
+
+    def _send_break(self):
+        if self.worker:
+            self.worker.send_break()
+            self._sys("BREAK")
+
+    # =========================== дані ===========================
+    def _on_data(self, data, ts):
+        if self._rec:
+            self._rec.add("rx", data, ts)
+        self.pending.append(("rx", data, ts))
+        self._rx_total += len(data)
+
+    def _sys(self, text, kind="sys"):
+        self.pending.append(("sys", text.encode("utf-8"), time.time(), kind))
+
+    def _store(self, item):
+        self.raw.append(item)
+        self.raw_size += len(item[1])
+        while self.raw_size > RAW_CAP and self.raw:
+            old = self.raw.popleft()
+            self.raw_size -= len(old[1])
+
+    def _flush(self):
+        now = time.time()
+        self.crash.idle(now)
+        fr = self.frames.idle(now)
+        if fr:
+            self._add_packet(*fr)
+        if not self.pending:
+            return
+        items, self.pending = self.pending, []
+        lines_out = []
+        for it in items:
+            kind = it[0]
+            if kind == "flush":
+                t = self.disp_text.flush()
+                if t:
+                    lines_out.append((t[0], t[1], "rx"))
+                lt = self.line_text.flush()
+                if lt:
+                    self._on_complete_line(*lt)
+                continue
+            self._store(it)
+            if kind == "rx":
+                for ts, line in self.line_text.feed(it[1], it[2]):
+                    self._on_complete_line(ts, line)
+                for fr in self.frames.feed(it[1], it[2]):
+                    self._add_packet(*fr)
+                if self.proto.dec is not None:
+                    self.proto.feed(it[1], it[2])
+                if self._log_file and self._log_binary:
+                    self._log_file.write(it[1])
+            elif kind == "tx" and self._log_file and not self._log_binary:
+                self._log_file.write(f"[{ts_str(it[2])}] TX: {it[1].decode('utf-8', 'replace').rstrip()}\n")
+            if not self.paused:
+                lines_out.extend(self._render_item(it))
+        if not self.paused:
+            self._emit_lines(lines_out)
+        if self._plot_dirty and self.tabs.currentIndex() == 1:
+            self._plot_dirty = False
+            self.plot.update()
+
+    def _on_complete_line(self, ts, line):
+        self._lines_total += 1
+        self.crash.feed_line(ts, strip_ansi(line))
+        if self._log_file and not self._log_binary:
+            self._log_file.write(f"[{ts_str(ts)}] {strip_ansi(line)}\n")
+        if self.crash.detector.cur is not None:
+            return          # дамп регістрів падіння — не дані для графіка
+        if self.proto.dec is not None and not self.proto.dec.text_based:
+            return          # бінарний протокол: «рядки» — сміття; поля на графік — через «Повідомлення»
+        if self.plot.paused:
+            return
+        pf = self.plot_filter.text().strip()
+        clean = strip_ansi(line)
+        if pf:
+            if pf.startswith("re:"):
+                try:
+                    if not re.search(pf[3:], clean):
+                        return
+                except re.error:
+                    return
+            elif pf.lower() not in clean.lower():
+                return
+        pairs = parse_line(clean)
+        if self.chk_named.isChecked():
+            pairs = [p for p in pairs if not p[0].isdigit()]
+        if pairs:
+            self.plot.add_samples(pairs)
+            self._plot_dirty = True
+
+    def _render_item(self, it):
+        """→ list[(ts, text, kind)] для дисплея (лише завершені рядки)."""
+        kind = it[0]
+        if kind == "sys":
+            return [(it[2], "── " + it[1].decode("utf-8") + " ──", it[3] if len(it) > 3 else "sys")]
+        if kind == "dec":      # розшифровка падіння — звичайні рядки, без рамок
+            return [(it[2], ln, it[3]) for ln in it[1].decode("utf-8").splitlines()]
+        hexmode = self.view_combo.currentData() == "hex"
+        if kind == "tx":
+            if not self.chk_echo.isChecked():
+                return []
+            if hexmode:
+                return self.disp_hex.feed(it[1], it[2], "tx")
+            out = []
+            t = self.disp_text.flush()
+            if t:
+                out.append((t[0], t[1], "rx"))
+            shown = it[3] if len(it) > 3 else it[1].decode("utf-8", "replace").rstrip("\r\n")
+            out.append((it[2], "→ " + shown, "tx"))
+            return out
+        if hexmode:
+            return self.disp_hex.feed(it[1], it[2], "rx")
+        return [(ts, line, "rx") for ts, line in self.disp_text.feed(it[1], it[2])]
+
+    def _filter_ok(self, text):
+        f = self.filter_edit.text().strip()
+        if not f:
+            return True
+        if f.startswith("re:"):
+            try:
+                return re.search(f[3:], text, re.I) is not None
+            except re.error:
+                return True
+        return f.lower() in text.lower()
+
+    def _emit_lines(self, lines):
+        hexmode = self.view_combo.currentData() == "hex"
+        tail = self.disp_hex.tail() if hexmode else self.disp_text.tail()
+        if not lines and not self._tail_active and not tail:
+            return
+        cur = QTextCursor(self.term.document())
+        cur.movePosition(QTextCursor.MoveOperation.End)
+        cur.beginEditBlock()
+        if self._tail_active:
+            cur.movePosition(QTextCursor.MoveOperation.StartOfBlock, QTextCursor.MoveMode.KeepAnchor)
+            cur.removeSelectedText()
+            self._tail_active = False
+            self._need_block = False
+        show_ts = self.chk_ts.isChecked()
+        hl = self.chk_hl.isChecked()
+        for item in lines:
+            ts, text, kind = item[0], item[1], item[2]
+            if kind == "rx" and not hexmode:
+                k = classify(text) if hl else "rx"
+                text = strip_ansi(text)
+                if not self._filter_ok(text):
+                    continue
+                kind = k
+            self._insert_line(cur, ts, text, kind, show_ts)
+            self._need_block = True
+        if tail and tail[1]:
+            ttext = tail[1]
+            kind = tail[2] if hexmode else "rx"
+            if not hexmode:
+                ttext = strip_ansi(ttext)
+            if hexmode or self._filter_ok(ttext):
+                self._insert_line(cur, tail[0], ttext, kind, show_ts)
+                self._tail_active = True
+        cur.endEditBlock()
+        if self.chk_autoscroll.isChecked():
+            sb = self.term.verticalScrollBar()
+            sb.setValue(sb.maximum())
+
+    def _insert_line(self, cur, ts, text, kind, show_ts):
+        if self._need_block:
+            cur.insertBlock()
+        if show_ts and ts:
+            f = QTextCharFormat()
+            f.setForeground(QColor(kind_color("dim")))
+            cur.insertText(ts_str(ts) + "  ", f)
+        f = QTextCharFormat()
+        col = kind_color(kind)
+        if col:
+            f.setForeground(QColor(col))
+        cur.insertText(text, f)
+
+    def _rerender(self):
+        self.disp_text.reset()
+        self.disp_hex.reset()
+        self.disp_hex.gap = self.gap_spin.value() / 1000.0
+        self.term.clear()
+        self._need_block = False
+        self._tail_active = False
+        lines = []
+        for it in self.raw:
+            lines.extend(self._render_item(it))
+        self._emit_lines(lines)
+        self._highlight_search()
+
+    def clear_terminal(self):
+        self.raw.clear()
+        self.raw_size = 0
+        self._rerender()
+
+    def _toggle_pause(self, on):
+        self.paused = on
+        self.btn_pause.setText("▶ Продовжити" if on else "⏸ Пауза")
+        if not on:
+            self._rerender()
+
+    # ============================ пошук ============================
+    def _highlight_search(self, *_):
+        q = self.search_edit.text()
+        sels = []
+        if q:
+            doc = self.term.document()
+            cur = QTextCursor(doc)
+            fmt = QTextCharFormat()
+            fmt.setBackground(QColor(settings.get("accent")))
+            fmt.setForeground(QColor("#ffffff"))
+            while len(sels) < 2000:
+                cur = doc.find(q, cur)
+                if cur.isNull():
+                    break
+                s = QTextEdit.ExtraSelection()
+                s.cursor = cur
+                s.format = fmt
+                sels.append(s)
+        self.term.setExtraSelections(sels)
+
+    def _find(self, backward):
+        q = self.search_edit.text()
+        if not q:
+            return
+        from PyQt6.QtGui import QTextDocument
+        flags = QTextDocument.FindFlag.FindBackward if backward else QTextDocument.FindFlag(0)
+        if not self.term.find(q, flags):
+            cur = self.term.textCursor()
+            cur.movePosition(QTextCursor.MoveOperation.End if backward else QTextCursor.MoveOperation.Start)
+            self.term.setTextCursor(cur)
+            self.term.find(q, flags)
+        self.chk_autoscroll.setChecked(False)
+
+    # ============================ відправка ============================
+    def _payload_from_input(self, text, is_hex):
+        if is_hex:
+            return parse_hex_bytes(text)
+        return escape_text_to_bytes(text) + LINE_ENDINGS.get(self.eol_combo.currentText(), b"")
+
+    def send_current(self):
+        text = self.send_edit.text()
+        is_hex = self.send_mode.currentData() == "hex"
+        try:
+            payload = self._payload_from_input(text, is_hex)
+        except ValueError as e:
+            self.chk_repeat.setChecked(False)
+            QMessageBox.warning(self, "HEX", f"Некоректні HEX-дані: {e}")
+            return
+        if not payload:
+            return
+        shown = text if not is_hex else "HEX " + " ".join(f"{b:02X}" for b in payload)
+        if self._send_bytes(payload, shown) and not self._repeat_timer.isActive():
+            self.send_edit.add_to_history(text)
+            settings.put(serial_history=self.send_edit.history[-200:])
+            self.send_edit.clear()
+
+    def _send_bytes(self, payload, shown=None):
+        if not self.worker or not self.worker.ser:
+            self.chk_repeat.setChecked(False)
+            return False
+        try:
+            self.worker.write(payload)
+        except Exception as e:
+            self._sys(f"Помилка відправки: {e}", "err")
+            return False
+        self._tx_total += len(payload)
+        if self._rec:
+            self._rec.add("tx", payload, time.time())
+        item = ("tx", payload, time.time()) if shown is None else ("tx", payload, time.time(), shown)
+        self.pending.append(item)
+        return True
+
+    def _send_macro(self, m):
+        try:
+            if m.get("hex"):
+                payload = parse_hex_bytes(m.get("data", ""))
+            else:
+                payload = escape_text_to_bytes(m.get("data", "")) + LINE_ENDINGS.get(self.eol_combo.currentText(), b"")
+        except ValueError as e:
+            QMessageBox.warning(self, "Макрос", f"Некоректні HEX-дані: {e}")
+            return
+        self._send_bytes(payload, ("HEX " + " ".join(f"{b:02X}" for b in payload)) if m.get("hex") else m.get("data"))
+
+    def _edit_macros(self):
+        dlg = MacroDialog(settings.get("serial_macros") or [], self)
+        if dlg.exec():
+            settings.put(serial_macros=dlg.macros())
+            self._rebuild_macros()
+
+    def _toggle_repeat(self, on):
+        if on:
+            if not self.worker:
+                self.chk_repeat.setChecked(False)
+                return
+            self._repeat_timer.setInterval(self.repeat_ms.value())
+            self._repeat_timer.start()
+        else:
+            self._repeat_timer.stop()
+
+    def _send_file(self):
+        if not self.worker:
+            QMessageBox.information(self, "Serial", "Спочатку підключіться до порту.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Надіслати файл")
+        if not path:
+            return
+        with open(path, "rb") as f:
+            data = f.read()
+        if len(data) > 4 * 1024 * 1024 and QMessageBox.question(self, "Файл", f"Файл {human_size(len(data))}. Надіслати?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        if self._send_bytes(data, f"[файл {os.path.basename(path)}, {human_size(len(data))}]"):
+            self._sys(f"Надіслано {len(data)} байт з {os.path.basename(path)}")
+
+    # ============================ графік ============================
+    def _on_series_added(self, name):
+        it = QListWidgetItem(f"■ {name}")
+        it.setData(Qt.ItemDataRole.UserRole, name)
+        it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        it.setCheckState(Qt.CheckState.Checked)
+        it.setForeground(QColor(self.plot.series[name].color))
+        self.series_list.addItem(it)
+
+    def _clear_plot(self):
+        self.plot.clear()
+        self.series_list.clear()
+        self.stats_label.setText("")
+
+    def _export_csv(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Експорт CSV", "serial_plot.csv", "CSV (*.csv)")
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.plot.to_csv())
+
+    def _export_png(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Зберегти графік", "serial_plot.png", "PNG (*.png)")
+        if path:
+            self.plot.grab().save(path)
+
+    # ============================ пакети ============================
+    def _apply_frame_cfg(self):
+        self.frames.gap = self.gap_spin.value() / 1000.0
+        self.disp_hex.gap = self.frames.gap
+        settings.put(serial_frame_gap_ms=self.gap_spin.value())
+        try:
+            self.frames.delim = parse_hex_bytes(self.delim_edit.text()) if self.delim_edit.text().strip() else b""
+            self.delim_edit.setStyleSheet("")
+        except ValueError:
+            self.frames.delim = b""
+            self.delim_edit.setStyleSheet("color: #ef4444;")
+
+    def _crc_check(self, frame):
+        spec = self.pk_crc.currentData()
+        if not spec:
+            return None, ""
+        kind, name = spec
+        if kind == "crc":
+            s = crcmod.BY_NAME[name]
+            width, fn = s.width, (lambda d, s=s: crcmod.crc_compute(s, d))
+        else:
+            n, width, fn, _ = next(c for c in crcmod.CHECKSUMS if c[0] == name)
+        nbytes = (width + 7) // 8
+        skip, after = self.pk_skip.value(), self.pk_tail.value()
+        end = len(frame) - after
+        if end - nbytes <= skip:
+            return False, "коротко"
+        body = frame[skip:end - nbytes]
+        got = int.from_bytes(frame[end - nbytes:end], self.pk_order.currentData())
+        calc = fn(body)
+        ok = calc == got
+        return ok, ("✅ " if ok else "❌ ") + crcmod.fmt_value(calc, width) + ("" if ok else f" ≠ {crcmod.fmt_value(got, width)}")
+
+    def _add_packet(self, ts, frame):
+        self._packets.append((ts, frame))
+        if len(self._packets) > 5000:
+            self._packets = self._packets[-4000:]
+            self._rebuild_packet_table()
+            return
+        self._append_packet_row(ts, frame)
+
+    def _append_packet_row(self, ts, frame):
+        t = self.pk_table
+        dt = "" if self._last_frame_ts is None else f"{(ts - self._last_frame_ts) * 1000:.0f}"
+        self._last_frame_ts = ts
+        self.frame_count += 1
+        ok, crc_text = self._crc_check(frame)
+        if ok is True:
+            self._crc_ok += 1
+        elif ok is False:
+            self._crc_bad += 1
+        r = t.rowCount()
+        t.insertRow(r)
+        hx = " ".join(f"{b:02X}" for b in frame[:256]) + (" …" if len(frame) > 256 else "")
+        asc = "".join(chr(b) if 32 <= b < 127 else "·" for b in frame[:128])
+        vals = [str(self.frame_count), ts_str(ts), dt, str(len(frame)), hx, asc, crc_text]
+        for c, v in enumerate(vals):
+            it = QTableWidgetItem(v)
+            if c == 6 and ok is not None:
+                it.setForeground(QColor(kind_color("ok" if ok else "err")))
+            t.setItem(r, c, it)
+        if self.chk_autoscroll.isChecked():
+            t.scrollToBottom()
+        extra = f"   ·   CRC: ✅ {self._crc_ok}  ❌ {self._crc_bad}" if self.pk_crc.currentData() else ""
+        self.pk_summary.setText(f"Пакетів: {self.frame_count}{extra}")
+
+    def _rebuild_packet_table(self):
+        self.pk_table.setRowCount(0)
+        self._last_frame_ts = None
+        self.frame_count = 0
+        self._crc_ok = self._crc_bad = 0
+        self.pk_table.setUpdatesEnabled(False)
+        for ts, fr in self._packets:
+            self._append_packet_row(ts, fr)
+        self.pk_table.setUpdatesEnabled(True)
+
+    def _recheck_packets(self, *_):
+        self._rebuild_packet_table()
+
+    def _clear_packets(self):
+        self._packets = []
+        self._rebuild_packet_table()
+        self.pk_summary.setText("Пакетів: 0")
+
+    # ============================ файли/статистика ============================
+    def _toggle_logging(self, on):
+        if on:
+            path, flt = QFileDialog.getSaveFileName(self, "Записувати потік у файл",
+                                                    time.strftime("serial_%Y%m%d_%H%M%S.serrec"),
+                                                    "Сесія для відтворення (*.serrec);;Текст з часом (*.log *.txt);;Сирі байти (*.bin)")
+            if not path:
+                self.btn_log.blockSignals(True)
+                self.btn_log.setChecked(False)
+                self.btn_log.blockSignals(False)
+                return
+            if path.lower().endswith(".serrec") or ("serrec" in flt and "." not in os.path.basename(path)):
+                if not path.lower().endswith(".serrec"):
+                    path += ".serrec"
+                w = self.worker
+                self._rec = SessionRecorder(path, {"port": w.port if w else "", "baud": (w.params or {}).get("baud") if w else None,
+                                                   "protocol": self.proto.combo.currentData() or ""})
+                self.btn_log.setText("⏹ Зупинити запис")
+                self._sys(f"Запис сесії в {path} (відтворення: режим «▶ Відтворення запису»)")
+                return
+            self._log_binary = path.lower().endswith(".bin")
+            self._log_file = open(path, "ab" if self._log_binary else "a", **({} if self._log_binary else {"encoding": "utf-8"}))
+            self.btn_log.setText("⏹ Зупинити запис")
+            self._sys(f"Запис у {path}")
+        else:
+            if self._rec:
+                self._sys(f"Запис збережено: {self._rec.path} ({human_size(self._rec.bytes)})")
+                self._rec.close()
+                self._rec = None
+            if self._log_file:
+                self._log_file.close()
+                self._log_file = None
+            self.btn_log.setText("⏺ Запис у файл")
+
+    def _save_buffer(self):
+        path, flt = QFileDialog.getSaveFileName(self, "Зберегти", time.strftime("serial_%H%M%S.txt"),
+                                                "Видимий текст (*.txt);;Сирі RX-байти (*.bin)")
+        if not path:
+            return
+        if path.lower().endswith(".bin") or "bin" in flt:
+            with open(path, "wb") as f:
+                for it in self.raw:
+                    if it[0] == "rx":
+                        f.write(it[1])
+        else:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.term.toPlainText())
+
+    def _update_stats(self):
+        rate = self._rx_total - self._last_rx_total
+        self._last_rx_total = self._rx_total
+        self._rate_rx.append(rate)
+        avg = sum(self._rate_rx) / max(1, len(self._rate_rx))
+        if self.worker or self._rx_total:
+            self.lbl_lines.setText((self.lbl_lines.text().split("   ⇅")[0] if self.worker else "") +
+                                   f"   ⇅ RX {human_size(self._rx_total)} · TX {human_size(self._tx_total)} · "
+                                   f"{human_size(avg)}/с · рядків {self._lines_total}")
+        if self.tabs.currentIndex() == 1:
+            self.plot.update()
+            rows = []
+            for s in self.plot.series.values():
+                st = s.stats()
+                if st:
+                    rows.append(f"<span style='color:{s.color}'>■</span> <b>{s.name}</b>: {fmt_num(st['last'])}"
+                                f"<br>&nbsp;&nbsp;min {fmt_num(st['min'])} · max {fmt_num(st['max'])} · avg {fmt_num(st['avg'])}")
+            self.stats_label.setText("<br>".join(rows))
+
+    def _on_crash_decoded(self, rep):
+        n = self.notify
+        n.emit("💥 Плата впала", rep.reason, "err")
+        if not self.crash.chk_term.isChecked():
+            return
+        if not rep.frames:
+            self.pending.append(("sys", f"💥 {rep.reason} — див. вкладку «Збої»".encode("utf-8"), time.time(), "err"))
+            return
+        lines = [f"💥 {rep.reason}" + (" — розшифровка:" if rep.decoded else " — адреси (оберіть ELF у вкладці «Збої»):")]
+        if rep.explanation():
+            lines.append("   " + rep.explanation())
+        if rep.note:
+            lines.append("   " + rep.note)
+        lines += ["   " + format_frame(i, f).replace("\n", "\n   ") for i, f in enumerate(rep.frames[:20])]
+        self.pending.append(("dec", "\n".join(lines).encode("utf-8"), time.time(), "err"))
+
+    def _proto_plot(self, pairs):
+        if not self.plot.paused and pairs:
+            self.plot.add_samples(pairs)
+            self._plot_dirty = True
+
+    def _proto_send(self, data, label):
+        if not self._send_bytes(data, f"[{label}]" if label else None) and label:
+            self._sys("Порт не відкрито — команду протоколу не надіслано", "warn")
+
+    def _proto_port(self, p):
+        """Рекомендовані параметри порту для протоколу; якщо порт відкритий — перепідключитись."""
+        self.baud_combo.setText(str(p["baud"]))
+        self.bits_combo.setCurrentText(str(p.get("bits", 8)))
+        self.parity_combo.setCurrentIndex(["N", "E", "O", "M", "S"].index(p.get("parity", "N")))
+        self.stop_combo.setCurrentText(str(p.get("stop", 1)))
+        self.flow_combo.setCurrentIndex(0)
+        if self.worker and not isinstance(self.worker, (NetWorker, SimWorker, ReplayWorker)):
+            port = self.worker.port
+            self._sys(f"Перепідключення з параметрами протоколу: {p['baud']} 8{p.get('parity', 'N')}{p.get('stop', 1)}")
+            self._reopen(port)
+
+    def _reopen(self, port, tries=0):
+        """Закрити порт і відкрити знову, коли потік читання завершиться."""
+        if tries == 0:
+            self._want_reconnect = None
+            self.disconnect_port()
+        if self.worker and tries < 30:
+            QTimer.singleShot(100, lambda: self._reopen(port, tries + 1))
+            return
+        self.open_port(port)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.plot.update()
+
+    def is_connected(self):
+        return self.worker is not None and self.worker.ser is not None
+
+    def shutdown(self):
+        if self._rec:
+            self._rec.close()
+            self._rec = None
+        self.proto.shutdown()
+        self._reconnect_timer.stop()
+        self._repeat_timer.stop()
+        if self.worker:
+            self.worker.stop()
+            self.worker.wait(1500)
+        if self._log_file:
+            self._log_file.close()
+            self._log_file = None

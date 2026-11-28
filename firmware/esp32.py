@@ -1,0 +1,688 @@
+"""ESP32 / ESP8266: визначення чипа, прошивка кількох файлів, стирання, бекап flash, merge-bin, image-info.
+
+esptool викликається як бібліотека (esptool.main) з власним логером — тому працює і в зібраному
+PyInstaller-бінарнику, де `python -m esptool` недоступний."""
+import glob
+import json
+import os
+import re
+import threading
+import time
+
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtWidgets import (QScrollArea, QFrame, QAbstractItemView, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog,
+                             QLabel, QMessageBox, QProgressBar, QSplitter, QTableWidget, QTableWidgetItem,
+                             QVBoxLayout, QWidget)
+from qfluentwidgets import CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton
+
+from core.app_settings import settings
+from core.ui import Card, Chip, LogView, PageHeader, field, human_size, kind_color, mono_font, parse_int
+from .common import Cancelled, FirmwareJob, PortLease, PortPicker
+
+try:
+    import esptool
+    from esptool.logger import TemplateLogger, log as esp_log
+    ESPTOOL_VERSION = getattr(esptool, "__version__", "?")
+except Exception:  # pragma: no cover
+    esptool = None
+    TemplateLogger = object
+    esp_log = None
+    ESPTOOL_VERSION = None
+
+_ESP_LOCK = threading.Lock()   # esptool має глобальний логер — одночасно лише одна операція
+
+BOOTLOADER_OFFSET = {"esp32": 0x1000, "esp32s2": 0x1000, "esp8266": 0x0, "esp32c3": 0x0, "esp32s3": 0x0,
+                     "esp32c2": 0x0, "esp32c6": 0x0, "esp32h2": 0x0, "esp32c61": 0x0, "esp32c5": 0x2000,
+                     "esp32p4": 0x2000}
+CHIPS = ["auto", "esp32", "esp32s2", "esp32s3", "esp32c3", "esp32c2", "esp32c5", "esp32c6", "esp32c61", "esp32h2",
+         "esp32p4", "esp8266"]
+FLASH_VENDORS = {0xC8: "GigaDevice", 0xEF: "Winbond", 0x20: "XMC / Micron", 0x68: "Boya", 0x5E: "Zbit",
+                 0x0B: "XTX", 0x85: "Puya", 0xA1: "Fudan", 0xC2: "Macronix", 0x1C: "EON", 0x9D: "ISSI",
+                 0x46: "XMC", 0xBA: "Zetta"}
+INFO_KEYS = ("Chip type", "Features", "Crystal frequency", "USB mode", "MAC", "BASE MAC", "Manufacturer", "Device",
+             "Detected flash size", "Flash type set in eFuse", "Flash voltage set by eFuse", "Chip ID")
+
+
+class _JobLogger(TemplateLogger):
+    def __init__(self, job):
+        self.job = job
+        self._last_pct = -1
+
+    def print(self, *args, **kwargs):
+        text = " ".join(str(a) for a in args)
+        end = kwargs.get("end", "\n")
+        for line in (text + ("" if end == "\n" else "")).splitlines() or [""]:
+            if line.strip():
+                low = line.lower()
+                kind = "err" if ("error" in low or "fatal" in low) else "ok" if ("hash of data verified" in low
+                                                                              or "wrote " in low) else "rx"
+                self.job.log(line, kind)
+
+    def note(self, message):
+        self.job.log(f"Note: {message}", "info")
+
+    def warning(self, message):
+        self.job.log(f"Warning: {message}", "warn")
+
+    def error(self, message):
+        self.job.log(message, "err")
+
+    def stage(self, finish=False):
+        pass
+
+    def progress_bar(self, cur_iter, total_iters, prefix="", suffix="", bar_length=30):
+        if self.job.cancelled:
+            raise Cancelled()
+        pct = int(cur_iter * 100 / max(1, total_iters))
+        if pct != self._last_pct:
+            self._last_pct = pct
+            self.job.progress(pct, f"{prefix.strip()} {suffix.strip()}".strip())
+
+    def set_verbosity(self, verbosity):
+        pass
+
+
+def run_esptool(job, argv):
+    """Виконати команду esptool у поточному (фоновому) потоці. Повертає зібраний текстовий вивід."""
+    if esptool is None:
+        raise RuntimeError("esptool не встановлено (pip install esptool)")
+    collected = []
+
+    class Collect(_JobLogger):
+        def print(self, *a, **k):
+            collected.append(" ".join(str(x) for x in a))
+            super().print(*a, **k)
+
+    with _ESP_LOCK:
+        lg = Collect(job)
+        esp_log.set_logger(lg)
+        job.log("esptool " + " ".join(argv), "dim")
+        try:
+            esptool.main(list(argv))
+        except SystemExit as e:
+            if e.code not in (0, None):
+                raise RuntimeError(f"esptool завершився з кодом {e.code}")
+        except Cancelled:
+            raise
+        except Exception as e:
+            msg = str(e).strip()
+            if "Failed to connect" in msg or "No serial data received" in msg:
+                msg += ("\n\nПідказки: утримуйте BOOT і натисніть RESET (EN); спробуйте нижчу швидкість; "
+                        "перевірте кабель (не лише живлення) і драйвер CP210x/CH340.")
+            raise RuntimeError(msg) from None
+    return "\n".join(collected)
+
+
+def parse_info(text):
+    info = {}
+    for line in text.splitlines():
+        m = re.match(r"^\s*([A-Za-z][A-Za-z ]+?):\s+(.+)$", line)
+        if m and m.group(1).strip() in INFO_KEYS:
+            info.setdefault(m.group(1).strip(), m.group(2).strip())
+        m = re.match(r"^Connected to (\S+) on", line)
+        if m:
+            info["chip_name"] = m.group(1)
+    if "Manufacturer" in info:
+        try:
+            info["Manufacturer"] += f" ({FLASH_VENDORS.get(int(info['Manufacturer'], 16), '?')})"
+        except ValueError:
+            pass
+    return info
+
+
+def chip_key(chip_name):
+    """'ESP32-S3' → 'esp32s3'."""
+    return (chip_name or "").lower().replace("-", "").replace(" ", "")
+
+
+def guess_offset(path, chip="esp32"):
+    n = os.path.basename(path).lower()
+    if "merged" in n or "factory" in n or "full" in n:
+        return 0x0
+    if "bootloader" in n:
+        return BOOTLOADER_OFFSET.get(chip, 0x1000)
+    if "partition" in n:
+        return 0x8000
+    if "boot_app0" in n or "ota_data" in n:
+        return 0xE000
+    if "spiffs" in n or "littlefs" in n or "fatfs" in n:
+        return None
+    return 0x10000
+
+
+def import_build_dir(path, chip="esp32"):
+    """Знайти, що прошивати, у папці збірки. → (rows, settings, chip) або (None, None, None)."""
+    cands = [os.path.join(path, "flasher_args.json"), os.path.join(path, "build", "flasher_args.json")]
+    for fa in cands:
+        if os.path.isfile(fa):
+            with open(fa, encoding="utf-8") as f:
+                j = json.load(f)
+            base = os.path.dirname(fa)
+            rows = [(int(off, 0), os.path.join(base, rel)) for off, rel in j.get("flash_files", {}).items()]
+            rows.sort()
+            fs = j.get("flash_settings", {})
+            ch = (j.get("extra_esptool_args") or {}).get("chip")
+            return rows, fs, ch
+    # PlatformIO: .pio/build/<env>/ або сама папка env
+    envs = [path] + sorted(glob.glob(os.path.join(path, ".pio", "build", "*")))
+    for env in envs:
+        fw = os.path.join(env, "firmware.bin")
+        if os.path.isfile(fw):
+            rows = []
+            bl = os.path.join(env, "bootloader.bin")
+            if os.path.isfile(bl):
+                rows.append((BOOTLOADER_OFFSET.get(chip, 0x1000), bl))
+            pt = os.path.join(env, "partitions.bin")
+            if os.path.isfile(pt):
+                rows.append((0x8000, pt))
+            rows.append((0x10000, fw))
+            return rows, {}, None
+    # Arduino IDE (Sketch → Export compiled binary)
+    merged = glob.glob(os.path.join(path, "**", "*.merged.bin"), recursive=True)
+    if merged:
+        return [(0x0, merged[0])], {}, None
+    apps = [p for p in glob.glob(os.path.join(path, "**", "*.ino.bin"), recursive=True)]
+    if apps:
+        app = apps[0]
+        stem = app[:-len(".bin")]
+        rows = []
+        if os.path.isfile(stem + ".bootloader.bin"):
+            rows.append((BOOTLOADER_OFFSET.get(chip, 0x1000), stem + ".bootloader.bin"))
+        if os.path.isfile(stem + ".partitions.bin"):
+            rows.append((0x8000, stem + ".partitions.bin"))
+        rows.append((0x10000, app))
+        return rows, {}, None
+    return None, None, None
+
+
+class Esp32Page(QWidget):
+    open_monitor = pyqtSignal(str, int)     # порт, швидкість
+    open_designer = pyqtSignal()
+    notify = pyqtSignal(str, str, str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.job = None
+        self._lease = None
+        self.detected_chip = None
+        self.setAcceptDrops(True)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 12, 16, 12)
+        root.setSpacing(10)
+        hdr = PageHeader("⚡", "ESP32 / ESP8266",
+                         "Визначення чипа, прошивка, стирання, бекап flash. esptool "
+                         + (ESPTOOL_VERSION or "не встановлено"))
+        self.chip_state = Chip("Чип не визначено", "dim")
+        b_design = PushButton("🧩 Конструктор плат")
+        b_design.setToolTip("Проєкт підключень: розпіновка плати, датчики, дроти, pins.h")
+        b_design.clicked.connect(self.open_designer)
+        hdr.right.addWidget(b_design)
+        hdr.right.addWidget(self.chip_state)
+        root.addWidget(hdr)
+
+        # ---------------- підключення ----------------
+        conn = Card()
+        r = QHBoxLayout()
+        r.setSpacing(8)
+        self.port = PortPicker("esp")
+        r.addLayout(field("Порт", self.port), 3)
+        self.chip_combo = ComboBox()
+        self.chip_combo.addItems(CHIPS)
+        r.addLayout(field("Чип", self.chip_combo))
+        self.baud = EditableComboBox()
+        self.baud.addItems(["115200", "230400", "460800", "921600", "1500000", "2000000"])
+        self.baud.setText(str(settings.get("esp_baud")))
+        r.addLayout(field("Швидкість прошивки", self.baud))
+        self.before = ComboBox()
+        for k, v in (("default-reset", "Авто (DTR/RTS)"), ("usb-reset", "USB-JTAG reset"), ("no-reset", "Без reset (BOOT вручну)")):
+            self.before.addItem(v, userData=k)
+        r.addLayout(field("Вхід у загрузчик", self.before))
+        self.after = ComboBox()
+        for k, v in (("hard-reset", "Перезапуск"), ("no-reset", "Без перезапуску"), ("soft-reset", "Soft reset")):
+            self.after.addItem(v, userData=k)
+        self.after.setCurrentIndex(["hard-reset", "no-reset", "soft-reset"].index(settings.get("esp_after") or "hard-reset"))
+        r.addLayout(field("Після", self.after))
+        self.btn_detect = PrimaryPushButton("🔍 Визначити чип")
+        self.btn_detect.clicked.connect(self.detect)
+        r.addLayout(field(" ", self.btn_detect))
+        conn.body.addLayout(r)
+        root.addWidget(conn)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        # ---------------- ліва колонка: інформація + дії ----------------
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 6, 0)
+        ll.setSpacing(10)
+        info = Card("🧾 Інформація про чип")
+        self.info_grid = QGridLayout()
+        self.info_grid.setColumnStretch(1, 1)
+        self.info_labels = {}
+        for i, (k, title) in enumerate((("Chip type", "Чип"), ("Features", "Можливості"), ("Crystal frequency", "Кварц"),
+                                        ("MAC", "MAC"), ("USB mode", "USB"), ("Manufacturer", "Flash виробник"),
+                                        ("Device", "Flash ID"), ("Detected flash size", "Обсяг flash"))):
+            a = QLabel(title)
+            a.setStyleSheet("color: gray;")
+            b = QLabel("—")
+            b.setWordWrap(True)
+            b.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.info_grid.addWidget(a, i, 0, Qt.AlignmentFlag.AlignTop)
+            self.info_grid.addWidget(b, i, 1)
+            self.info_labels[k] = b
+        info.body.addLayout(self.info_grid)
+        ll.addWidget(info)
+
+        acts = Card("🛠 Інші дії")
+        g = QGridLayout()
+        g.setSpacing(6)
+        items = [("🧽 Стерти всю flash", self.erase_all), ("💾 Бекап flash → файл", self.read_flash),
+                 ("🔖 Прочитати MAC", lambda: self._simple("read-mac")),
+                 ("🔐 Security info", lambda: self._simple("get-security-info")),
+                 ("ℹ️ Інфо про .bin", self.image_info), ("🧩 Об'єднати в один .bin", self.merge_bin),
+                 ("🔄 Перезапустити плату", lambda: self._simple("run"))]
+        self.action_buttons = []
+        for i, (t, fn) in enumerate(items):
+            b = PushButton(t)
+            b.clicked.connect(fn)
+            g.addWidget(b, i // 2, i % 2)
+            self.action_buttons.append(b)
+        acts.body.addLayout(g)
+        ll.addWidget(acts)
+        ll.addStretch(1)
+        _sc = QScrollArea()
+        _sc.setWidgetResizable(True)
+        _sc.setFrameShape(QFrame.Shape.NoFrame)
+        _sc.setWidget(left)
+        _sc.setMinimumWidth(360)
+        split.addWidget(_sc)
+
+        # ---------------- права колонка: файли + прошивка ----------------
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(6, 0, 0, 0)
+        rl.setSpacing(10)
+        files = Card("📦 Що прошивати", "Перетягніть .bin або папку збірки (ESP-IDF build/, PlatformIO .pio/build/<env>, "
+                                      "Arduino export). Адреси підставляються автоматично — їх можна змінити.")
+        bar = QHBoxLayout()
+        b_add = PushButton("➕ Файли…")
+        b_add.clicked.connect(self.add_files)
+        b_imp = PushButton("📁 Імпорт папки збірки…")
+        b_imp.clicked.connect(self.import_dir)
+        b_rm = PushButton("🗑 Прибрати")
+        b_rm.clicked.connect(self.remove_selected)
+        for b in (b_add, b_imp, b_rm):
+            bar.addWidget(b)
+        bar.addStretch(1)
+        files.body.addLayout(bar)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["✓", "Адреса", "Файл", "Розмір"])
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(0, 36)
+        self.table.setColumnWidth(1, 110)
+        self.table.setColumnWidth(3, 90)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setFont(mono_font(10))
+        self.table.setMinimumHeight(150)
+        self.table.itemChanged.connect(lambda *_: self._save_rows())
+        files.body.addWidget(self.table)
+        opts = QHBoxLayout()
+        self.fmode = ComboBox()
+        self.fmode.addItems(["keep", "qio", "qout", "dio", "dout"])
+        self.fmode.setCurrentText(settings.get("esp_flash_mode") or "keep")
+        opts.addLayout(field("Flash mode", self.fmode))
+        self.ffreq = ComboBox()
+        self.ffreq.addItems(["keep", "80m", "60m", "48m", "40m", "26m", "20m"])
+        opts.addLayout(field("Flash freq", self.ffreq))
+        self.fsize = ComboBox()
+        self.fsize.addItems(["keep", "detect", "1MB", "2MB", "4MB", "8MB", "16MB", "32MB"])
+        opts.addLayout(field("Flash size", self.fsize))
+        col = QVBoxLayout()
+        self.chk_erase = CheckBox("Стерти всю flash перед записом")
+        self.chk_monitor = CheckBox("Відкрити Serial-монітор після прошивки")
+        self.chk_monitor.setChecked(bool(settings.get("esp_open_monitor")))
+        self.chk_monitor.toggled.connect(lambda v: settings.put(esp_open_monitor=v))
+        col.addWidget(self.chk_erase)
+        col.addWidget(self.chk_monitor)
+        opts.addLayout(col)
+        self.mon_baud = EditableComboBox()
+        self.mon_baud.addItems(["115200", "74880", "921600", "9600"])
+        self.mon_baud.setText("115200")
+        self.mon_baud.setFixedWidth(110)
+        opts.addLayout(field("Монітор, бод", self.mon_baud))
+        opts.addStretch(1)
+        files.body.addLayout(opts)
+        fl = QHBoxLayout()
+        self.btn_flash = PrimaryPushButton("⚡ Прошити")
+        self.btn_flash.setMinimumHeight(38)
+        self.btn_flash.clicked.connect(self.flash)
+        fl.addWidget(self.btn_flash, 1)
+        self.btn_cancel = PushButton("✖ Скасувати")
+        self.btn_cancel.setEnabled(False)
+        self.btn_cancel.clicked.connect(self.cancel)
+        fl.addWidget(self.btn_cancel)
+        files.body.addLayout(fl)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(True)
+        self.progress.setFormat("%p%")
+        files.body.addWidget(self.progress)
+        rl.addWidget(files)
+        self.log = LogView()
+        rl.addWidget(self.log, 1)
+        split.addWidget(right)
+        split.setSizes([420, 900])
+        root.addWidget(split, 1)
+
+        for row in settings.get("esp_rows") or []:
+            if os.path.isfile(row.get("path", "")):
+                self._add_row(row.get("offset", 0x10000), row["path"], row.get("on", True), save=False)
+        if esptool is None:
+            self.log.log("esptool не знайдено — встановіть: pip install esptool", "err")
+
+    # ------------------------------ файли ------------------------------
+    def _chip(self):
+        c = self.chip_combo.currentText()
+        if c == "auto":
+            return chip_key(self.detected_chip) or "esp32"
+        return c
+
+    def _add_row(self, offset, path, on=True, save=True):
+        self.table.blockSignals(True)
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        chk = QTableWidgetItem()
+        chk.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+        chk.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+        self.table.setItem(r, 0, chk)
+        self.table.setItem(r, 1, QTableWidgetItem("0x%X" % offset if offset is not None else "0x?"))
+        it = QTableWidgetItem(path)
+        it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        it.setToolTip(path)
+        self.table.setItem(r, 2, it)
+        size = os.path.getsize(path) if os.path.isfile(path) else 0
+        s = QTableWidgetItem(human_size(size))
+        s.setFlags(s.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        self.table.setItem(r, 3, s)
+        self.table.blockSignals(False)
+        if save:
+            self._save_rows()
+
+    def rows(self):
+        out = []
+        for r in range(self.table.rowCount()):
+            on = self.table.item(r, 0).checkState() == Qt.CheckState.Checked
+            off = parse_int(self.table.item(r, 1).text())
+            out.append((on, off, self.table.item(r, 2).text()))
+        return out
+
+    def _save_rows(self):
+        settings.put(esp_rows=[{"on": on, "offset": off if off is not None else 0x10000, "path": p}
+                               for on, off, p in self.rows()])
+
+    def add_files(self, paths=None):
+        if not paths:
+            paths, _ = QFileDialog.getOpenFileNames(self, "Файли прошивки", "", "Бінарники (*.bin);;Усі (*)")
+        for p in paths:
+            off = guess_offset(p, self._chip())
+            if off is None:
+                off, ok = QInputDialog.getText(self, "Адреса", f"Адреса для {os.path.basename(p)} (напр. 0x290000):")
+                off = parse_int(off) if ok else None
+                if off is None:
+                    continue
+            self._add_row(off, p)
+
+    def import_dir(self, path=None):
+        if not path:
+            path = QFileDialog.getExistingDirectory(self, "Папка збірки (build/, .pio/build/<env>, export)")
+        if not path:
+            return
+        rows, fs, chip = import_build_dir(path, self._chip())
+        if not rows:
+            QMessageBox.information(self, "Імпорт", "Не знайдено flasher_args.json, firmware.bin чи *.ino.bin.")
+            return
+        self.table.setRowCount(0)
+        for off, p in rows:
+            self._add_row(off, p, save=False)
+        self._save_rows()
+        if fs:
+            for combo, key in ((self.fmode, "flash_mode"), (self.ffreq, "flash_freq"), (self.fsize, "flash_size")):
+                v = fs.get(key)
+                if v and combo.findText(v) >= 0:
+                    combo.setCurrentText(v)
+        if chip and chip in CHIPS:
+            self.chip_combo.setCurrentText(chip)
+        self.log.log(f"Імпортовано {len(rows)} файл(и) з {path}" + (f" (чип {chip})" if chip else ""), "ok")
+
+    def remove_selected(self):
+        for r in sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True):
+            self.table.removeRow(r)
+        self._save_rows()
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        dirs = [p for p in paths if os.path.isdir(p)]
+        if dirs:
+            self.import_dir(dirs[0])
+        files = [p for p in paths if os.path.isfile(p)]
+        if files:
+            self.add_files(files)
+
+    # ------------------------------ запуск ------------------------------
+    def _base_args(self, port):
+        chip = self.chip_combo.currentText()
+        return ["--chip", chip, "-p", port, "-b", self.baud.text().strip() or "460800",
+                "--before", self.before.currentData(), "--after", self.after.currentData()]
+
+    def _start(self, title, fn, port, on_ok=None):
+        if self.job:
+            return
+        if not port:
+            QMessageBox.warning(self, "ESP32", "Оберіть порт.")
+            return
+        settings.put(esp_baud=parse_int(self.baud.text(), 460800), esp_after=self.after.currentData())
+        self._lease = PortLease(port).__enter__()
+        if self._lease.owner:
+            self.log.log(f"Порт {port} звільнено ({self._lease.owner}) — поверну після операції", "warn")
+        self.job = FirmwareJob(fn, title)
+        self.job.line.connect(self.log.log)
+        self.job.progress_changed.connect(self._on_progress)
+        self.job.finished_ok.connect(lambda res: self._done(True, res, on_ok))
+        self.job.failed.connect(lambda msg: self._done(False, msg, None))
+        self._busy(True)
+        self.log.log(f"▶ {title}", "sys")
+        self.progress.setValue(0)
+        self._t0 = time.time()
+        self.job.start()
+
+    def _on_progress(self, pct, label):
+        if pct < 0:
+            self.progress.setRange(0, 0)
+        else:
+            self.progress.setRange(0, 100)
+            self.progress.setValue(pct)
+        self.progress.setFormat(f"%p%  {label}" if label else "%p%")
+
+    def _busy(self, on):
+        for w in [self.btn_flash, self.btn_detect] + self.action_buttons:
+            w.setEnabled(not on)
+        self.btn_cancel.setEnabled(on)
+
+    def _done(self, ok, res, on_ok):
+        job = self.job
+        if job:
+            job.wait(2000)
+        self.job = None
+        self._busy(False)
+        self.progress.setRange(0, 100)
+        dt = time.time() - getattr(self, "_t0", time.time())
+        if ok:
+            self.log.log(f"✔ Готово за {dt:.1f} с", "ok")
+            if on_ok:
+                try:
+                    on_ok(res)
+                except Exception as e:
+                    self.log.log(f"{e}", "err")
+        else:
+            self.progress.setFormat("помилка")
+            self.log.log(f"✖ {res}", "err")
+        if self._lease:
+            lease, self._lease = self._lease, None
+            lease.__exit__(None, None, None)
+
+    def cancel(self):
+        if self.job and QMessageBox.question(
+                self, "Скасувати", "Перервати операцію? Якщо йде запис — прошивка буде неповною.") \
+                == QMessageBox.StandardButton.Yes:
+            self.job.cancel()
+
+    # ------------------------------ команди ------------------------------
+    def detect(self):
+        port = self.port.port()
+        args = self._base_args(port) + ["flash-id"]
+
+        def work(job):
+            return parse_info(run_esptool(job, args))
+        self._start("Визначення чипа", work, port, on_ok=self._show_info)
+
+    def _show_info(self, info):
+        for k, lbl in self.info_labels.items():
+            lbl.setText(info.get(k, "—"))
+        name = info.get("chip_name") or info.get("Chip type", "")
+        self.detected_chip = name
+        if name:
+            self.chip_state.set(f"✔ {info.get('Chip type', name)}", "ok")
+            self.notify.emit("ESP визначено", f"{info.get('Chip type', name)} · flash {info.get('Detected flash size', '?')}", "info")
+
+    def _simple(self, cmd):
+        port = self.port.port()
+        args = self._base_args(port) + [cmd]
+        self._start(cmd, lambda job: run_esptool(job, args), port)
+
+    def erase_all(self):
+        if QMessageBox.question(self, "Стерти flash", "Стерти ВСЮ flash-пам'ять (включно з NVS / Wi-Fi налаштуваннями)?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        port = self.port.port()
+        args = self._base_args(port) + ["erase-flash"]
+        self._start("Стирання flash", lambda job: run_esptool(job, args), port)
+
+    def read_flash(self):
+        size, ok = QInputDialog.getText(self, "Бекап flash", "Скільки зчитати (напр. 4M, 0x400000 або ALL):", text="ALL")
+        if not ok:
+            return
+        size = size.strip().upper() or "ALL"
+        if size != "ALL":
+            n = parse_int(size)
+            if not n:
+                QMessageBox.warning(self, "Бекап", "Некоректний розмір.")
+                return
+            size = hex(n)
+        path, _ = QFileDialog.getSaveFileName(self, "Зберегти бекап", time.strftime("esp_flash_%Y%m%d_%H%M.bin"), "*.bin")
+        if not path:
+            return
+        port = self.port.port()
+        args = self._base_args(port) + ["read-flash", "0", size, path]
+        self._start("Зчитування flash", lambda job: run_esptool(job, args), port,
+                    on_ok=lambda _: self.log.log(f"Збережено: {path} ({human_size(os.path.getsize(path))})", "ok"))
+
+    def image_info(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Образ ESP", "", "*.bin")
+        if not path:
+            return
+        args = ["image-info", path]
+
+        def work(job):
+            return run_esptool(job, args)
+        if self.job:
+            return
+        self._t0 = time.time()
+        self.job = FirmwareJob(work, "image-info")
+        self.job.line.connect(self.log.log)
+        self.job.finished_ok.connect(lambda r: self._done(True, r, None))
+        self.job.failed.connect(lambda m: self._done(False, m, None))
+        self._busy(True)
+        self.job.start()
+
+    def merge_bin(self):
+        rows = [(off, p) for on, off, p in self.rows() if on]
+        if not rows:
+            QMessageBox.information(self, "Merge", "Додайте файли в таблицю.")
+            return
+        out, _ = QFileDialog.getSaveFileName(self, "Об'єднаний образ (прошивати з 0x0)", "merged.bin", "*.bin")
+        if not out:
+            return
+        chip = self._chip()
+        args = ["--chip", chip, "merge-bin", "-o", out]
+        for combo, flag in ((self.fmode, "--flash-mode"), (self.ffreq, "--flash-freq"), (self.fsize, "--flash-size")):
+            if combo.currentText() not in ("keep", "detect"):
+                args += [flag, combo.currentText()]
+        for off, p in rows:
+            args += [hex(off), p]
+        if self.job:
+            return
+        self._t0 = time.time()
+        self.job = FirmwareJob(lambda job: run_esptool(job, args), "merge-bin")
+        self.job.line.connect(self.log.log)
+        self.job.finished_ok.connect(lambda r: self._done(True, r, lambda _: self.log.log(f"Створено {out}", "ok")))
+        self.job.failed.connect(lambda m: self._done(False, m, None))
+        self._busy(True)
+        self.job.start()
+
+    def flash(self):
+        rows = [(off, p) for on, off, p in self.rows() if on]
+        if not rows:
+            QMessageBox.information(self, "Прошивка", "Додайте хоча б один файл.")
+            return
+        problems = []
+        for off, p in rows:
+            if off is None:
+                problems.append(f"{os.path.basename(p)}: некоректна адреса")
+            elif not os.path.isfile(p):
+                problems.append(f"{p}: файл не знайдено")
+            elif off % 0x1000:
+                problems.append(f"{os.path.basename(p)}: адреса 0x{off:X} не вирівняна на 4 КБ (0x1000)")
+        spans = sorted((off, off + os.path.getsize(p), os.path.basename(p)) for off, p in rows
+                       if off is not None and os.path.isfile(p))
+        for a, b in zip(spans, spans[1:]):
+            if b[0] < a[1]:
+                problems.append(f"{a[2]} (до 0x{a[1]:X}) перекривається з {b[2]} (з 0x{b[0]:X})")
+        if problems:
+            QMessageBox.warning(self, "Перевірка", "\n".join(problems))
+            return
+        port = self.port.port()
+        args = self._base_args(port) + ["write-flash"]
+        if self.chk_erase.isChecked():
+            args.append("--erase-all")
+        for combo, flag in ((self.fmode, "--flash-mode"), (self.ffreq, "--flash-freq"), (self.fsize, "--flash-size")):
+            if combo.currentText() != "keep":
+                args += [flag, combo.currentText()]
+        settings.put(esp_flash_mode=self.fmode.currentText())
+        for off, p in rows:
+            args += [hex(off), p]
+        total = sum(os.path.getsize(p) for _, p in rows)
+        self.log.log(f"Файлів: {len(rows)}, разом {human_size(total)}", "info")
+        self._flash_port = port
+        self._start("Прошивка", lambda job: run_esptool(job, args), port, on_ok=self._after_flash)
+
+    def _after_flash(self, _res):
+        self.chip_state.set("✔ Прошито", "ok")
+        self.notify.emit("ESP32 прошито", f"{self._flash_port}: прошивку записано", "online")
+        if self.chk_monitor.isChecked() and self.after.currentData() != "no-reset":
+            port = self._flash_port
+            baud = parse_int(self.mon_baud.text(), 115200)
+            QTimer.singleShot(600, lambda: self.open_monitor.emit(port, baud))
+
+    def busy(self):
+        return self.job is not None
+
+    def shutdown(self):
+        if self.job:
+            self.job.cancel()
+            self.job.wait(3000)

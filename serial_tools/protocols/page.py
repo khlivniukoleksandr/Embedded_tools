@@ -1,0 +1,541 @@
+"""Вкладка «Протокол» Serial-монітора: вибір протоколу, панель візуалізації, інспектор повідомлень, журнал."""
+import csv
+import time
+from collections import deque
+
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
+                             QPlainTextEdit, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget,
+                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from qfluentwidgets import CheckBox, ComboBox, LineEdit, PushButton
+
+from core.app_settings import settings
+from core.ui import Card, Chip, kind_color, mono_font
+from . import PROTOCOLS
+from .custom import CustomDecoder
+from .views import CanView, GenericView, GnssView, MavlinkView, ModbusView, RcView
+
+PARITY_NAME = {"N": "8N", "E": "8E", "O": "8O"}
+
+
+class ProtocolPage(QWidget):
+    send_bytes = pyqtSignal(bytes, str)
+    apply_port = pyqtSignal(dict)
+    plot_samples = pyqtSignal(list)          # [(назва, значення)] → вкладка «Графік»
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.dec = None
+        self.log = deque(maxlen=5000)
+        self._log_shown = 0
+        self._dirty_types = self._dirty_log = False
+        self.paused = False
+        self._file_mode = False
+        self._filling = False
+        self.plot_keys = set()               # {(тип, поле, індекс|None)}
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(8)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Протокол:"))
+        self.combo = ComboBox()
+        self.combo.setMinimumWidth(320)
+        self._fill_combo()
+        self.combo.currentIndexChanged.connect(self._on_proto)
+        top.addWidget(self.combo)
+        b = PushButton("🛠 Власні…")
+        b.setToolTip("Описати свій бінарний або текстовий протокол: sync, довжина, тип, поля, CRC")
+        b.clicked.connect(self._edit_custom)
+        top.addWidget(b)
+        self.chk_poll = CheckBox("🔁 Опитування")
+        self.chk_poll.setToolTip("Протокол «запит-відповідь» (MSP): періодично надсилати запити телеметрії")
+        self.chk_poll.toggled.connect(self._toggle_poll)
+        self.chk_poll.setVisible(False)
+        top.addWidget(self.chk_poll)
+        self.btn_port = PushButton("⚙ Налаштувати порт")
+        self.btn_port.setToolTip("Виставити рекомендовану швидкість/парність/стоп-біти й перепідключитись")
+        self.btn_port.clicked.connect(self._apply_port)
+        top.addWidget(self.btn_port)
+        self.btn_pause = PushButton("⏸ Пауза")
+        self.btn_pause.setCheckable(True)
+        self.btn_pause.toggled.connect(self._pause)
+        top.addWidget(self.btn_pause)
+        b = PushButton("🧹 Скинути")
+        b.clicked.connect(self.reset)
+        top.addWidget(b)
+        b = PushButton("📂 Декодувати файл…")
+        b.setToolTip("Розібрати збережений бінарний запис (лог Serial-монітора в режимі «сирі байти», .bin, .ubx, .tlog…)")
+        b.clicked.connect(self._open_file)
+        top.addWidget(b)
+        b = PushButton("💾 CSV")
+        b.setToolTip("Зберегти журнал розібраних повідомлень")
+        b.clicked.connect(self._export_csv)
+        top.addWidget(b)
+        top.addStretch(1)
+        self.chip = Chip("вимкнено", "dim")
+        top.addWidget(self.chip)
+        lay.addLayout(top)
+        self.hint = QLabel("")
+        self.hint.setWordWrap(True)
+        self.hint.setStyleSheet("color: gray;")
+        lay.addWidget(self.hint)
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.stack = QStackedWidget()
+        empty = QLabel("Оберіть протокол угорі — дані з порту будуть розібрані й показані тут.\n\n"
+                       "• NMEA / GNSS — GPS-модулі: координати, супутники, точність, трек\n"
+                       "• CRSF — ExpressLRS / Crossfire: канали, стіки, якість зв'язку, телеметрія\n"
+                       "• MAVLink — ArduPilot / PX4: режим, орієнтація, батарея, GPS, повідомлення\n"
+                       "• SBUS / iBUS — канали приймачів RC\n"
+                       "• MSP — Betaflight / INAV: режим, батарея, орієнтація, канали\n"
+                       "• SmartPort — телеметрія FrSky: напруга, банки, RSSI, GPS\n"
+                       "• Modbus RTU — аналізатор шини RS-485: транзакції й карта регістрів\n"
+                       "• CAN (SLCAN) — кадри шини через CANable/USBtin: ID, частоти, зміни байтів\n"
+                       "• 🛠 Власні — опишіть формат свого пакета, і він розбиратиметься так само\n\n"
+                       "Термінал і графік продовжують працювати паралельно.")
+        empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty.setStyleSheet("color: gray;")
+        self.stack.addWidget(empty)
+        self.views = {"gnss": GnssView(), "rc": RcView(), "mavlink": MavlinkView(), "modbus": ModbusView(),
+                      "generic": GenericView(), "can": CanView()}
+        for v in self.views.values():
+            self.stack.addWidget(v)
+            v.send.connect(self.send_bytes)
+        self.tabs.addTab(self.stack, "📊 Панель")
+        self.tabs.addTab(self._build_inspector(), "🔎 Повідомлення")
+        self.tabs.addTab(self._build_log(), "📜 Журнал")
+        lay.addWidget(self.tabs, 1)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(120)
+        self._timer.timeout.connect(self._refresh)
+        self._timer.start()
+        self._hb_timer = QTimer(self)
+        self._hb_timer.setInterval(1000)
+        self._hb_timer.timeout.connect(self._gcs_heartbeat)
+        self.views["mavlink"].chk_hb.toggled.connect(lambda on: self._hb_timer.start() if on else self._hb_timer.stop())
+        self._poll_timer = QTimer(self)
+        self._poll_timer.timeout.connect(self._poll)
+
+        last = settings.get("serial_protocol")
+        if last:
+            i = self.combo.findData(last)
+            if i > 0:
+                self.combo.setCurrentIndex(i)
+
+    # ------------------------------ UI ------------------------------
+    def _build_inspector(self):
+        w = QSplitter(Qt.Orientation.Horizontal)
+        self.types = QTableWidget(0, 4)
+        self.types.setHorizontalHeaderLabels(["Тип", "К-сть", "Гц", "Останнє"])
+        self.types.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.types.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.types.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.types.verticalHeader().setVisible(False)
+        self.types.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.types.horizontalHeader().setStretchLastSection(True)
+        self.types.itemSelectionChanged.connect(self._show_fields)
+        w.addWidget(self.types)
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        self.fields_title = QLabel("Оберіть тип повідомлення зліва")
+        self.fields_title.setStyleSheet("font-weight: 600;")
+        rl.addWidget(self.fields_title)
+        self.fields = QTreeWidget()
+        self.fields.setHeaderLabels(["Поле", "Значення"])
+        self.fields.setToolTip("Галочка біля числового поля — показувати його на вкладці «📈 Графік»")
+        self.fields.itemChanged.connect(self._on_field_check)
+        self.fields.setColumnWidth(0, 220)
+        self.fields.setFont(mono_font(9.5))
+        rl.addWidget(self.fields, 1)
+        self.raw = QLabel("")
+        self.raw.setFont(mono_font(9))
+        self.raw.setWordWrap(True)
+        self.raw.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.raw.setStyleSheet("color: gray;")
+        rl.addWidget(self.raw)
+        w.addWidget(right)
+        w.setSizes([480, 520])
+        return w
+
+    def _build_log(self):
+        w = QWidget()
+        l = QVBoxLayout(w)
+        l.setContentsMargins(0, 4, 0, 0)
+        r = QHBoxLayout()
+        self.log_filter = LineEdit()
+        self.log_filter.setPlaceholderText("Фільтр: тип або текст (наприклад GGA, STATUSTEXT, slave 3)…")
+        self.log_filter.textChanged.connect(self._rerender_log)
+        r.addWidget(self.log_filter, 1)
+        self.chk_skip_fast = CheckBox("Приховати часті (>20 Гц)")
+        self.chk_skip_fast.setChecked(True)
+        self.chk_skip_fast.setToolTip("Канали RC і орієнтація приходять сотні разів за секунду й засмічують журнал")
+        self.chk_skip_fast.toggled.connect(self._rerender_log)
+        r.addWidget(self.chk_skip_fast)
+        self.chk_hex = CheckBox("HEX кадру")
+        self.chk_hex.toggled.connect(self._rerender_log)
+        r.addWidget(self.chk_hex)
+        l.addLayout(r)
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setFont(mono_font(9.5))
+        self.log_view.setMaximumBlockCount(3000)
+        self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        l.addWidget(self.log_view, 1)
+        return w
+
+    # ------------------------------ логіка ------------------------------
+    def _fill_combo(self, select=None):
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        self.combo.addItem("— вимкнено —", userData=None)
+        for c in PROTOCOLS:
+            self.combo.addItem(c.title, userData=c.key)
+        for sp in settings.get("serial_custom_protocols") or []:
+            self.combo.addItem("🛠 " + sp["name"], userData="custom:" + sp["id"])
+        if select:
+            i = self.combo.findData(select)
+            self.combo.setCurrentIndex(max(0, i))
+        self.combo.blockSignals(False)
+
+    def _make_decoder(self, key):
+        if key.startswith("custom:"):
+            sp = next((x for x in settings.get("serial_custom_protocols") or [] if "custom:" + x["id"] == key), None)
+            return CustomDecoder(sp) if sp else None
+        cls = next((c for c in PROTOCOLS if c.key == key), None)
+        return cls() if cls else None
+
+    def _on_proto(self, *_):
+        key = self.combo.currentData()
+        self.dec = None
+        self._poll_timer.stop()
+        self.log.clear()
+        self.log_view.clear()
+        self._log_shown = 0
+        self.types.setRowCount(0)
+        self.fields.clear()
+        self.plot_keys.clear()
+        dec = self._make_decoder(key) if key else None
+        if dec is None:
+            self.stack.setCurrentIndex(0)
+            self.hint.setText("")
+            self.chip.set("вимкнено", "dim")
+            self.btn_port.setEnabled(False)
+            self.chk_poll.setVisible(False)
+            settings.put(serial_protocol="")
+            return
+        self.dec = dec
+        settings.put(serial_protocol=key)
+        p = dec.port
+        self.btn_port.setEnabled(bool(p))
+        self.btn_port.setText(f"⚙ Порт: {p['baud']} {PARITY_NAME.get(p['parity'], '8N')}{p['stop']}" if p else "⚙ Порт")
+        self.hint.setText("ℹ️ " + dec.hint)
+        self.chk_poll.setVisible(hasattr(dec, "poll"))
+        if self.chk_poll.isChecked() and hasattr(dec, "poll"):
+            self._toggle_poll(True)
+        view = self.views[dec.view]
+        view.set_decoder(dec)
+        self.stack.setCurrentWidget(view)
+        self.chip.set("очікування даних…", "warn")
+
+    def _toggle_poll(self, on):
+        if on and self.dec is not None and hasattr(self.dec, "poll"):
+            self._poll_timer.start(getattr(self.dec, "poll_interval", 200))
+        else:
+            self._poll_timer.stop()
+
+    def _poll(self):
+        if self.dec is not None and hasattr(self.dec, "poll") and not self.paused:
+            self.send_bytes.emit(self.dec.poll(), "")
+
+    def _edit_custom(self):
+        from .custom_editor import CustomProtocolsDialog
+        cur = self.combo.currentData()
+        dlg = CustomProtocolsDialog(self, current=cur[7:] if cur and cur.startswith("custom:") else None)
+        dlg.exec()
+        sel = ("custom:" + dlg.chosen) if dlg.chosen else cur
+        self._fill_combo(sel)
+        self._on_proto()
+
+    def select_protocol(self, key):
+        """Увімкнути декодер ззовні (симулятор / відтворення)."""
+        if not key or self.combo.currentData() == key:
+            return
+        self._fill_combo(key)
+        self._on_proto()
+
+    def _apply_port(self):
+        if self.dec and self.dec.port:
+            self.apply_port.emit(dict(self.dec.port))
+
+    def _pause(self, on):
+        self.paused = on
+        self.btn_pause.setText("▶ Продовжити" if on else "⏸ Пауза")
+
+    def reset(self):
+        if self.dec:
+            self.dec.reset()
+            v = self.views[self.dec.view]
+            v.set_decoder(self.dec)
+        self.log.clear()
+        self.log_view.clear()
+        self._log_shown = 0
+        self.types.setRowCount(0)
+        self.fields.clear()
+
+    def active(self):
+        return self.dec is not None
+
+    def feed(self, data, ts):
+        if not self.dec or self.paused:
+            return
+        self._file_mode = False
+        try:
+            msgs = self.dec.feed(data, ts)
+        except Exception as e:      # декодер не повинен валити монітор
+            self.dec.buf.clear()
+            self.dec.bad += 1
+            msgs = []
+            self.hint.setText(f"⚠️ Помилка декодера: {type(e).__name__}: {e}")
+        if msgs:
+            self.log.extend(msgs)
+            self._dirty_types = self._dirty_log = True
+            if self.plot_keys:
+                self._push_plot(msgs)
+
+    def _push_plot(self, msgs):
+        pairs = []
+        for m in msgs:
+            for t, k, i in self.plot_keys:
+                if t != m.type or k not in m.fields:
+                    continue
+                v = m.fields[k]
+                if i is not None:
+                    v = v[i] if isinstance(v, (list, tuple)) and i < len(v) else None
+                if isinstance(v, bool):
+                    v = int(v)
+                if isinstance(v, (int, float)):
+                    pairs.append((f"{t}.{k}" + (f"[{i}]" if i is not None else ""), float(v)))
+        if pairs:
+            self.plot_samples.emit(pairs)
+
+    def _on_field_check(self, item, col):
+        if col != 0 or self._filling:
+            return
+        key = item.data(0, Qt.ItemDataRole.UserRole)
+        if not key:
+            return
+        key = tuple(key)
+        if item.checkState(0) == Qt.CheckState.Checked:
+            self.plot_keys.add(key)
+        else:
+            self.plot_keys.discard(key)
+
+    def _gcs_heartbeat(self):
+        if self.dec and self.dec.key == "mavlink":
+            self.send_bytes.emit(self.dec.gcs_heartbeat(), "")
+
+    def _refresh(self):
+        if not self.dec:
+            return
+        idle = self.dec.idle(time.time())
+        if idle:
+            self.log.extend(idle)
+            self._dirty_types = self._dirty_log = True
+        d = self.dec
+        rate = d.rate()
+        if d.ok == 0 and d.bad == 0:
+            self.chip.set("очікування даних…" if not d.last_rx else f"дані йдуть, кадрів не знайдено ({d.skipped} Б)", "warn")
+        else:
+            kind = "ok" if rate > 0 else "warn"
+            err = f" · CRC ✗ {d.bad}" if d.bad else ""
+            if self._file_mode:
+                self.chip.set(f"📂 файл: ✓ {d.ok} кадрів{err}", "ok" if not d.bad or d.ok > d.bad * 20 else "warn")
+            else:
+                self.chip.set(f"✓ {d.ok} кадрів · {rate:.0f}/с{err}", kind if not d.bad or d.ok > d.bad * 20 else "warn")
+        if not self.isVisible():
+            return
+        tab = self.tabs.currentIndex()
+        if tab == 0:
+            self.views[d.view].refresh()
+        elif tab == 1 and self._dirty_types:
+            self._dirty_types = False
+            self._refresh_types()
+        elif tab == 2 and self._dirty_log:
+            self._dirty_log = False
+            self._append_log()
+
+    # ------------------------------ інспектор ------------------------------
+    def _refresh_types(self):
+        stats = self.dec.stats
+        names = sorted(stats)
+        sel = self.types.currentRow()
+        cur = self.types.item(sel, 0).text() if sel >= 0 and self.types.item(sel, 0) else None
+        self.types.setRowCount(len(names))
+        now = time.time()
+        for r, n in enumerate(names):
+            st = stats[n]
+            vals = [n, str(st.count), f"{st.rate(now):.1f}", st.last.summary if st.last else ""]
+            for c, v in enumerate(vals):
+                it = self.types.item(r, c)
+                if it is None:
+                    it = QTableWidgetItem()
+                    self.types.setItem(r, c, it)
+                it.setText(v)
+                if c == 0 and st.last is not None and not st.last.ok:
+                    it.setForeground(QColor(kind_color("err")))
+        if cur in names:
+            self.types.blockSignals(True)
+            self.types.selectRow(names.index(cur))
+            self.types.blockSignals(False)
+            self._show_fields()
+
+    def _show_fields(self):
+        r = self.types.currentRow()
+        if r < 0 or not self.dec or not self.types.item(r, 0):
+            return
+        n = self.types.item(r, 0).text()
+        st = self.dec.stats.get(n)
+        if not st or not st.last:
+            return
+        m = st.last
+        self.fields_title.setText(f"{n}   ·   {time.strftime('%H:%M:%S', time.localtime(m.ts))}" + (f"   ·   від {m.src}" if m.src else ""))
+        expanded = {self.fields.topLevelItem(i).text(0) for i in range(self.fields.topLevelItemCount())
+                    if self.fields.topLevelItem(i).isExpanded()}
+        self._filling = True
+        self.fields.clear()
+        unit = {}
+        enums = {}
+        if self.dec.key == "mavlink":
+            from .mavlink import defs, enum_name
+            mid = defs()["by_name"].get(n)
+            if mid is not None:
+                unit = defs()["msgs"][mid]["u"]
+                enums = defs()["msgs"][mid]["e"]
+        for k, v in m.fields.items():
+            if isinstance(v, (list, tuple)):
+                it = QTreeWidgetItem([k, f"[{len(v)}]"])
+                for i, x in enumerate(v[:64]):
+                    ch = QTreeWidgetItem([f"[{i}]", str(x)])
+                    self._checkable(ch, (n, k, i), x)
+                    it.addChild(ch)
+                it.setExpanded(k in expanded or any((n, k, i) in self.plot_keys for i in range(len(v))))
+            elif isinstance(v, dict):
+                it = QTreeWidgetItem([k, ""])
+                for a, b in v.items():
+                    it.addChild(QTreeWidgetItem([a, str(b)]))
+            else:
+                txt = f"{v:.6g}" if isinstance(v, float) else str(v)
+                if k in enums:
+                    from .mavlink import enum_name
+                    nm = enum_name(enums[k], v)
+                    if nm:
+                        txt += f"   ({nm})"
+                if unit.get(k):
+                    txt += f"   {unit[k]}"
+                it = QTreeWidgetItem([k, txt])
+                self._checkable(it, (n, k, None), v)
+            self.fields.addTopLevelItem(it)
+        self._filling = False
+        raw = m.raw
+        self.raw.setText(f"Кадр {len(raw)} Б: " + raw[:96].hex(" ").upper() + (" …" if len(raw) > 96 else ""))
+
+    def _checkable(self, it, key, v):
+        if isinstance(v, (int, float)):
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setData(0, Qt.ItemDataRole.UserRole, list(key))
+            it.setCheckState(0, Qt.CheckState.Checked if key in self.plot_keys else Qt.CheckState.Unchecked)
+
+    # ------------------------------ журнал ------------------------------
+    def _fmt(self, m):
+        t = time.strftime("%H:%M:%S", time.localtime(m.ts)) + f".{int(m.ts * 1000) % 1000:03d}"
+        s = f"{t}  {m.type:<26} {m.summary}"
+        if self.chk_hex.isChecked():
+            s += "\n" + " " * 14 + m.raw[:64].hex(" ").upper()
+        return s
+
+    def _accept(self, m, flt):
+        if self.chk_skip_fast.isChecked() and not self._file_mode:
+            st = self.dec.stats.get(m.type)
+            if st and st.rate() > 20:
+                return False
+        return not flt or flt in m.type.lower() or flt in m.summary.lower()
+
+    def _append_log(self):
+        flt = self.log_filter.text().strip().lower()
+        items = list(self.log)
+        new = items[self._log_shown:] if self._log_shown <= len(items) else items
+        if len(items) == self.log.maxlen:
+            new = items[-min(len(items), 400):] if self._log_shown >= len(items) else new
+        lines = [self._fmt(m) for m in new if self._accept(m, flt)]
+        self._log_shown = len(items)
+        if lines:
+            sb = self.log_view.verticalScrollBar()
+            at_end = sb.value() >= sb.maximum() - 3
+            self.log_view.appendPlainText("\n".join(lines[-1500:]))
+            if at_end:
+                sb.setValue(sb.maximum())
+
+    def _rerender_log(self, *_):
+        self.log_view.clear()
+        self._log_shown = 0
+        if self.dec:
+            self._append_log()
+
+    # ------------------------------ файли ------------------------------
+    def _open_file(self):
+        if not self.dec:
+            QMessageBox.information(self, "Протокол", "Спершу оберіть протокол.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Бінарний запис", "", "Усі файли (*)")
+        if not path:
+            return
+        self.decode_file(path)
+
+    def decode_file(self, path):
+        self.reset()
+        was = self.paused
+        self.paused = False
+        t0 = time.time()
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(4096)
+                if not chunk:
+                    break
+                self.feed(chunk, time.time())
+        self.log.extend(self.dec.idle(time.time() + 10))
+        # частоти з файлу не мають сенсу (усе «прийшло» за мить)
+        self.dec.frame_times.clear()
+        if "rc_frames" in self.dec.state:
+            self.dec.state["rc_frames"].clear()
+        self._file_mode = True
+        self.paused = was
+        self._dirty_types = self._dirty_log = True
+        self.hint.setText(f"📂 {path}: розібрано {self.dec.ok} кадрів, помилок CRC {self.dec.bad}, "
+                          f"пропущено {self.dec.skipped} байт за {time.time() - t0:.1f} с")
+
+    def _export_csv(self):
+        if not self.log:
+            QMessageBox.information(self, "CSV", "Журнал порожній.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Зберегти журнал", f"{self.dec.key}_{time.strftime('%Y%m%d_%H%M%S')}.csv",
+                                              "CSV (*.csv)")
+        if not path:
+            return
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f, delimiter=";")
+            w.writerow(["time", "type", "source", "ok", "summary", "fields", "hex"])
+            for m in self.log:
+                w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m.ts)) + f".{int(m.ts * 1000) % 1000:03d}",
+                            m.type, m.src, int(m.ok), m.summary,
+                            "; ".join(f"{k}={v}" for k, v in m.fields.items()), m.raw.hex()])
+        QMessageBox.information(self, "CSV", f"Збережено {len(self.log)} повідомлень.")
+
+    def shutdown(self):
+        self._poll_timer.stop()
+        self._hb_timer.stop()
+        self._timer.stop()

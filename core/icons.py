@@ -25,6 +25,9 @@ SECTIONS = [
          _T("UART-загрузчик без утиліт, ST-Link (SWD), USB DFU, верифікація, зняття захисту"), "#3b82f6"),
         ("mcu", F.TILES, _T("Інші МК"),
          _T("RP2040/RP2350 (UF2, picotool), AVR/Arduino, Zephyr/nRF (MCUmgr), ESP OTA по Wi-Fi"), "#ec4899"),
+        ("linux", F.LEAF, _T("Linux-плати"),
+         _T("Luckfox Pico: підключення USB-кабелем без драйверів, перше налаштування, SSH, піни, мережа, прошивка"),
+         "#f97316"),
     ]),
     (_T("Залізо"), [
         ("debug", F.CODE, _T("Налагодження"),
@@ -54,7 +57,7 @@ BY_KEY = {k: (icon, title, desc, color) for _g, items in SECTIONS for k, icon, t
 # емодзі, якими сторінки викликають PageHeader → ключ розділу
 EMOJI_TO_KEY = {"🖥": "ssh", "📟": "serial", "⚡": "esp32", "🔷": "stm32", "🧷": "mcu", "🛠": "build", "🐞": "debug",
                 "🧵": "buses", "🔌": "usb", "🧩": "boards", "🧪": "sim", "🧮": "tools", "📡": "iot",
-                "📷": "cameras"}
+                "📷": "cameras", "🐧": "linux"}
 
 
 def icon(key, color=None):

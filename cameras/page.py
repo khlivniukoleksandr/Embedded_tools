@@ -182,6 +182,15 @@ class CamerasPage(QWidget):
         if show and not old:
             self.show_camera(cfg["id"])
 
+    def add_stream(self, name, url):
+        """RTSP-камера з іншого розділу (напр. Luckfox rkipc): додати, якщо ще немає, і показати."""
+        import uuid
+        old = next((c for c in self.cameras() if c.get("url") == url), None)
+        if old:
+            self.show_camera(old["id"])
+            return
+        self._upsert({"id": uuid.uuid4().hex[:10], "kind": "rtsp", "name": name, "url": url, "user": ""})
+
     # ------------------------------ дії
     def add_camera(self, kind):
         d = CameraDialog(kind, parent=self)

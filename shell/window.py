@@ -16,6 +16,7 @@ from core.styles import apply_theme
 from board_designer.page import BoardDesignerPage
 from devices.page import UsbPage
 from cameras.page import CamerasPage
+from linux_boards.page import LinuxBoardsPage
 from projects.page import BuildPage
 from iot.page import IotPage
 from flashers.page import FlashersPage
@@ -156,11 +157,17 @@ class ShellWindow(QMainWindow):
         self.cameras = CamerasPage()
         self.cameras.notify.connect(self.notifier.show_message)
         self.cameras.open_build_project.connect(lambda folder: (self.go("build"), self.build.add_project(folder)))
+        self.linux = LinuxBoardsPage()
+        self.linux.notify.connect(self.notifier.show_message)
+        self.linux.open_ssh.connect(self._linux_ssh)
+        self.linux.open_serial.connect(lambda prof: (self.ssh.reload_sessions(), self.go("serial"),
+                                                     self.serial.show_ssh_board(prof)))
+        self.linux.open_camera.connect(lambda name, url: (self.go("cameras"), self.cameras.add_stream(name, url)))
         self.home = HomePage(self._status)
         self.pages = {"home": self.home, "ssh": self.ssh, "serial": self.serial, "esp32": self.esp,
                       "stm32": self.stm32, "mcu": self.mcu, "debug": self.debug, "buses": self.buses, "boards": self.boards, "sim": self.sim,
                       "tools": self.tools, "build": self.build, "iot": self.iot, "usb": self.usb,
-                      "cameras": self.cameras}
+                      "cameras": self.cameras, "linux": self.linux}
         self._holders = {}
         for key, w in self.pages.items():
             holder = self._scroll_wrap(w) if key != "home" else w
@@ -214,6 +221,11 @@ class ShellWindow(QMainWindow):
         return area
 
     # ------------------------------ навігація ------------------------------
+    def _linux_ssh(self, name):
+        self.ssh.reload_sessions()
+        self.go("ssh")
+        self.ssh.connect_profile(name)
+
     def go(self, key):
         if key not in self.pages:
             return
@@ -409,7 +421,7 @@ class ShellWindow(QMainWindow):
 
     def closeEvent(self, event):
         busy = [n for n, p in (("ESP32", self.esp), ("STM32", self.stm32), (_T("Інші МК"), self.mcu), (_T("Шини"), self.buses),
-                                         (_T("Збірка"), self.build)) if p.busy()]
+                                         (_T("Збірка"), self.build), ("Luckfox", self.linux)) if p.busy()]
         if self.cameras.recording():
             busy.append(_T("запис з камери"))
         if busy and QMessageBox.question(self, _T("Вихід"), _TF('Зараз іде операція ({0}). Перервати й вийти? Прошивка може залишитись неповною.', ', '.join(busy))) \
@@ -417,7 +429,7 @@ class ShellWindow(QMainWindow):
             event.ignore()
             return
         for p in (self.esp, self.stm32, self.serial, self.boards, self.sim, self.iot, self.mcu, self.debug, self.buses,
-                  self.cameras):
+                  self.cameras, self.linux):
             try:
                 p.shutdown()
             except Exception:

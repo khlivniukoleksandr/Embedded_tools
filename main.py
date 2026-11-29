@@ -133,6 +133,7 @@ def self_test():
             raise RuntimeError(_TF('немає плагіна FFmpeg у {0}', d))
         return ", ".join(found)
     check("qt multimedia", qt_multimedia)
+    check("luckfox stub", lambda: _TF('{0} байт', len(__import__('linux_boards.stublib', fromlist=['x']).empty_shared_object())))
     check("ssh-serial agent", lambda: _TF('{0} байт', len(__import__('serial_tools.ssh_serial', fromlist=['x']).agent_command("list"))))
     lines = [f"{'OK ' if ok else 'ERR'}  {name:<18} {info}" for name, ok, info in checks]
     out = os.environ.get("EDT_SELFTEST_OUT")       # Windows-збірка без консолі: stdout = None → пишемо у файл

@@ -80,6 +80,14 @@ Sections are grouped in the sidebar. You can switch between the first nine secti
 - **Zephyr / nRF** via **MCUmgr (SMP)** over UART: image list, upload, test/confirm, reset.
 - **ESP OTA over Wi-Fi** (ArduinoOTA protocol) with device discovery via mDNS.
 
+#### Linux boards (Luckfox Pico)
+- **Connect over a USB cable without drivers or tools**: the board shows up as a USB network (RNDIS) + ADB; a built-in ADB client (commands, files), and for the PC a NetworkManager profile that covers only the board's network (internet is untouched).
+- **One-click first-time setup**: time and time zone from the PC (Luckfox has no clock battery), SSH (fixing images where `sshd` fails because `libmd.so.0` is missing and `/root` has the wrong owner), your SSH key, disabling password-less telnet, a profile in the SSH section. Separately: root password, hostname.
+- **Pins & interfaces**: pinout from `luckfox-config`, enabling UART / I2C / SPI / PWM with the same code as its menu, CSI camera, USB host/device mode.
+- **Network**: USB network address, Ethernet (DHCP/static), Wi-Fi (Ultra W / Zero).
+- **Flashing** SPI NAND / eMMC with the official `upgrade_tool`: image checks (model, microSD vs flash, RKFW signature), archive unpacking, entering flash mode, progress, udev rule.
+- Console and files; jump to SSH, the board UART in the Serial monitor, the `rkipc` camera (RTSP) in "Cameras".
+
 ### 🔧 Hardware
 
 #### Debugging (SWD)

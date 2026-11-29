@@ -288,6 +288,15 @@ class HomePage(QWidget):
             n = len(settings.get("cameras") or [])
             self.tiles["cameras"].set_status(_TF('Камер: {0}', n) if n else _T("ESP32-CAM · Raspberry Pi · USB · RTSP"),
                                              "ok" if n else "dim")
+        if "linux" in self.tiles:
+            from linux_boards.hostnet import scan_rockchip
+            devs = scan_rockchip()
+            if any(d.mode == "flash" for d in devs):
+                self.tiles["linux"].set_status(_T("Rockchip у режимі прошивки"), "warn", "●")
+            elif devs:
+                self.tiles["linux"].set_status(_T("Luckfox підключено по USB"), "ok", "●")
+            else:
+                self.tiles["linux"].set_status("Luckfox Pico · RV1103 / RV1106", "dim")
         if "sim" in self.tiles:
             n = len(settings.get("serial_sim_scenarios") or [])
             self.tiles["sim"].set_status(_TF('Сценаріїв: {0}', n) if n else _T("Створіть сценарій"), "ok" if n else "dim")

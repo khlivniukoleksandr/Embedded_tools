@@ -92,6 +92,12 @@ DEFAULTS = {
     "cam_dir": "",                   # папка знімків і записів ("" — ~/Pictures/Dev Toolkit)
     "cam_burn_overlay": False,       # час і FPS на знімках і в записі
     "cam_fw_dir": "",
+    "lf_via": "adb",                 # Linux-плати: adb | ssh:<профіль>
+    "lf_adb_host": "172.32.0.93",
+    "lf_autoconnect": True,
+    "lf_autotime": True,
+    "lf_image": "",
+    "lf_upgrade_tool": "",
     "serial_elf": "",
     "serial_elf_recent": [],
     "serial_crash_decode": True,

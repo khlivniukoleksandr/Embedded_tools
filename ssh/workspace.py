@@ -78,6 +78,7 @@ class SSHFileManager(QMainWindow):
     sessions_changed = pyqtSignal()
     profile_used = pyqtSignal(str)
     show_metrics_requested = pyqtSignal(str)
+    serial_requested = pyqtSignal(str)       # Serial-порти цієї плати → Serial-монітор (режим SSH)
 
     def __init__(self):
         super().__init__()
@@ -664,8 +665,11 @@ class SSHFileManager(QMainWindow):
         self.btn_gpio = mk("🔌 GPIO", _T("Стан пінів Raspberry Pi"), self.open_gpio_tab)
         self.btn_metrics = mk(_T("📈 Метрики"), _T("Графіки та живлення цього пристрою"), self.act_metrics)
         self.btn_services = mk(_T("🧩 Сервіси"), _T("Менеджер сервісів"), lambda: self.tab_widget.setCurrentIndex(1))
+        self.btn_board_serial = mk(_T("📟 Serial плати"), _T("Відкрити USB-UART, підключений до цієї плати, у Serial-моніторі"),
+                                   self.act_board_serial)
         self.btn_reload = mk("♻️ daemon-reload", "sudo systemctl daemon-reload", lambda: self.execute_macro_command("sudo systemctl daemon-reload"))
-        grid_of([(self.btn_gpio, 1), (self.btn_metrics, 1), (self.btn_services, 1), (self.btn_reload, 1)])
+        grid_of([(self.btn_gpio, 1), (self.btn_metrics, 1), (self.btn_services, 1), (self.btn_reload, 1),
+                 (self.btn_board_serial, 1)])
 
         actions_layout.addStretch()
 
@@ -1637,6 +1641,14 @@ class SSHFileManager(QMainWindow):
             return
         self.show_metrics_requested.emit(name)
 
+    def act_board_serial(self):
+        name = self._conn_profile_name
+        if not name:
+            QMessageBox.information(self, "Serial", _T("Збережіть підключення як профіль («💾 Зберегти як профіль…») — "
+                                                       "Serial-монітор підключається до плати за профілем."))
+            return
+        self.serial_requested.emit(name)
+
     # ------------------------------ закладки ------------------------------
     def _bookmark_key(self):
         return self._conn_profile_name or f"{self.user_input.text().strip()}@{self.host_input.text().strip()}"
@@ -2313,6 +2325,7 @@ class SshWorkspace(QMainWindow):
     програми, тож моніторинг груп і збір метрик працюють, навіть коли відкрито інший розділ."""
 
     activate_requested = pyqtSignal()   # попросити оболонку показати SSH-розділ
+    serial_requested = pyqtSignal(str)  # профіль → Serial-монітор у режимі «порт плати по SSH»
 
     def __init__(self, notifier=None):
         super().__init__()
@@ -2589,6 +2602,7 @@ class SshWorkspace(QMainWindow):
         page.apply_settings()
         page.profile_used.connect(self._on_profile_used)
         page.show_metrics_requested.connect(self.show_metrics_for)
+        page.serial_requested.connect(self.serial_requested.emit)
         page.terminal_view.app_shortcut.connect(lambda _=None: self.open_switcher())
         page.title_changed.connect(lambda text, state, p=page: self._on_title(p, text, state))
         page.sessions_changed.connect(lambda p=page: self._on_sessions_changed(p))

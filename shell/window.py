@@ -139,6 +139,7 @@ class ShellWindow(QMainWindow):
         # ---- сторінки ----
         self.ssh = SshWorkspace(notifier=self.notifier)
         self.ssh.activate_requested.connect(lambda: self.go("ssh"))
+        self.ssh.serial_requested.connect(lambda prof: (self.go("serial"), self.serial.show_ssh_board(prof)))
         self.serial = SerialMonitorPage()
         self.esp = Esp32Page()
         self.stm32 = Stm32Page()

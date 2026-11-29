@@ -83,6 +83,8 @@ DEFAULTS = {
     "serial_net_hosts": [],
     "serial_net_port": 23,
     "serial_net_local": 14550,
+    "serial_ssh_profile": "",        # порт плати по SSH (serial_tools/ssh_serial.py)
+    "serial_ssh_port": "",
     "serial_elf": "",
     "serial_elf_recent": [],
     "serial_crash_decode": True,

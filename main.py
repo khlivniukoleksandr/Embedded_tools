@@ -123,6 +123,7 @@ def self_test():
     if sys.platform.startswith("linux"):           # smbus2 = Linux i2c-dev (на Windows немає fcntl)
         check("smbus2", lambda: __import__("smbus2") and "ok")
     check("pyelftools", lambda: __import__("elftools").__version__)
+    check("ssh-serial agent", lambda: _TF('{0} байт', len(__import__('serial_tools.ssh_serial', fromlist=['x']).agent_command("list"))))
     lines = [f"{'OK ' if ok else 'ERR'}  {name:<18} {info}" for name, ok, info in checks]
     out = os.environ.get("EDT_SELFTEST_OUT")       # Windows-збірка без консолі: stdout = None → пишемо у файл
     if out:

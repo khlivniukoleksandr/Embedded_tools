@@ -22,7 +22,8 @@ datas = (collect_data_files('esptool') + collect_data_files('esp_pylib') + colle
          + collect_data_files('pyocd') + copy_metadata('pyocd') + collect_data_files('libusb_package')
          + collect_data_files('cmsis_pack_manager')
          + [('serial_tools/protocols/mavlink_defs.json', 'serial_tools/protocols'),
-            ('i18n/en.json', 'i18n')])   # переклад інтерфейсу (core/i18n.py)   # описи MAVLink-повідомлень
+            ('i18n/en.json', 'i18n'),
+            ('serial_tools/remote_agent.py', 'serial_tools')])   # агент Serial по SSH: передається на плату як текст   # переклад інтерфейсу (core/i18n.py)   # описи MAVLink-повідомлень
 hiddenimports = (collect_submodules('esptool') + collect_submodules('esp_pylib') + collect_submodules('espefuse')
                  + collect_submodules('esp_coredump') + collect_submodules('esp_idf_nvs_partition_gen')
                  + collect_submodules('serial.tools') + collect_submodules('serial.urlhandler')

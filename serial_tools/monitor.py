@@ -25,6 +25,7 @@ from .protocols.page import ProtocolPage
 from .plotter import LivePlot, PALETTE, fmt_num, parse_line
 from .ports import FAMILY_ICON, PortRegistry, PortWatcher
 from .net_io import NetWorker
+from .ssh_serial import RemotePortLister, SshSerialWorker, describe_port, parse_ssh_url
 from .session_rec import ReplayWorker, SessionRecorder
 from .sim.engine import SimWorker
 from .serial_io import BAUD_RATES, LINE_ENDING_KEYS, LINE_ENDINGS, SerialWorker
@@ -326,11 +327,13 @@ class SerialMonitorPage(QWidget):
             return w
 
         self.mode_combo = ComboBox()
-        for k, v in (("serial", "🔌 USB / COM"), ("tcp", _T("🌐 TCP-клієнт")), ("tcpserver", _T("🌐 TCP-сервер")),
+        for k, v in (("serial", "🔌 USB / COM"), ("ssh", _T("🖧 Порт плати по SSH")), ("tcp", _T("🌐 TCP-клієнт")), ("tcpserver", _T("🌐 TCP-сервер")),
                      ("udp", "📡 UDP"), ("rfc2217", "🌐 RFC2217"), ("sim", _T("🧪 Симулятор")),
                      ("replay", _T("▶ Відтворення запису"))):
             self.mode_combo.addItem(v, userData=k)
         self.mode_combo.setToolTip(_T("USB / COM — звичайний послідовний порт.\n"
+                                   "Порт плати по SSH — USB-UART, підключений до Raspberry Pi / іншої Linux-плати; "
+                                   "на платі потрібен лише python3.\n"
                                    "TCP-клієнт — WiFi-UART мости (ESP-Link, ser2net raw, ESP32 «telnet»), порт 23/2323/8880.\n"
                                    "TCP-сервер — пристрій сам підключається до цього ПК.\n"
                                    "UDP — MAVLink (SITL, телеметрія по Wi-Fi: слухати 14550), NMEA (10110).\n"
@@ -346,6 +349,21 @@ class SerialMonitorPage(QWidget):
         self.btn_refresh.setToolTip(_T("Оновити список портів"))
         self.btn_refresh.clicked.connect(self.watcher.poll)
         self._w_refresh = fw(" ", self.btn_refresh)
+        self.ssh_profile_combo = ComboBox()
+        self.ssh_profile_combo.setMinimumWidth(180)
+        self.ssh_profile_combo.setToolTip(_T("Профіль з розділу SSH & SFTP: до якої плати підключатися"))
+        self.ssh_profile_combo.currentIndexChanged.connect(self._on_ssh_profile)
+        self._w_ssh_profile = fw(_T("SSH-плата"), self.ssh_profile_combo, 1)
+        self.ssh_port_combo = EditableComboBox()
+        self.ssh_port_combo.setPlaceholderText(_T("/dev/ttyUSB0 на платі"))
+        self.ssh_port_combo.setMinimumWidth(280)
+        self._w_ssh_port = fw(_T("Порт на платі"), self.ssh_port_combo, 3)
+        self.btn_ssh_refresh = ToolButton(FIF.SYNC)
+        self.btn_ssh_refresh.setToolTip(_T("Знайти послідовні порти на платі"))
+        self.btn_ssh_refresh.clicked.connect(self.refresh_ssh_ports)
+        self._w_ssh_refresh = fw(" ", self.btn_ssh_refresh)
+        self._ssh_lister = None
+        self._ssh_ports = {}
         self.host_edit = EditableComboBox()
         self.host_edit.setPlaceholderText(_T("192.168.4.1 або esp-link.local"))
         self.host_edit.addItems([h for h in (settings.get("serial_net_hosts") or []) if h])
@@ -476,6 +494,10 @@ class SerialMonitorPage(QWidget):
         net = m in ("tcp", "tcpserver", "udp", "rfc2217")
         self._w_port.setVisible(m == "serial")
         self._w_refresh.setVisible(m == "serial")
+        for w in (self._w_ssh_profile, self._w_ssh_port, self._w_ssh_refresh):
+            w.setVisible(m == "ssh")
+        if m == "ssh":
+            self.reload_ssh_profiles()
         self._w_host.setVisible(m in ("tcp", "udp", "rfc2217"))
         self._w_rport.setVisible(m in ("tcp", "udp", "rfc2217"))
         self._w_lport.setVisible(m in ("udp", "tcpserver"))
@@ -488,9 +510,9 @@ class SerialMonitorPage(QWidget):
             self.reload_scenarios()
         self.chk_autoreconnect.setVisible(m not in ("sim", "replay"))
         for w in (self._w_baud, self._w_bits, self._w_parity, self._w_stop, self._w_flow):
-            w.setVisible(m in ("serial", "rfc2217"))
+            w.setVisible(m in ("serial", "rfc2217", "ssh"))
         for w in (self.chk_dtr, self.chk_rts, self.btn_reset):
-            w.setVisible(m in ("serial", "rfc2217"))
+            w.setVisible(m in ("serial", "rfc2217", "ssh"))
         self._w_host.findChildren(QLabel)[0].setText(_T("Адреса пристрою (необов'язково)") if m == "udp" else _T("Адреса (IP / ім'я)"))
         if m == "udp" and not self.host_edit.text().strip():
             self.rport_spin.setValue(0)
@@ -498,10 +520,12 @@ class SerialMonitorPage(QWidget):
                  "tcpserver": _T("Програма слухає порт; пристрій (ESP, модем) підключається сам. Один клієнт одночасно."),
                  "udp": _T("Слухаємо локальний порт; відповіді — на вказану адресу або тому, хто надіслав дані останнім. "
                         "MAVLink: 14550, NMEA: 10110."),
+                 "ssh": _T("Порт відкривається на самій платі через SSH (python3, нічого встановлювати не треба). "
+                           "Працюють графіки, пакети, протоколи, Reset і DTR/RTS."),
                  "rfc2217": _T("Віддалений COM-порт з керуванням швидкістю, DTR/RTS (ser2net у режимі telnet, ESP-Link)."),
                  "sim": _T("Віртуальний пристрій: дані генеруються програмою, протокол вмикається сам. Ваші команди йдуть «пристрою»."),
                  "replay": _T("Програвання запису з тими самими паузами. Записати сесію: «⏺ Запис у файл» → формат .serrec.")}
-        if net or m in ("sim", "replay"):
+        if net or m in ("sim", "replay", "ssh"):
             self.lbl_port_info.setText("ℹ️ " + hints[m])
         else:
             self._on_port_selected()
@@ -842,6 +866,8 @@ class SerialMonitorPage(QWidget):
     def open_port(self, device, baud=None):
         """Відкрити порт ззовні (з головного меню / після прошивки / з конструктора)."""
         self._suspended_for = None
+        if device.startswith("ssh://"):
+            return self.open_ssh_port(*parse_ssh_url(device), baud=baud)
         if self.conn_mode() != "serial":
             self.mode_combo.setCurrentIndex(self.mode_combo.findData("serial"))
         if self.worker and self.worker.port == device and (baud is None or str(baud) == self.baud_combo.text()):
@@ -865,6 +891,8 @@ class SerialMonitorPage(QWidget):
             return self._connect_net(mode)
         if mode in ("sim", "replay"):
             return self._connect_virtual(mode)
+        if mode == "ssh":
+            return self._connect_ssh()
         port = self.current_port() if mode == "serial" else self._rfc_url()
         if not port:
             QMessageBox.warning(self, "Serial", _T("Оберіть або введіть порт."))
@@ -890,6 +918,138 @@ class SerialMonitorPage(QWidget):
         self.worker.lines_changed.connect(self._on_lines)
         self.btn_connect.setEnabled(False)
         self.chip_state.set(_T("◌ Підключення…"), "warn")
+        self.worker.start()
+
+    # ---------- порт на SSH-платі ----------
+    def reload_ssh_profiles(self):
+        try:
+            from ssh import profiles_io
+            names = sorted(profiles_io.load_profiles(), key=str.lower)
+        except Exception:
+            names = []
+        cur = self.ssh_profile_combo.currentData() or settings.get("serial_ssh_profile")
+        self.ssh_profile_combo.blockSignals(True)
+        self.ssh_profile_combo.clear()
+        for n in names:
+            self.ssh_profile_combo.addItem(n, userData=n)
+        if not names:
+            self.ssh_profile_combo.addItem(_T("(немає профілів — створіть у SSH & SFTP)"), userData=None)
+        self.ssh_profile_combo.setCurrentIndex(max(0, self.ssh_profile_combo.findData(cur)))
+        self.ssh_profile_combo.blockSignals(False)
+        if not self.ssh_port_combo.text().strip():
+            self.ssh_port_combo.setText(settings.get("serial_ssh_port") or "")
+
+    def _on_ssh_profile(self, *_):
+        self.ssh_port_combo.clear()
+        self._ssh_ports = {}
+        if self.ssh_profile_combo.currentData() == settings.get("serial_ssh_profile"):
+            self.ssh_port_combo.setText(settings.get("serial_ssh_port") or "")
+
+    def refresh_ssh_ports(self):
+        prof = self.ssh_profile_combo.currentData()
+        if not prof or (self._ssh_lister and self._ssh_lister.isRunning()):
+            return
+        self.btn_ssh_refresh.setEnabled(False)
+        self.lbl_port_info.setText(_TF('⏳ Шукаю порти на {0}…', prof))
+        self._ssh_lister = RemotePortLister(prof)
+        self._ssh_lister.done.connect(self._on_ssh_ports)
+        self._ssh_lister.failed.connect(self._on_ssh_ports_failed)
+        self._ssh_lister.finished.connect(lambda: self.btn_ssh_refresh.setEnabled(True))
+        self._ssh_lister.start()
+
+    def _on_ssh_ports(self, info):
+        ports = info.get("ports") or []
+        cur = self.ssh_port_combo.text().strip()
+        self.ssh_port_combo.clear()
+        self._ssh_ports = {}
+        for p in ports:
+            self.ssh_port_combo.addItem(describe_port(p), userData=p["device"])
+            self._ssh_ports[p["device"]] = p
+        for alias, real in (info.get("aliases") or {}).items():
+            self.ssh_port_combo.addItem(f"🔌 {alias} → {real}", userData=alias)
+        idx = next((i for i in range(self.ssh_port_combo.count()) if self.ssh_port_combo.itemData(i) == cur), -1)
+        if idx >= 0:
+            self.ssh_port_combo.setCurrentIndex(idx)
+        elif cur:
+            self.ssh_port_combo.setText(cur)
+        elif ports:
+            self.ssh_port_combo.setCurrentIndex(0)
+        host = info.get("host") or info.get("ssh_host") or ""
+        bits = [_TF('{0}: портів {1}', host, len(ports)) if ports else
+                _TF('{0}: послідовних портів не знайдено — перевірте кабель і dmesg на платі', host)]
+        user = info.get("user") or ""
+        if ports and "dialout" not in (info.get("groups") or []) and user != "root":
+            bits.append(_TF('⚠ {0} не в групі dialout: sudo usermod -aG dialout {0}', user))
+        self.lbl_port_info.setText(" · ".join(bits))
+
+    def _on_ssh_ports_failed(self, text):
+        self.lbl_port_info.setText("")
+        QMessageBox.warning(self, _T("Порти на платі"), text)
+
+    def current_ssh_port(self):
+        idx = self.ssh_port_combo.currentIndex()
+        text = self.ssh_port_combo.text().strip()
+        if 0 <= idx < self.ssh_port_combo.count():
+            data = self.ssh_port_combo.itemData(idx)
+            if data and (not text or text == self.ssh_port_combo.itemText(idx) or text.startswith(str(data))):
+                return data
+        token = text.split(" — ")[0].split(" → ")[0].strip()
+        return token.lstrip("⚡🔷♾️🍓🔌 ").strip()
+
+    def show_ssh_board(self, profile):
+        """Перейти в режим «порт плати по SSH» для профілю і знайти порти (без підключення)."""
+        if self.worker and not isinstance(self.worker, SshSerialWorker):
+            self._sys(_T("Спочатку відключіться від поточного порту, щоб вибрати порт плати"), "warn")
+            return
+        if self.worker:
+            return
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData("ssh"))
+        self.reload_ssh_profiles()
+        i = self.ssh_profile_combo.findData(profile)
+        if i >= 0:
+            self.ssh_profile_combo.setCurrentIndex(i)
+        self.refresh_ssh_ports()
+
+    def open_ssh_port(self, profile, device, baud=None):
+        """Відкрити порт плати по SSH ззовні (з розділу SSH: «Serial-монітор цього порту»)."""
+        if self.worker:
+            self.disconnect_port()
+            if self.worker:
+                self.worker.wait(1500)
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData("ssh"))
+        self.reload_ssh_profiles()
+        self.ssh_profile_combo.setCurrentIndex(max(0, self.ssh_profile_combo.findData(profile)))
+        self.ssh_port_combo.setText(device)
+        if baud:
+            self.baud_combo.setText(str(baud))
+        QTimer.singleShot(100, self.connect_port)
+
+    def _connect_ssh(self):
+        prof = self.ssh_profile_combo.currentData()
+        dev = self.current_ssh_port()
+        if not prof:
+            QMessageBox.warning(self, "SSH", _T("Спочатку створіть SSH-профіль плати в розділі SSH & SFTP."))
+            return
+        if not dev:
+            QMessageBox.warning(self, "SSH", _T("Вкажіть порт на платі (кнопка ⟳ знайде всі)."))
+            return
+        try:
+            baud = int(self.baud_combo.text().strip())
+        except ValueError:
+            QMessageBox.warning(self, "Serial", _T("Некоректна швидкість (baudrate)."))
+            return
+        stop = float(self.stop_combo.currentText())
+        stop = int(stop) if stop.is_integer() else stop
+        self.worker = SshSerialWorker(prof, dev, baud, int(self.bits_combo.currentText()),
+                                      self.parity_combo.currentData(), stop, self.flow_combo.currentData(),
+                                      dtr=self.chk_dtr.isChecked(), rts=self.chk_rts.isChecked())
+        self.worker.data.connect(self._on_data)
+        self.worker.error.connect(self._on_error)
+        self.worker.opened.connect(self._on_opened)
+        self.worker.closed.connect(self._on_closed)
+        self.worker.lines_changed.connect(self._on_lines)
+        self.btn_connect.setEnabled(False)
+        self.chip_state.set(_TF('◌ SSH: {0}…', prof), "warn")
         self.worker.start()
 
     def _rfc_url(self):
@@ -1012,8 +1172,10 @@ class SerialMonitorPage(QWidget):
                     self.host_edit.insertItem(0, host)
             settings.put(serial_net_host=host, serial_net_hosts=hosts[:15], serial_net_port=self.rport_spin.value(),
                          serial_net_local=self.lport_spin.value())
-        if isinstance(w, SerialWorker):
-            if "://" not in w.port:
+        if isinstance(w, (SerialWorker, SshSerialWorker)):
+            if isinstance(w, SshSerialWorker):
+                settings.put(serial_ssh_profile=w.profile, serial_ssh_port=w.device)
+            elif "://" not in w.port:
                 self.registry.claim(w.port, OWNER)
                 settings.put(serial_last_port=w.port)
             settings.put(serial_baud=int(w.params["baud"]),
@@ -1136,7 +1298,8 @@ class SerialMonitorPage(QWidget):
         self.btn_connect.setEnabled(True)
         self.btn_connect.setText(_T("Відключити") if on else _T("Підключити"))
         for wdg in (self.port_combo, self.baud_combo, self.bits_combo, self.parity_combo, self.stop_combo,
-                    self.flow_combo, self.btn_refresh, self.mode_combo, self.host_edit, self.rport_spin, self.lport_spin,
+                    self.flow_combo, self.btn_refresh, self.mode_combo, self.ssh_profile_combo, self.ssh_port_combo,
+                    self.btn_ssh_refresh, self.host_edit, self.rport_spin, self.lport_spin,
                     self.sim_combo, self.replay_edit, self.btn_replay_pick, self.replay_speed, self.chk_replay_loop,
                     self.chk_replay_tx):
             wdg.setEnabled(not on)
@@ -1694,6 +1857,9 @@ class SerialMonitorPage(QWidget):
             self.disconnect_port()
         if self.worker and tries < 30:
             QTimer.singleShot(100, lambda: self._reopen(port, tries + 1))
+            return
+        if port.startswith("ssh://"):
+            self.connect_port()       # режим і поля SSH не змінились
             return
         self.open_port(port)
 

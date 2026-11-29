@@ -57,7 +57,7 @@ Section: electronics
 Priority: optional
 Architecture: $DEBARCH
 Installed-Size: $SIZE_KB
-Depends: libegl1, libxkbcommon-x11-0, libfontconfig1, libdbus-1-3
+Depends: libegl1, libxkbcommon-x11-0, libfontconfig1, libdbus-1-3, libva2, libva-drm2, libpulse0
 Recommends: libxcb-cursor0, avrdude, flashrom, sigrok-cli, openocd
 Maintainer: Embedded Dev Toolkit <noreply@github.com>
 Homepage: https://github.com/khlivniukoleksandr/Embedded_tools

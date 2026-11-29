@@ -4718,5 +4718,8 @@
  "Мережа ПК на {0}: {1}": "PC network on {0}: {1}",
  "записано {0} ({1} байт)": "wrote {0} ({1} bytes)",
  "upgrade_tool: {0}": "upgrade_tool: {0}",
- "⚠️ Немає доступу до USB-пристрою: натисніть «Доступ до USB без sudo» або прошивка піде через pkexec.": "⚠️ No access to the USB device: click \"USB access without sudo\" or flashing will go through pkexec."
+ "⚠️ Немає доступу до USB-пристрою: натисніть «Доступ до USB без sudo» або прошивка піде через pkexec.": "⚠️ No access to the USB device: click \"USB access without sudo\" or flashing will go through pkexec.",
+ "Стабільних релізів ще немає, а новішої nightly-збірки, ніж у вас, теж немає.": "There are no stable releases yet, and no nightly build newer than yours.",
+ "На GitHub ще немає жодного релізу.": "There are no releases on GitHub yet.",
+ "Пропонувати nightly-збірки (найсвіжіший код з main, можуть бути нестабільні)": "Offer nightly builds (latest code from main, may be unstable)"
 }

@@ -305,8 +305,8 @@ class ShellWindow(QMainWindow):
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QDesktopServices
         from qfluentwidgets import InfoBar, InfoBarIcon, InfoBarPosition, PushButton
-        from core.version import VERSION
-        bar = InfoBar(InfoBarIcon.INFORMATION, _TF('Доступна версія {0}', version), _TF('у вас {0}', VERSION),
+        from core.version import version_label
+        bar = InfoBar(InfoBarIcon.INFORMATION, _TF('Доступна версія {0}', version), _TF('у вас {0}', version_label()),
                       orient=Qt.Orientation.Horizontal, isClosable=True, duration=-1,
                       position=InfoBarPosition.BOTTOM_RIGHT, parent=self)
         if fname:

@@ -8,7 +8,28 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 sys.path.insert(0, os.path.abspath('.'))
-from core.version import APP_ID, VERSION  # noqa: E402
+from core.version import APP_ID, BUILD_INFO_NAME, VERSION  # noqa: E402
+
+
+def _write_build_info():
+    """Коміт і час збірки → build_info.json у бінарнику (перевірка nightly-оновлень). У CI — GITHUB_SHA."""
+    import json
+    import subprocess
+    import time
+    commit = os.environ.get('GITHUB_SHA', '')
+    if not commit:
+        try:
+            commit = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=5).stdout.strip()
+        except Exception:
+            commit = ''
+    os.makedirs('build', exist_ok=True)
+    path = os.path.join('build', BUILD_INFO_NAME)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump({'commit': commit, 'time': int(time.time()), 'version': VERSION}, f)
+    return path
+
+
+BUILD_INFO = _write_build_info()
 
 ONEDIR = os.environ.get('EDT_ONEDIR') == '1' or sys.platform == 'darwin'
 ICON = {'win32': 'packaging/icons/app.ico', 'darwin': 'packaging/icons/app.icns'}.get(sys.platform)
@@ -23,7 +44,8 @@ datas = (collect_data_files('esptool') + collect_data_files('esp_pylib') + colle
          + collect_data_files('cmsis_pack_manager')
          + [('serial_tools/protocols/mavlink_defs.json', 'serial_tools/protocols'),
             ('i18n/en.json', 'i18n'),
-            ('serial_tools/remote_agent.py', 'serial_tools')])   # агент Serial по SSH: передається на плату як текст   # переклад інтерфейсу (core/i18n.py)   # описи MAVLink-повідомлень
+            ('serial_tools/remote_agent.py', 'serial_tools'),
+            (BUILD_INFO, '.')])   # агент Serial по SSH: передається на плату як текст   # переклад інтерфейсу (core/i18n.py)   # описи MAVLink-повідомлень
 hiddenimports = (collect_submodules('esptool') + collect_submodules('esp_pylib') + collect_submodules('espefuse')
                  + collect_submodules('esp_coredump') + collect_submodules('esp_idf_nvs_partition_gen')
                  + collect_submodules('serial.tools') + collect_submodules('serial.urlhandler')

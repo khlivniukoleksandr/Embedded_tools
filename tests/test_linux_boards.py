@@ -249,7 +249,7 @@ def test_md5_crypt_matches_openssl():
     assert h.startswith("$1$") and len(h.split("$")[2]) == 8
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="потрібен sh")
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="GNU/BusyBox sed -i (BSD sed інший)")
 def test_password_command_edits_shadow(tmp_path):
     shadow = tmp_path / "shadow"
     shadow.write_text("root:$1$old$xxxxxxxxxxxxxxxxxxxxxx:19664::::::\ndaemon:*:::::::\n")
@@ -413,6 +413,7 @@ def _fake_usb(base, name, pid, ifaces):
             (idir / "net" / net).mkdir(parents=True)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="sysfs-імена з «:» недопустимі у Windows")
 def test_scan_rockchip(tmp_path):
     _fake_usb(tmp_path, "6-1", 0x0019, [(0xE0, "enx4a238dcf3b63"), (0x0A, None), (0xFF, None)])
     _fake_usb(tmp_path, "3-2", 0x110C, [(0xFF, None)])

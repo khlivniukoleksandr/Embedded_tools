@@ -48,3 +48,50 @@ def test_desktop_entry_roundtrip(qapp, tmp_path, monkeypatch):
     assert (tmp_path / icon).exists() if not icon.startswith("/") else __import__("os").path.exists(icon)
     desktop_entry.uninstall()
     assert not desktop_entry.installed()
+
+
+NIGHTLY = {"tag_name": "nightly", "name": "Nightly (5bb98b1)", "prerelease": True,
+           "body": "Автоматична збірка останнього коміту в main: 5bb98b1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.",
+           "published_at": "2026-11-29T12:00:00Z", "html_url": "https://example/n", "assets": ASSETS}
+
+
+def test_nightly_is_newer():
+    assert updates.nightly_commit(NIGHTLY).startswith("5bb98b1")
+    old_build = {"commit": "dca1852" + "0" * 33, "time": 1795000000}         # раніше за публікацію
+    assert updates.nightly_is_newer(NIGHTLY, old_build)
+    assert not updates.nightly_is_newer(NIGHTLY, {"commit": "5bb98b1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "time": 1})
+    assert not updates.nightly_is_newer(NIGHTLY, {"commit": "ffff", "time": 1900000000})  # своя збірка новіша
+    assert updates.nightly_is_newer(NIGHTLY, {})                              # невідомо — пропонуємо
+    assert not updates.nightly_is_newer({"name": "Nightly"}, {})
+
+
+def _run_checker(monkeypatch, latest, nightly, info, nightly_setting=False):
+    from conftest import pump
+    monkeypatch.setattr(updates, "fetch_latest", lambda timeout=8: latest)
+    monkeypatch.setattr(updates, "fetch_nightly", lambda timeout=8: nightly)
+    monkeypatch.setattr(updates, "build_info", lambda: info)
+    found, msgs = [], []
+    c = updates.UpdateChecker(nightly=nightly_setting)
+    c.found.connect(lambda *a: found.append(a))
+    c.checked.connect(msgs.append)
+    c.start()
+    c.wait(5000)
+    pump(0.1)
+    return found, msgs
+
+
+def test_checker_falls_back_to_nightly_when_no_stable(qapp, monkeypatch):
+    found, _ = _run_checker(monkeypatch, None, NIGHTLY, {"commit": "dca1852", "time": 1795000000})
+    assert found and found[0][0] == "nightly 5bb98b1" and found[0][1] == "https://example/n"
+    found, msgs = _run_checker(monkeypatch, None, NIGHTLY, {"commit": "5bb98b1", "time": 1795000000})
+    assert not found and msgs and "404" not in msgs[0]
+    found, msgs = _run_checker(monkeypatch, None, None, {})
+    assert not found and msgs
+
+
+def test_checker_stable_channel_ignores_nightly(qapp, monkeypatch):
+    stable = {"tag_name": "v1.0.0", "html_url": "x", "assets": ASSETS}
+    found, msgs = _run_checker(monkeypatch, stable, NIGHTLY, {"commit": "dca1852", "time": 1})
+    assert not found and msgs
+    found, _ = _run_checker(monkeypatch, stable, NIGHTLY, {"commit": "dca1852", "time": 1}, nightly_setting=True)
+    assert found and found[0][0].startswith("nightly")

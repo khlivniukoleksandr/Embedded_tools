@@ -164,6 +164,7 @@ class ShellWindow(QMainWindow):
         self.linux.open_serial.connect(lambda prof: (self.ssh.reload_sessions(), self.go("serial"),
                                                      self.serial.show_ssh_board(prof)))
         self.linux.open_camera.connect(lambda name, url: (self.go("cameras"), self.cameras.add_stream(name, url)))
+        self.iot.open_ssh_host.connect(self._ssh_to_host)
         self.reference = ReferencePage()
         self.reference.notify.connect(self.notifier.show_message)
         self.reference.send_to_terminal.connect(self._to_terminal)
@@ -230,6 +231,18 @@ class ShellWindow(QMainWindow):
         self.ssh.reload_sessions()
         self.go("ssh")
         self.ssh.connect_profile(name)
+
+    def _ssh_to_host(self, host, name=""):
+        """Знайдений у мережі пристрій → наявний профіль з цією адресою або новий профіль."""
+        from ssh import profiles_io
+        self.ssh.reload_sessions()
+        existing = next((n for n, p in profiles_io.load_profiles().items() if p.get("host") == host), None)
+        self.go("ssh")
+        if existing is None:
+            existing = self.ssh.sidebar.new_profile({"host": host, "port": 22, "group": _T("Мережа")})
+        if existing:
+            self.ssh.reload_sessions()
+            self.ssh.connect_profile(existing)
 
     def _to_terminal(self, cmd, run):
         """Команда з довідника → поточна SSH-вкладка (вставити або одразу виконати)."""

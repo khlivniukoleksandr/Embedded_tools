@@ -99,6 +99,9 @@ DEFAULTS = {
     "lf_autotime": True,
     "lf_image": "",
     "lf_upgrade_tool": "",
+    "net_scan_last": "",             # Мережа: остання підмережа сканування
+    "net_ping_host": "",
+    "wol_targets": [],               # [{name, mac, ip}]
     "serial_elf": "",
     "serial_elf_recent": [],
     "serial_crash_decode": True,

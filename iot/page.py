@@ -7,7 +7,7 @@ import time
 import webbrowser
 from collections import deque
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QListWidget, QMessageBox,
                              QPlainTextEdit, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QTreeWidget,
@@ -49,19 +49,27 @@ def _it(text, color=None, data=None):
 
 
 class IotPage(QWidget):
+    open_ssh_host = pyqtSignal(str, str)      # адреса, назва — створити профіль і підключитись
+
     def __init__(self, parent=None):
         super().__init__(parent)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(10)
         lay.addWidget(PageHeader("📡", _T("IoT і мережа"),
-                                 _T("MQTT-клієнт і вбудований брокер, графіки значень, BLE-сканер і GATT, "
-                                 "пошук пристроїв у мережі через mDNS")))
+                                 _T("MQTT-клієнт і брокер, BLE і GATT, mDNS; пошук пристроїв у мережі з виробником "
+                                    "за MAC, сканер портів, ping із графіком, трасування, Wake-on-LAN")))
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self._build_mqtt(), "📨 MQTT")
         self.tabs.addTab(self._build_ble(), "🔵 BLE")
         self.tabs.addTab(self._build_mdns(), _T("🌐 Мережа (mDNS)"))
+        from .net_page import NetTools
+        self.net = NetTools(self)
+        self.tabs.addTab(self.net.build_scan(), _T("🔎 Пристрої в мережі"))
+        self.tabs.addTab(self.net.build_ports(), _T("🚪 Порти"))
+        self.tabs.addTab(self.net.build_ping(), _T("📈 Ping і трасування"))
+        self.tabs.addTab(self.net.build_wol(), "⏰ Wake-on-LAN")
         lay.addWidget(self.tabs, 1)
 
     # ============================== MQTT ==============================
@@ -708,7 +716,11 @@ class IotPage(QWidget):
             self.tabs.setCurrentIndex(0)
 
     # ============================== завершення ==============================
+    def request_ssh(self, host, name=""):
+        self.open_ssh_host.emit(host, name)
+
     def shutdown(self):
+        self.net.shutdown()
         self.mq.disconnect()
         if self.broker:
             self.broker.stop()

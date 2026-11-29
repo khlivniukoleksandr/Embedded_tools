@@ -5,14 +5,16 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from reference import library as lib  # noqa: E402
-from reference.highlight import spans  # noqa: E402
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# модулі імпортуються в фікстурі, а не під час збору тестів: core.ui ініціалізує налаштування,
+# і ранній імпорт зафіксував би справжню теку даних для інших тестів
+lib = None
 
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
+    global lib
+    from reference import library
+    lib = library
     monkeypatch.setattr(lib, "data_file", lambda name: str(tmp_path / name))
 
 
@@ -59,6 +61,7 @@ def test_user_snippets_and_notes_roundtrip():
 
 
 def test_highlight_spans():
+    from reference.highlight import spans
     kinds = {k for _s, _l, k in spans('sudo dd if=<img> of=/dev/sdX # comment "x"', "bash")}
     assert not any(s == 8 for s, _l, k in spans("sudo dd if=<img>", "bash") if k == "kw")   # if= — не ключове слово
     assert {"kw", "ph", "com"} <= kinds

@@ -57,6 +57,8 @@ Sections are grouped in the sidebar. You can switch between the first nine secti
 - **Built-in MQTT broker** (3.1.1) starts with one button, no mosquitto needed.
 - **BLE scanner**: RSSI, vendor, services; GATT connection, read, write and notify subscriptions. If Bluetooth is off or blocked (rfkill), the app offers to turn it on.
 - **mDNS / Zeroconf**: discovers ESP and OTA devices, printers and Home Assistant on the local network.
+- **LAN devices**: every host on the subnet with MAC, vendor (Espressif, Raspberry Pi… — built-in table, system nmap database or a downloaded one), open ports and device type; SSH, browser, ports and ping from the context menu.
+- **Port scanner** with service banners, **ping with a chart** (loss, jitter), **traceroute**, **Wake-on-LAN** with a device list and a check that the device woke up.
 
 ### ⚡ Firmware
 

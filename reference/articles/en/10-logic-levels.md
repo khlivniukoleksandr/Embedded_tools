@@ -1,5 +1,5 @@
 # Logic levels 3.3 V / 5 V and level shifting
-<!-- category: Electronics; tags: logic level shifter 3.3v 5v tolerant bss138 txs0108 74ahct125 divider -->
+<!-- category: Electronics; tags: logic level shifter 3.3v 5v tolerant bss138 txs0108 74ahct125 divider; summary: Logic thresholds, which chips tolerate 5 V and how to safely connect 3.3 V and 5 V parts. -->
 
 ## Thresholds
 | Family | VIH (min "1") | VIL (max "0") | VOH |

@@ -1,5 +1,5 @@
 # Linux for embedded: cheat sheet
-<!-- category: Software; tags: linux dmesg lsusb udev systemctl journalctl dd scp rsync permissions dialout -->
+<!-- category: Software; tags: linux dmesg lsusb udev systemctl journalctl dd scp rsync permissions dialout; summary: Hardware, services, files, SD cards, networking and processes — commands for working on a board. -->
 
 ## Hardware
 ```

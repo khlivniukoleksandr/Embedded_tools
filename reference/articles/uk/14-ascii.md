@@ -1,5 +1,5 @@
 # ASCII, керівні символи, ANSI-кольори
-<!-- category: Програмне; tags: ascii hex control characters cr lf escape ansi color terminal -->
+<!-- category: Програмне; tags: ascii hex control characters cr lf escape ansi color terminal; summary: Керівні символи, закінчення рядків і ANSI-кольори в терміналі. -->
 
 ## Керівні символи
 | Hex | Dec | Назва | Escape | Де трапляється |

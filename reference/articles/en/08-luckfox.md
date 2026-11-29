@@ -1,5 +1,5 @@
 # Luckfox Pico: addresses, logins, setup
-<!-- category: Single-board computers; tags: luckfox pico rv1103 rv1106 rockchip adb rndis maskrom luckfox-config -->
+<!-- category: Single-board computers; tags: luckfox pico rv1103 rv1106 rockchip adb rndis maskrom luckfox-config; summary: Models, USB networking and ADB, flashing mode and pitfalls of stock Luckfox Pico images. -->
 
 ## Models
 | Model | Chip | RAM | Storage | Network |

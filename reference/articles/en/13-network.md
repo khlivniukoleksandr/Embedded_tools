@@ -1,5 +1,5 @@
 # Networking: ports, subnets, addresses
-<!-- category: Networking; tags: network port tcp udp subnet cidr mask private ip mqtt rtsp mdns ssh -->
+<!-- category: Networking; tags: network port tcp udp subnet cidr mask private ip mqtt rtsp mdns ssh; summary: Private ranges, subnet masks, ports you meet in hardware and network diagnostics. -->
 
 ## Private ranges
 | Range | Purpose |

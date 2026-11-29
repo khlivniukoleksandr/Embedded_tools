@@ -20,12 +20,13 @@ def articles_dir(lang=None):
     return d if os.path.isdir(d) else os.path.join(_base(), "reference", "articles", "uk")
 
 
-META_RE = re.compile(r"<!--\s*category:\s*(.*?);\s*tags:\s*(.*?)\s*-->")
+META_RE = re.compile(r"<!--\s*(category:.*?)-->", re.S)
 
 
 class Article:
-    def __init__(self, aid, title, category, tags, text):
+    def __init__(self, aid, title, category, tags, text, summary=""):
         self.id, self.title, self.category, self.tags, self.text = aid, title, category, tags, text
+        self.summary = summary
 
     @property
     def body(self):
@@ -36,9 +37,13 @@ class Article:
 def parse_article(aid, text):
     lines = text.splitlines()
     title = lines[0].lstrip("# ").strip() if lines else aid
+    meta = {}
     m = META_RE.search(text)
-    category, tags = (m.group(1).strip(), m.group(2).split()) if m else ("", [])
-    return Article(aid, title, category, tags, text)
+    if m:        # <!-- category: …; tags: a b c; summary: … -->
+        for part in m.group(1).split(";"):
+            k, _, v = part.partition(":")
+            meta[k.strip().lower()] = " ".join(v.split())
+    return Article(aid, title, meta.get("category", ""), meta.get("tags", "").split(), text, meta.get("summary", ""))
 
 
 def load_articles(lang=None):
@@ -224,6 +229,28 @@ def new_note(title="", text=""):
     return Note(uuid.uuid4().hex[:8], title, text, time.time())
 
 
+# ------------------------------------------------------------------ стан читання
+STATE_FILE = "reference_state.json"
+
+
+def load_state():
+    """Обране, нещодавно відкриті статті, масштаб шрифту."""
+    try:
+        with open(data_file(STATE_FILE), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    return {"favorites": [x for x in d.get("favorites", []) if isinstance(x, str)],
+            "recent": [x for x in d.get("recent", []) if isinstance(x, str)][:8],
+            "zoom": d.get("zoom", 1) if isinstance(d.get("zoom", 1), int) else 1}
+
+
+def save_state(state):
+    _save_json(STATE_FILE, state)
+
+
 # ------------------------------------------------------------------ пошук
 def tokens(query):
     return [t for t in re.split(r"\s+", (query or "").lower().strip()) if t]
@@ -252,7 +279,7 @@ def search(query, articles, snippets, notes):
     """Список (score, kind, item) по спаданню, kind: article|snippet|note."""
     res = []
     for a in articles:
-        s = score(query, a.title, a.body, a.category + " " + " ".join(a.tags))
+        s = score(query, a.title, a.body, a.category + " " + " ".join(a.tags) + " " + a.summary)
         if s:
             res.append((s, "article", a))
     for sn in snippets:

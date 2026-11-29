@@ -1,5 +1,5 @@
 # Git: щоденні команди
-<!-- category: Програмне; tags: git commit branch merge rebase stash reset tag remote -->
+<!-- category: Програмне; tags: git commit branch merge rebase stash reset tag remote; summary: Щоденні команди, гілки, як виправити помилку, теги й великі бінарні файли. -->
 
 ## Щодня
 ```

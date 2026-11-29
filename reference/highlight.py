@@ -1,7 +1,7 @@
 """Проста підсвітка коду (bash, python, C) для редакторів і блоків коду в статтях."""
 import re
 
-from PyQt6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextFormat
+from PyQt6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
 
 from core.ui import is_dark
 
@@ -33,15 +33,32 @@ def _fmt(color, bold=False, italic=False):
     return f
 
 
+COLORS = {  # вид: (темна, світла, жирний, курсив)
+    "kw": ("#c678dd", "#8250df", True, False),
+    "str": ("#98c379", "#0a7d33", False, False),
+    "num": ("#d19a66", "#b35900", False, False),
+    "com": ("#7f848e", "#6e7781", False, True),
+    "var": ("#61afef", "#0550ae", False, False),
+    "ph": ("#e5c07b", "#9a6700", True, False),
+    "pre": ("#e06c75", "#cf222e", False, False),
+}
+
+
+def colors(dark):
+    """{вид: (колір, жирний, курсив)} — спільне для редакторів і HTML-рендеру статей."""
+    return {k: (d if dark else li, b, i) for k, (d, li, b, i) in COLORS.items()}
+
+
 def palette():
-    dark = is_dark()
-    return {"kw": _fmt("#c678dd" if dark else "#8250df", bold=True),
-            "str": _fmt("#98c379" if dark else "#0a7d33"),
-            "num": _fmt("#d19a66" if dark else "#b35900"),
-            "com": _fmt("#7f848e" if dark else "#6e7781", italic=True),
-            "var": _fmt("#61afef" if dark else "#0550ae"),
-            "ph": _fmt("#e5c07b" if dark else "#9a6700", bold=True),
-            "pre": _fmt("#e06c75" if dark else "#cf222e")}
+    return {k: _fmt(c, bold=b, italic=i) for k, (c, b, i) in colors(is_dark()).items()}
+
+
+def kinds_per_char(line, lang):
+    """Вид для кожного символу рядка (пізніші правила перекривають ранні — як у QSyntaxHighlighter)."""
+    out = [None] * len(line)
+    for start, length, kind in spans(line, lang):
+        out[start:start + length] = [kind] * length
+    return out
 
 
 def rules(lang):
@@ -70,20 +87,6 @@ def spans(line, lang):
     return out
 
 
-def shade_code_blocks(document):
-    """Фон для блоків коду в markdown-документі (QTextBrowser.setMarkdown)."""
-    from PyQt6.QtGui import QTextCursor
-    bg = QColor("#262b33" if is_dark() else "#f3f4f6")
-    b = document.begin()
-    while b.isValid():
-        bf = b.blockFormat()
-        if bf.hasProperty(QTextFormat.Property.BlockCodeFence) or bf.hasProperty(QTextFormat.Property.BlockCodeLanguage):
-            bf.setBackground(bg)
-            bf.setLeftMargin(6)
-            QTextCursor(b).setBlockFormat(bf)
-        b = b.next()
-
-
 class CodeHighlighter(QSyntaxHighlighter):
     """Для QPlainTextEdit з кодом однієї мови."""
 
@@ -98,21 +101,4 @@ class CodeHighlighter(QSyntaxHighlighter):
 
     def highlightBlock(self, text):
         for start, length, kind in spans(text, self.lang):
-            self.setFormat(start, length, self.fmts[kind])
-
-
-class MarkdownCodeHighlighter(QSyntaxHighlighter):
-    """Для QTextBrowser з setMarkdown: підсвічує лише блоки ```коду``` (мова з огорожі)."""
-
-    def __init__(self, document):
-        super().__init__(document)
-        self.fmts = palette()
-
-    def highlightBlock(self, text):
-        bf = self.currentBlock().blockFormat()
-        if not bf.hasProperty(QTextFormat.Property.BlockCodeFence) and \
-                not bf.hasProperty(QTextFormat.Property.BlockCodeLanguage):
-            return
-        lang = bf.stringProperty(QTextFormat.Property.BlockCodeLanguage)
-        for start, length, kind in spans(text, lang):
             self.setFormat(start, length, self.fmts[kind])

@@ -1,5 +1,5 @@
 # SPI: modes, signals, speeds
-<!-- category: Interfaces; tags: spi mosi miso sck cs cpol cpha mode spidev -->
+<!-- category: Interfaces; tags: spi mosi miso sck cs cpol cpha mode spidev; summary: Signals, the four CPOL/CPHA modes, practical speeds and spidev on Linux. -->
 
 ## Signals
 | Name | Aliases | Direction |

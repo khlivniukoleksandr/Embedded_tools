@@ -1,5 +1,5 @@
 # Raspberry Pi: 40-пінова гребінка і config.txt
-<!-- category: Одноплатні комп'ютери; tags: raspberry pi gpio pinout header config.txt overlay uart i2c spi -->
+<!-- category: Одноплатні комп'ютери; tags: raspberry pi gpio pinout header config.txt overlay uart i2c spi; summary: Розпіновка 40-пінової гребінки, увімкнення інтерфейсів у config.txt і корисні команди. -->
 
 ## Розпіновка (Pi 2/3/4/5, Zero)
 | Функція | GPIO | Пін | Пін | GPIO | Функція |

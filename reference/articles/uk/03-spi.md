@@ -1,5 +1,5 @@
 # SPI: режими, сигнали, швидкості
-<!-- category: Інтерфейси; tags: spi mosi miso sck cs cpol cpha mode spidev -->
+<!-- category: Інтерфейси; tags: spi mosi miso sck cs cpol cpha mode spidev; summary: Сигнали, чотири режими CPOL/CPHA, реальні швидкості й spidev у Linux. -->
 
 ## Сигнали
 | Назва | Інші назви | Напрям |

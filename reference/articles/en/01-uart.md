@@ -1,5 +1,5 @@
 # UART: baud rates, levels, wiring
-<!-- category: Interfaces; tags: serial uart rs232 ttl baud 115200 8n1 tx rx -->
+<!-- category: Interfaces; tags: serial uart rs232 ttl baud 115200 8n1 tx rx; summary: How to wire a USB-UART adapter, common baud rates and levels, and what to do when the terminal shows garbage. -->
 
 ## Wiring
 - **TX ↔ RX** crossed: adapter TX → board RX, adapter RX → board TX.

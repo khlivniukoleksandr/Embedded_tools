@@ -1,5 +1,5 @@
 # ASCII, control characters, ANSI colors
-<!-- category: Software; tags: ascii hex control characters cr lf escape ansi color terminal -->
+<!-- category: Software; tags: ascii hex control characters cr lf escape ansi color terminal; summary: Control characters, line endings and ANSI colors in the terminal. -->
 
 ## Control characters
 | Hex | Dec | Name | Escape | Where you see it |

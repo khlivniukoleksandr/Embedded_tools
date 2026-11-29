@@ -74,12 +74,25 @@ def test_page_build_search_and_terminal(qapp):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
+    from PyQt6.QtCore import QUrl
     from reference.page import ReferencePage
     p = ReferencePage()
-    assert p.tabs.count() == 3 and p.tree_a.topLevelItemCount() > 3
-    assert "UART" in p.view_a.toPlainText()
     sent = []
     p.send_to_terminal.connect(lambda c, r: sent.append((c, r)))
+    assert p.tabs.count() == 3 and p.tree_a.topLevelItemCount() > 3
+    assert "UART" in p.view_a.toPlainText()          # огляд зі списком статей
+    p.open_article("05-esp32")
+    assert "esptool" in p.view_a.toPlainText() and p._article_codes
+    p._on_link(QUrl("act:run:0"))
+    p._toggle_favorite()
+    assert "05-esp32" in lib.load_state()["favorites"]
+    p._on_link(QUrl("article:02-i2c"))
+    assert p._cur_article.id == "02-i2c"
+    assert sent and sent[0][1] is True and "chip_id" in sent[0][0]
+    p._go_back()
+    assert p._cur_article.id == "05-esp32"
+    p.show_home()
+    assert p._cur_article is None
     p.search.setText("esptool erase")
     counts = p.apply_search()
     assert counts[1] >= 1 and counts[0] >= 1
@@ -98,3 +111,48 @@ def test_page_build_search_and_terminal(qapp):
     assert p.apply_search()[2] == 1
     p.shutdown()
     app.processEvents()
+
+
+def test_render_article_blocks_and_actions():
+    from reference import render
+    t = render.theme(True)
+    md = ("# Заголовок\n<!-- category: Інтерфейси; tags: a b; summary: Коротко про все -->\n\n"
+          "## Перший\nрядок 1\nрядок **2** з `кодом` і [посиланням](article:02-i2c)\n\n"
+          "## Другий\n| A | B |\n|---|---|\n| 1 | <x> |\n\n"
+          "```bash\nls -la   # список\n```\n\n"
+          "## Третій\n> [!WARNING]\n> Не подавайте 5 В\n\n- один\n  - вкладений\n1. перший\n")
+    a = lib.parse_article("t", md)
+    assert a.summary == "Коротко про все" and a.tags == ["a", "b"] and a.category == "Інтерфейси"
+    html, codes = render.render_article(a, t, related=[], prev=None, nxt=None)
+    assert codes == ["ls -la   # список"]
+    assert 'href="act:run:0"' in html and 'href="act:copy:0"' in html
+    assert 'href="article:02-i2c"' in html and 'name="s3"' in html and 'href="#s1"' in html   # зміст
+    assert "&lt;x&gt;" in html and "Заголовок" in html and "Коротко про все" in html
+    assert "<ul" in html and "<ol" in html and "<th" in html
+    html2, _c = render.render_article(a, t, actions=False)
+    assert "act:run" not in html2
+    assert [n for n, _h in render.toc(md)] == [1, 2, 3]
+    assert render.reading_minutes(md) >= 1
+    from reference.page import _strip_comments
+    assert _strip_comments("# коментар\nls -la   # список\necho '#x'") == "ls -la\necho '#x'"
+
+
+@pytest.mark.parametrize("lang", ["uk", "en"])
+def test_all_articles_render_and_have_summaries(lang):
+    from reference import render
+    arts = lib.load_articles(lang)
+    for a in arts:
+        assert a.summary, a.id
+        html, _c = render.render_article(a, render.theme(False), related=render.related_articles(a, arts))
+        assert a.title.split(":")[0] in html
+        assert "```" not in html and "**" not in html, a.id      # уся розмітка розібрана
+    home = render.render_home(arts, render.theme(True), 10, [arts[0].id], [arts[1].id])
+    assert all(f'article:{a.id}"' in home for a in arts)
+
+
+def test_reading_state_roundtrip():
+    st = lib.load_state()
+    assert st == {"favorites": [], "recent": [], "zoom": 1}
+    st["favorites"].append("02-i2c")
+    lib.save_state(st)
+    assert lib.load_state()["favorites"] == ["02-i2c"]

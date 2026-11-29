@@ -1,5 +1,5 @@
 # Резистори: кольори, ряди, формули
-<!-- category: Електроніка; tags: resistor color code e12 e24 smd 103 ohm law divider led -->
+<!-- category: Електроніка; tags: resistor color code e12 e24 smd 103 ohm law divider led; summary: Кольорове й SMD-маркування, ряди E12/E24 і формули, які потрібні щодня. -->
 
 ## Кольорове маркування
 | Колір | Цифра | Множник | Допуск |

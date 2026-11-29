@@ -1,5 +1,5 @@
 # Git: everyday commands
-<!-- category: Software; tags: git commit branch merge rebase stash reset tag remote -->
+<!-- category: Software; tags: git commit branch merge rebase stash reset tag remote; summary: Everyday commands, branches, fixing mistakes, tags and large binary files. -->
 
 ## Daily
 ```

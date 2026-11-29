@@ -1,5 +1,5 @@
 # Resistors: color codes, series, formulas
-<!-- category: Electronics; tags: resistor color code e12 e24 smd 103 ohm law divider led -->
+<!-- category: Electronics; tags: resistor color code e12 e24 smd 103 ohm law divider led; summary: Color and SMD codes, E12/E24 series and the formulas you use every day. -->
 
 ## Color code
 | Color | Digit | Multiplier | Tolerance |

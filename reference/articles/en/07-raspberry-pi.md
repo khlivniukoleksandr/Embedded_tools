@@ -1,5 +1,5 @@
 # Raspberry Pi: 40-pin header and config.txt
-<!-- category: Single-board computers; tags: raspberry pi gpio pinout header config.txt overlay uart i2c spi -->
+<!-- category: Single-board computers; tags: raspberry pi gpio pinout header config.txt overlay uart i2c spi; summary: The 40-pin header pinout, enabling interfaces in config.txt and handy commands. -->
 
 ## Pinout (Pi 2/3/4/5, Zero)
 | Function | GPIO | Pin | Pin | GPIO | Function |

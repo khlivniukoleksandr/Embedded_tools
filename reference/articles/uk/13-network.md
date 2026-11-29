@@ -1,5 +1,5 @@
 # Мережі: порти, підмережі, адреси
-<!-- category: Мережі; tags: network port tcp udp subnet cidr mask private ip mqtt rtsp mdns ssh -->
+<!-- category: Мережі; tags: network port tcp udp subnet cidr mask private ip mqtt rtsp mdns ssh; summary: Приватні діапазони, маски, порти, що трапляються в залізі, і діагностика мережі. -->
 
 ## Приватні діапазони
 | Діапазон | Призначення |

@@ -1,5 +1,5 @@
 # Linux для вбудованих систем: шпаргалка
-<!-- category: Програмне; tags: linux dmesg lsusb udev systemctl journalctl dd scp rsync permissions dialout -->
+<!-- category: Програмне; tags: linux dmesg lsusb udev systemctl journalctl dd scp rsync permissions dialout; summary: Залізо, сервіси, файли, SD-карти, мережа й процеси — команди для роботи з платою. -->
 
 ## Залізо
 ```

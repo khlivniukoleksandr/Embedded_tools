@@ -1,19 +1,48 @@
 """Розділ «Довідник»: статті, шпаргалки команд (з підстановкою <параметрів> і вставкою в термінал), нотатки."""
 from core.i18n import _T, _TF
+import re
 import time
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QTextCharFormat, QTextCursor
-from PyQt6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PyQt6.QtGui import QColor, QDesktopServices, QFont, QTextCharFormat, QTextCursor, QTextDocument
+from PyQt6.QtWidgets import (QFileDialog, QFormLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                              QPlainTextEdit, QSplitter, QStackedWidget, QTabWidget, QTextBrowser, QTextEdit,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton, SearchLineEdit
+from qfluentwidgets import (ComboBox, FluentIcon as FIF, LineEdit, PrimaryPushButton, PushButton, SearchLineEdit,
+                            TransparentToolButton)
 
-from core.ui import PageHeader, copy_text, mono_font
+from core.app_settings import settings
+from core.ui import PageHeader, copy_text, is_dark, mono_font
 from . import library as lib
-from .highlight import CodeHighlighter, MarkdownCodeHighlighter, shade_code_blocks
+from . import render
+from .highlight import CodeHighlighter
 
 ROLE = Qt.ItemDataRole.UserRole
+HOME = "__home__"
+READ_WIDTH = 880        # ширина колонки тексту статті, px
+
+
+def _strip_comments(code):
+    """Для вставки в термінал: без рядків-коментарів і хвостових « # …» (там пояснення, не команди)."""
+    out = []
+    for ln in code.split("\n"):
+        if ln.lstrip().startswith("#"):
+            continue
+        out.append(re.sub(r"\s{2,}#\s.*$", "", ln).rstrip())
+    return "\n".join(x for x in out if x.strip())
+
+
+class ArticleView(QTextBrowser):
+    """Текст статті вузькою колонкою по центру — як у журналі, а не на всю ширину монітора."""
+
+    def apply_theme(self, t):
+        self.setStyleSheet(f"QTextBrowser {{ background: {t['desk']}; color: {t['text']}; border: none; }}")
+        self.viewport().setStyleSheet(f"background: {t['page']}; color: {t['text']};")
+
+    def resizeEvent(self, e):
+        m = max(0, (self.width() - READ_WIDTH) // 2)
+        self.setViewportMargins(m, 0, m, 0)
+        super().resizeEvent(e)
 LANGS = (("bash", "Bash / shell"), ("python", "Python"), ("c", "C / C++"))
 
 
@@ -51,6 +80,7 @@ class ReferencePage(QWidget):
         self.snippets = lib.builtin_snippets()
         self.mine = lib.user_snippets()
         self.notes = lib.load_notes()
+        self.state = lib.load_state()
         self._query = ""
         self._cur_snippet = None
         self._cur_note = None
@@ -77,61 +107,262 @@ class ReferencePage(QWidget):
         self.tabs.addTab(self._build_notes(), "")
         root.addWidget(self.tabs, 1)
         self.apply_search()
-        self._select_first(self.tree_a)
+        self._select_first(self.tree_s)
+        self.show_home()
 
     # ================================================================ статті
     def _build_articles(self):
         w = QSplitter()
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
         self.tree_a = QTreeWidget()
         self.tree_a.setHeaderHidden(True)
-        self.tree_a.setMinimumWidth(230)
+        self.tree_a.setMinimumWidth(240)
+        self.tree_a.setIndentation(14)
         self.tree_a.currentItemChanged.connect(lambda cur, _p: self._show_article(cur))
-        w.addWidget(self.tree_a)
-        self.view_a = QTextBrowser()
-        self.view_a.setOpenExternalLinks(True)
+        ll.addWidget(self.tree_a, 1)
+        w.addWidget(left)
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(6, 0, 0, 0)
+        rl.setSpacing(4)
+        bar = QHBoxLayout()
+        self.b_home = TransparentToolButton(FIF.HOME)
+        self.b_home.setToolTip(_T("Огляд усіх статей"))
+        self.b_home.clicked.connect(self.show_home)
+        bar.addWidget(self.b_home)
+        self.b_back = TransparentToolButton(FIF.LEFT_ARROW)
+        self.b_back.setToolTip(_T("Назад"))
+        self.b_back.clicked.connect(self._go_back)
+        bar.addWidget(self.b_back)
+        self.crumb = QLabel("")
+        self.crumb.setStyleSheet("color:#7d8590;")
+        bar.addWidget(self.crumb, 1)
+        self.b_fav = TransparentToolButton(FIF.HEART)
+        self.b_fav.setCheckable(True)
+        self.b_fav.setToolTip(_T("Додати в обране"))
+        self.b_fav.clicked.connect(self._toggle_favorite)
+        bar.addWidget(self.b_fav)
+        b_minus = TransparentToolButton(FIF.ZOOM_OUT)
+        b_minus.setToolTip(_T("Дрібніший шрифт"))
+        b_minus.clicked.connect(lambda: self._zoom(-1))
+        bar.addWidget(b_minus)
+        b_plus = TransparentToolButton(FIF.ZOOM_IN)
+        b_plus.setToolTip(_T("Більший шрифт"))
+        b_plus.clicked.connect(lambda: self._zoom(+1))
+        bar.addWidget(b_plus)
+        self.b_pdf = TransparentToolButton(FIF.SAVE_AS)
+        self.b_pdf.setToolTip(_T("Зберегти статтю в PDF"))
+        self.b_pdf.clicked.connect(self._export_pdf)
+        bar.addWidget(self.b_pdf)
+        rl.addLayout(bar)
+        self.view_a = ArticleView()
+        self.view_a.setOpenLinks(False)
+        self.view_a.anchorClicked.connect(self._on_link)
         self.view_a.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view_a.customContextMenuRequested.connect(self._article_menu)
-        self._md_hl = MarkdownCodeHighlighter(self.view_a.document())
-        w.addWidget(self.view_a)
+        rl.addWidget(self.view_a, 1)
+        w.addWidget(right)
         w.setStretchFactor(1, 1)
-        w.setSizes([260, 800])
+        w.setSizes([270, 820])
+        self._article_codes = []
+        self._cur_article = None
+        self._history = []
         return w
+
+    def _theme(self):
+        return render.theme(is_dark(), settings.get("accent") or "#3b82f6")
 
     def _fill_articles(self, items):
         self.tree_a.blockSignals(True)
         cur_id = self._cur_id(self.tree_a)
         self.tree_a.clear()
+        if not self._query:
+            home = QTreeWidgetItem(self.tree_a, ["🏠 " + _T("Огляд")])
+            home.setData(0, ROLE, HOME)
+            favs = [a for a in self.articles if a.id in self.state["favorites"]]
+            if favs:
+                parent = self._group(self.tree_a, "★ " + _T("Обране"))
+                for a in favs:
+                    it = QTreeWidgetItem(parent, [a.title.split(":")[0]])
+                    it.setData(0, ROLE, a.id)
+                    it.setToolTip(0, a.title)
         cats = {}
         for a in items:
             parent = cats.get(a.category)
             if parent is None:
-                parent = cats[a.category] = QTreeWidgetItem(self.tree_a, [a.category or _T("Інше")])
-                parent.setFlags(parent.flags() & ~Qt.ItemFlag.ItemIsSelectable)
-                f = parent.font(0)
-                f.setBold(True)
-                parent.setFont(0, f)
-            it = QTreeWidgetItem(parent, [a.title])
+                parent = cats[a.category] = self._group(
+                    self.tree_a, f"{render.category_icon(a.category)}  {a.category or _T('Інше')}")
+            it = QTreeWidgetItem(parent, [a.title.split(":")[0]])
             it.setData(0, ROLE, a.id)
+            it.setToolTip(0, a.title + ("\n" + a.summary if a.summary else ""))
         self.tree_a.expandAll()
         self.tree_a.blockSignals(False)
         self._reselect(self.tree_a, cur_id)
 
-    def _show_article(self, item):
+    @staticmethod
+    def _group(tree, label):
+        parent = QTreeWidgetItem(tree, [label])
+        parent.setFlags(parent.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+        f = parent.font(0)
+        f.setBold(True)
+        parent.setFont(0, f)
+        return parent
+
+    def _article_font(self):
+        f = QFont(self.font())
+        f.setPointSizeF(max(7.0, f.pointSizeF() + self.state.get("zoom", 1)))
+        return f
+
+    def _show_article(self, item, remember=True):
         aid = item.data(0, ROLE) if item else None
+        if aid == HOME:
+            self.show_home()
+            return
         a = next((x for x in self.articles if x.id == aid), None)
         if not a:
             return
-        doc = self.view_a.document()
-        doc.setDefaultFont(self.font())
-        self.view_a.setMarkdown(a.body)
-        shade_code_blocks(doc)
+        if remember and self._cur_article and self._cur_article.id != a.id:
+            self._history.append(self._cur_article.id)
+        self._cur_article = a
+        order = render.reading_order(self.articles)
+        idx = order.index(a)
+        prev = order[idx - 1] if idx > 0 else None
+        nxt = order[idx + 1] if idx + 1 < len(order) else None
+        fav = a.id in self.state["favorites"]
+        html_, self._article_codes = render.render_article(
+            a, self._theme(), mono_font().family(), render.related_articles(a, self.articles), prev, nxt, fav)
+        self._set_html(html_)
+        self.crumb.setText(f"{render.category_icon(a.category)} {a.category}  ›  {a.title}")
+        self.b_fav.setEnabled(True)
+        self.b_fav.setChecked(fav)
+        self.b_fav.setIcon(FIF.HEART if not fav else FIF.HEART.colored(QColor("#f43f5e"), QColor("#f43f5e")))
+        self.b_pdf.setEnabled(True)
+        self.b_back.setEnabled(bool(self._history))
+        rec = [x for x in self.state["recent"] if x != a.id]
+        self.state["recent"] = [a.id] + rec[:7]
+        self._save_state()
         _mark_matches(self.view_a, self._query)
         if not self._query:
             self.view_a.moveCursor(QTextCursor.MoveOperation.Start)
 
+    def _set_html(self, html_):
+        self.view_a.apply_theme(self._theme())
+        doc = self.view_a.document()
+        doc.setDefaultFont(self._article_font())
+        doc.setDocumentMargin(18)
+        self.view_a.setHtml(html_)
+
+    def show_home(self):
+        if self._cur_article:
+            self._history.append(self._cur_article.id)
+        self._cur_article = None
+        self._article_codes = []
+        self._set_html(render.render_home(self.articles, self._theme(), len(self.all_snippets()),
+                                          self.state["favorites"], self.state["recent"]))
+        self.crumb.setText(_TF("{0} статей у {1} категоріях", len(self.articles),
+                               len({a.category for a in self.articles})))
+        for b in (self.b_fav, self.b_pdf):
+            b.setEnabled(False)
+        self.b_back.setEnabled(bool(self._history))
+        self.tree_a.blockSignals(True)
+        self._reselect(self.tree_a, HOME)
+        self.tree_a.blockSignals(False)
+        self.view_a.moveCursor(QTextCursor.MoveOperation.Start)
+
+    def _go_back(self):
+        while self._history:
+            aid = self._history.pop()
+            if any(a.id == aid for a in self.articles):
+                self._open_article_id(aid, remember=False)
+                return
+        self.show_home()
+
+    def _open_article_id(self, aid, remember=True):
+        self.tabs.setCurrentIndex(0)
+        if self._query:
+            self.search.clear()
+            self.apply_search()
+        self.tree_a.blockSignals(True)
+        found = self._reselect(self.tree_a, aid)
+        self.tree_a.blockSignals(False)
+        if found:
+            self._show_article(self.tree_a.currentItem(), remember=remember)
+
+    def _on_link(self, url):
+        u = url.toString()
+        if u.startswith("#"):
+            self.view_a.scrollToAnchor(u[1:])
+        elif u.startswith("article:"):
+            self._open_article_id(u.split(":", 1)[1])
+        elif u.startswith("act:"):
+            _a, act, n = u.split(":", 2)
+            try:
+                code = self._article_codes[int(n)]
+            except (ValueError, IndexError):
+                return
+            if act == "copy":
+                copy_text(code)
+                self.notify.emit(_T("Довідник"), _T("Скопійовано"), "success")
+            else:
+                self.send_to_terminal.emit(_strip_comments(code), act == "run")
+        else:
+            QDesktopServices.openUrl(url)
+
+    def _toggle_favorite(self):
+        a = self._cur_article
+        if not a:
+            return
+        favs = self.state["favorites"]
+        if a.id in favs:
+            favs.remove(a.id)
+        else:
+            favs.append(a.id)
+        self._save_state()
+        self.apply_search()
+        self._reselect(self.tree_a, a.id)
+
+    def _zoom(self, step):
+        self.state["zoom"] = max(-3, min(8, self.state.get("zoom", 1) + step))
+        self._save_state()
+        bar = self.view_a.verticalScrollBar()
+        frac = bar.value() / max(1, bar.maximum())
+        if self._cur_article:
+            self._show_article(self.tree_a.currentItem(), remember=False)
+        else:
+            self.show_home()
+        bar.setValue(int(frac * bar.maximum()))
+
+    def _export_pdf(self):
+        a = self._cur_article
+        if not a:
+            return
+        from PyQt6.QtPrintSupport import QPrinter
+        path, _f = QFileDialog.getSaveFileName(self, _T("Зберегти статтю в PDF"), f"{a.id}.pdf", "PDF (*.pdf)")
+        if not path:
+            return
+        # для друку — світла тема незалежно від інтерфейсу
+        html_, _c = render.render_article(a, render.theme(False), mono_font().family(), actions=False)
+        doc = QTextDocument()
+        doc.setDefaultFont(self.font())
+        doc.setHtml(html_)
+        pr = QPrinter(QPrinter.PrinterMode.HighResolution)
+        pr.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+        pr.setOutputFileName(path)
+        doc.print(pr)
+        self.notify.emit(_T("Довідник"), _TF("Збережено: {0}", path), "success")
+
+    def _save_state(self):
+        try:
+            lib.save_state(self.state)
+        except OSError:
+            pass
+
     def _article_menu(self, pos):
         m = self.view_a.createStandardContextMenu(pos)
-        sel = self.view_a.textCursor().selectedText().replace(" ", "\n").strip()
+        sel = self.view_a.textCursor().selectedText().replace("\u2029", "\n").strip()
         if sel:
             m.addSeparator()
             m.addAction(_T("⌨ Вставити виділене в SSH-термінал"), lambda: self.send_to_terminal.emit(sel, False))
@@ -350,9 +581,10 @@ class ReferencePage(QWidget):
         self.n_edit.setPlaceholderText(_T("Markdown: # заголовок, **жирний**, - список, ```код```, | таблиці |"))
         self.n_edit.textChanged.connect(self._note_changed)
         self.n_stack.addWidget(self.n_edit)
-        self.n_view = QTextBrowser()
-        self.n_view.setOpenExternalLinks(True)
-        self._n_hl = MarkdownCodeHighlighter(self.n_view.document())
+        self.n_view = ArticleView()
+        self.n_view.setOpenLinks(False)
+        self.n_view.anchorClicked.connect(self._on_note_link)
+        self._note_codes = []
         self.n_stack.addWidget(self.n_view)
         rl.addWidget(self.n_stack, 1)
         self.n_status = QLabel("")
@@ -407,10 +639,32 @@ class ReferencePage(QWidget):
 
     def _toggle_preview(self, on):
         if on:
-            self.n_view.setMarkdown(self.n_edit.toPlainText())
-            shade_code_blocks(self.n_view.document())
+            html_, self._note_codes = render.render_body(self.n_edit.toPlainText(), self._theme(),
+                                                         mono_font().family())
+            self.n_view.apply_theme(self._theme())
+            self.n_view.document().setDefaultFont(self._article_font())
+            self.n_view.document().setDocumentMargin(18)
+            self.n_view.setHtml(html_)
             _mark_matches(self.n_view, self._query)
         self.n_stack.setCurrentIndex(1 if on else 0)
+
+    def _on_note_link(self, url):
+        u = url.toString()
+        if u.startswith("act:"):
+            _a, act, n = u.split(":", 2)
+            if n.isdigit() and int(n) < len(self._note_codes):
+                code = self._note_codes[int(n)]
+                if act == "copy":
+                    copy_text(code)
+                    self.notify.emit(_T("Довідник"), _T("Скопійовано"), "success")
+                else:
+                    self.send_to_terminal.emit(_strip_comments(code), act == "run")
+        elif u.startswith("#"):
+            self.n_view.scrollToAnchor(u[1:])
+        elif u.startswith("article:"):
+            self._open_article_id(u.split(":", 1)[1])
+        else:
+            QDesktopServices.openUrl(url)
 
     def _note_changed(self):
         if self._loading_note or not self._cur_note:
@@ -500,8 +754,7 @@ class ReferencePage(QWidget):
         self.search.selectAll()
 
     def open_article(self, aid):
-        self.tabs.setCurrentIndex(0)
-        self._reselect(self.tree_a, aid)
+        self._open_article_id(aid)
 
     # ================================================================ допоміжне
     @staticmethod
@@ -513,6 +766,8 @@ class ReferencePage(QWidget):
     def _walk(tree):
         for i in range(tree.topLevelItemCount()):
             top = tree.topLevelItem(i)
+            if top.data(0, ROLE) is not None:
+                yield top
             for j in range(top.childCount()):
                 yield top.child(j)
 

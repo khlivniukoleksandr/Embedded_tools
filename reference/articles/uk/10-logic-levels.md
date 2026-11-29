@@ -1,5 +1,5 @@
 # Логічні рівні 3,3 В / 5 В і узгодження
-<!-- category: Електроніка; tags: logic level shifter 3.3v 5v tolerant bss138 txs0108 74ahct125 divider -->
+<!-- category: Електроніка; tags: logic level shifter 3.3v 5v tolerant bss138 txs0108 74ahct125 divider; summary: Пороги логіки, хто витримує 5 В і як безпечно з'єднати 3,3- і 5-вольтові схеми. -->
 
 ## Пороги
 | Сімейство | VIH (мін. «1») | VIL (макс. «0») | VOH |

@@ -1,5 +1,5 @@
 # Luckfox Pico: адреси, входи, налаштування
-<!-- category: Одноплатні комп'ютери; tags: luckfox pico rv1103 rv1106 rockchip adb rndis maskrom luckfox-config -->
+<!-- category: Одноплатні комп'ютери; tags: luckfox pico rv1103 rv1106 rockchip adb rndis maskrom luckfox-config; summary: Моделі, USB-мережа й ADB, режим прошивки та пастки стокових образів Luckfox Pico. -->
 
 ## Моделі
 | Модель | Чип | ОЗП | Пам'ять | Мережа |

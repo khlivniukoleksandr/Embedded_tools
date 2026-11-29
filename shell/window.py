@@ -3,6 +3,7 @@
 SSH-середовище створюється одразу при запуску й живе весь час, тож моніторинг груп і збір метрик
 працюють незалежно від того, який розділ відкрито."""
 from core.i18n import _T, _TF
+import sys
 from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
@@ -334,13 +335,20 @@ class ShellWindow(QMainWindow):
             return
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QDesktopServices
-        from qfluentwidgets import InfoBar, InfoBarIcon, InfoBarPosition, PushButton
+        from qfluentwidgets import InfoBar, InfoBarIcon, InfoBarPosition, PrimaryPushButton, PushButton
         from core.version import version_label
         bar = InfoBar(InfoBarIcon.INFORMATION, _TF('Доступна версія {0}', version), _TF('у вас {0}', version_label()),
                       orient=Qt.Orientation.Horizontal, isClosable=True, duration=-1,
                       position=InfoBarPosition.BOTTOM_RIGHT, parent=self)
         if fname:
             bar.setToolTip(fname)
+        from core import self_update as su
+        rel = getattr(self._upd, "release", None) or {}
+        kind = su.install_kind()
+        if su.supported(kind) and su.pick_asset(rel.get("assets"), kind):
+            u = PrimaryPushButton(_T("⬆ Оновити зараз"))
+            u.clicked.connect(lambda: (bar.close(), self._self_update(version, rel)))
+            bar.addWidget(u)
         b = PushButton(_T("Завантажити") if url else _T("Відкрити реліз"))
         b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url or page)))
         bar.addWidget(b)
@@ -352,6 +360,17 @@ class ShellWindow(QMainWindow):
         s.clicked.connect(lambda: (settings.put(skipped_version=version), bar.close()))
         bar.addWidget(s)
         bar.show()
+
+    def _self_update(self, version, release):
+        from core.update_dialog import UpdateDialog
+        dlg = UpdateDialog(version, release, self)
+        dlg.restart_requested.connect(self._restart_after_update)
+        dlg.exec()
+
+    def _restart_after_update(self, how, what):
+        from core import self_update as su
+        self._pending_restart = su.final_command(how, what)
+        self.close()
 
     def open_settings(self):
         self.ssh.show_settings()
@@ -469,4 +488,11 @@ class ShellWindow(QMainWindow):
         except Exception:
             pass
         self.notifier.shutdown()
+        cmd = getattr(self, "_pending_restart", None)
+        if cmd:
+            try:
+                from core import self_update as su
+                su.launch_detached(cmd)
+            except Exception as e:
+                sys.stderr.write(f"update restart failed: {e}\n")
         event.accept()

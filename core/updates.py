@@ -119,6 +119,7 @@ class UpdateChecker(QThread):
         self.nightly = nightly
 
     def _emit(self, version, rel):
+        self.release = rel
         asset = asset_for_platform(rel.get("assets"))
         self.found.emit(version, rel.get("html_url") or RELEASES_PAGE, asset[0] if asset else "",
                         asset[1] if asset else "", (rel.get("body") or "")[:1500])

@@ -313,7 +313,7 @@ GitHub Actions (`.github/workflows/ci.yml`) on every push:
   - Linux: `~/.config/ssh-sftp-manager/` (profiles, settings, `crash.log`, metrics history, build size snapshots);
   - portable mode: if there is a `portable` file or old `ssh_sessions.json` next to the program, data is stored in its folder.
 - **`--self-test`** quickly checks the program on another machine.
-- **Updates.** Once a day the app asks GitHub Releases whether a new stable version is out. The request contains none of your data. If there is a newer version, a "Download" button for your OS appears at the bottom of the window. Turn it off in *Settings → Application*.
+- **Updates.** Once a day the app asks GitHub Releases whether a new stable version is out. The request contains none of your data. If there is a newer version, **"Update now"** and "Download" buttons appear at the bottom of the window. "Update now" takes the file matching how the app is installed (AppImage, .deb, tar.gz, Windows installer or portable), verifies SHA-256 and restarts the app; profiles and settings are kept. On macOS the new .dmg is opened. Turn the check off in *Settings → Application*.
 - **Report a problem**: a button in the error dialog or in *Settings → Application* opens a new GitHub issue with the version, OS and traceback. Paths, user name, IP addresses and passwords are stripped; nothing is sent without you. After a hard crash (segfault) the app offers to report it on the next start.
 - When reporting a bug, attach `crash.log`, the `--self-test` output and the board or adapter model.
 

@@ -27,12 +27,12 @@ One PyQt6 application with a single interface replaces a dozen utilities (PuTTY,
 
 ## Features
 
-Sections are grouped in the sidebar. You can switch between the first nine sections with **Ctrl+1 … Ctrl+9**, and the sidebar can be collapsed to a narrow strip of icons. Dark and light themes are available.
+Sections are grouped in the sidebar. **Ctrl+K** searches the whole app: sections and tabs, actions, SSH profiles and services, Docker containers, serial ports, reference articles and snippets, Wake-on-LAN. You can switch between the first nine sections with **Ctrl+1 … Ctrl+9**, and the sidebar can be collapsed to a narrow strip of icons. Dark and light themes are available.
 
 ### 🔗 Connectivity
 
 #### SSH & SFTP
-- Connection profiles with groups, search and a quick switcher (**Ctrl+Shift+K**). Passwords are kept in the system keyring (Secret Service / KWallet / Keychain), not in a file.
+- Connection profiles with groups, search and quick search (**Ctrl+K**; inside the terminal **Ctrl+Shift+K**, since Ctrl+K belongs to bash there). Passwords are kept in the system keyring (Secret Service / KWallet / Keychain), not in a file.
 - A real terminal: one persistent bash session, ANSI colors, progress bars, a Ctrl+C button. Pagers (`less`) are disabled, so `systemctl status` and `git log` never hang.
 - SFTP file manager: uploads with percentage and speed, a built-in editor, and a working directory that follows `cd` in the terminal.
 - systemd services: status, start, restart, unit file, live logs, a wizard for creating new services.

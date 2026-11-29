@@ -169,6 +169,9 @@ class ShellWindow(QMainWindow):
         self.reference = ReferencePage()
         self.reference.notify.connect(self.notifier.show_message)
         self.reference.send_to_terminal.connect(self._to_terminal)
+        self.ssh.global_palette = self.open_palette
+        for seq in ("Ctrl+K", "Ctrl+Shift+K"):
+            QShortcut(QKeySequence(seq), self, activated=self.open_palette)
         self.home = HomePage(self._status)
         self.pages = {"home": self.home, "ssh": self.ssh, "serial": self.serial, "esp32": self.esp,
                       "stm32": self.stm32, "mcu": self.mcu, "debug": self.debug, "buses": self.buses, "boards": self.boards, "sim": self.sim,
@@ -360,6 +363,13 @@ class ShellWindow(QMainWindow):
         s.clicked.connect(lambda: (settings.put(skipped_version=version), bar.close()))
         bar.addWidget(s)
         bar.show()
+
+    def open_palette(self):
+        from shell.command_palette import build_entries
+        from ssh.quick_switcher import QuickSwitcher
+        dlg = QuickSwitcher(self, build_entries(self),
+                            _T("Пошук по всій програмі: розділ, дія, профіль SSH, порт, контейнер, стаття…"))
+        dlg.exec()
 
     def _self_update(self, version, release):
         from core.update_dialog import UpdateDialog

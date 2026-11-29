@@ -34,3 +34,48 @@ def test_self_test_passes(capsys):
     out = capsys.readouterr().out
     assert rc == 0, out
     assert "ERR" not in out
+
+
+def test_global_palette(qapp, monkeypatch):
+    """Ctrl+K: розділи, вкладки, довідник, дії — пошук і виконання вибраного."""
+    import os
+    import pytest
+    if os.environ.get("EDT_LANG") == "en":
+        pytest.skip("запити в тесті українські")
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda t, e, tb: errors.append(f"{t.__name__}: {e}"))
+    from shell.command_palette import build_entries
+    from shell.window import ShellWindow
+    from ssh.quick_switcher import QuickSwitcher, score
+    w = ShellWindow()
+    w.show()
+    pump(0.1)
+    entries = build_entries(w)
+    labels = [e.label for e in entries]
+    assert "SSH & SFTP" in labels and any("›" in l for l in labels)
+
+    def best(q):
+        toks = q.lower().split()
+        ranked = sorted((score(e, toks), i, e) for i, e in enumerate(entries) if score(e, toks) is not None)
+        return ranked[0][2]
+
+    e = best("калькулятори")
+    assert "Калькулятори" in e.label
+    e.callback()
+    pump(0.1)
+    assert w.stack.currentWidget() is w._holders["tools"] and "Калькулятори" in w.tools.tabs.tabText(w.tools.tabs.currentIndex())
+    e = best("i2c адреси")
+    assert e.icon == "📖"
+    e.callback()
+    pump(0.1)
+    assert w.stack.currentWidget() is w._holders["reference"] and "I2C" in w.reference.view_a.toPlainText()
+    # діалог: Enter виконує перший результат
+    dlg = QuickSwitcher(w, entries)
+    dlg.input.setText("wake-on-lan")
+    assert dlg._shown and "Wake-on-LAN" in dlg._shown[0].label
+    dlg._run()
+    pump(0.1)
+    assert w.stack.currentWidget() is w._holders["iot"]
+    w.close()
+    pump(0.3)
+    assert errors == []

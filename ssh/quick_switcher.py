@@ -29,7 +29,7 @@ def score(entry, tokens):
 
 
 class QuickSwitcher(QDialog):
-    def __init__(self, parent, entries):
+    def __init__(self, parent, entries, placeholder=None):
         super().__init__(parent)
         self.entries = entries
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
@@ -39,7 +39,8 @@ class QuickSwitcher(QDialog):
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(8)
         self.input = LineEdit()
-        self.input.setPlaceholderText(_T("Назва, IP, #тег — або дія: «метрики», «перезапустити», «логи», «обрані»…"))
+        self.input.setPlaceholderText(placeholder or
+                                      _T("Назва, IP, #тег — або дія: «метрики», «перезапустити», «логи», «обрані»…"))
         self.input.textChanged.connect(self._refresh)
         self.input.installEventFilter(self)
         lay.addWidget(self.input)

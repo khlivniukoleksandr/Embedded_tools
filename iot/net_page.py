@@ -106,6 +106,7 @@ class NetTools:
     # ================================================================ пошук пристроїв
     def build_scan(self):
         w = QWidget()
+        self.tab_scan = w
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
         row = QHBoxLayout()

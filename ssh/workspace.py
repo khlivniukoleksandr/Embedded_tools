@@ -2357,6 +2357,7 @@ class SshWorkspace(QMainWindow):
 
     def __init__(self, notifier=None):
         super().__init__()
+        self.global_palette = None      # головне вікно підставляє спільний пошук (Ctrl+K)
         self.setWindowFlags(Qt.WindowType.Widget)
         self.setWindowTitle("SSH & SFTP manager")
 
@@ -2411,7 +2412,6 @@ class SshWorkspace(QMainWindow):
         self.tabs.addTab(self.metrics, _T("📈 Метрики"))
         self.tabs.currentChanged.connect(self._on_top_tab)
 
-        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_switcher)
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
         QShortcut(QKeySequence("Ctrl+T"), self, activated=lambda: self.new_connection_tab())
         QShortcut(QKeySequence("Ctrl+W"), self, activated=lambda: self.close_tab(self.tabs.currentIndex()))
@@ -2557,6 +2557,9 @@ class SshWorkspace(QMainWindow):
         page.service_panel.select_unit(unit)
 
     def open_switcher(self):
+        if self.global_palette:            # у головному вікні — спільний пошук по всій програмі (Ctrl+K)
+            self.global_palette()
+            return
         dlg = QuickSwitcher(self, self._switcher_entries())
         dlg.exec()
 

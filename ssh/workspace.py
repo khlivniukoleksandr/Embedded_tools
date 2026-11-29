@@ -51,6 +51,7 @@ from .gpio_panel import GpioPanel
 from .command_bar import CommandBar
 from .file_tools import ChmodDialog, FileSearchDialog
 from .service_manager import ServiceManagerPanel
+from .docker_panel import DockerPanel
 from .group_status import GroupStatusPanel
 from .metrics_store import MetricsStore
 from .metrics_panel import MetricsPanel
@@ -453,6 +454,9 @@ class SSHFileManager(QMainWindow):
         self.gpio_panel = GpioPanel(self)
         self.tab_widget.addTab(self._scroll_wrap(self.gpio_panel), "🔌 GPIO")
 
+        self.docker_panel = DockerPanel(self)
+        self.tab_widget.addTab(self._scroll_wrap(self.docker_panel), "🐳 Docker")
+
         return self.tab_widget
 
     @staticmethod
@@ -482,7 +486,7 @@ class SSHFileManager(QMainWindow):
             self._splitter_sizes[self._last_main_tab] = sizes
             saved = self._splitter_sizes.get(idx)
             if saved is None:
-                saved = [int(total * 0.80), int(total * 0.20)] if idx in (1, 2) else [int(total * 0.55), int(total * 0.45)]
+                saved = [int(total * 0.80), int(total * 0.20)] if idx in (1, 2, 3) else [int(total * 0.55), int(total * 0.45)]
             self.main_splitter.setSizes(saved)
             self._last_main_tab = idx
         except Exception:
@@ -1062,6 +1066,7 @@ class SSHFileManager(QMainWindow):
             self.load_remote_files(self.current_remote_dir)
             self._start_terminal_session(home_dir)
             self.service_panel.on_connected()
+            self.docker_panel.on_connected()
 
         def on_failed(error_msg):
             status_dialog.set_error(error_msg)
@@ -1221,6 +1226,7 @@ class SSHFileManager(QMainWindow):
         self._stop_terminal_session()
         self._stop_fs_worker()
         self.service_panel.stop_stream()
+        self.docker_panel.stop_stream()
 
         if self.reconnect_timer is None:
             self.reconnect_timer = QTimer(self)
@@ -1285,6 +1291,7 @@ class SSHFileManager(QMainWindow):
             self.load_remote_files(self.current_remote_dir)
             self._start_terminal_session(self.current_remote_dir)
             self.service_panel.on_reconnected()
+            self.docker_panel.on_reconnected()
             self.log(_T("[СИСТЕМА] SSH-з'єднання відновлено."))
 
         def failed(error):
@@ -1303,6 +1310,7 @@ class SSHFileManager(QMainWindow):
         try:
             self.service_panel.shutdown()
             self.gpio_panel.shutdown()
+            self.docker_panel.shutdown()
         except Exception:
             pass
         self._stop_fs_worker()
@@ -1356,6 +1364,7 @@ class SSHFileManager(QMainWindow):
         self._sudo_pw_cache = None
         self.service_panel.on_disconnected()
         self.gpio_panel.on_disconnected()
+        self.docker_panel.on_disconnected()
         self.title_changed.emit(self._tab_title, "idle")
 
 

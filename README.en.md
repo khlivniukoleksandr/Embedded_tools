@@ -36,6 +36,7 @@ Sections are grouped in the sidebar. You can switch between the first nine secti
 - A real terminal: one persistent bash session, ANSI colors, progress bars, a Ctrl+C button. Pagers (`less`) are disabled, so `systemctl status` and `git log` never hang.
 - SFTP file manager: uploads with percentage and speed, a built-in editor, and a working directory that follows `cd` in the terminal.
 - systemd services: status, start, restart, unit file, live logs, a wizard for creating new services.
+- **Docker** on the remote machine: containers with CPU and memory, problem ones (unhealthy, restarting, non-zero exit code) highlighted; start/stop/restart, live logs with a filter, a shell inside the container right in the terminal, inspect, images (pull, remove, clean up), docker compose projects (up, down, update), a new container from a form. Works via sudo if the user is not in the docker group.
 - GPIO on a remote board (Raspberry Pi and others), running `.sh` scripts.
 - Device group monitoring: online/offline, CPU, RAM and temperature metrics with history, PDF/Excel reports.
 - Keepalive and automatic reconnection when the link drops.

@@ -93,6 +93,13 @@ class MetricsStore:
         self.retention = int(days) * 86400
         self.purge()
 
+    def last_sample_ts(self):
+        """Час останнього повного виміру (з метриками) будь-якого пристрою, або 0."""
+        with self._lock:
+            row = self.db.execute("SELECT MAX(ts) FROM samples WHERE online = 1 AND "
+                                  "(temp IS NOT NULL OR mem IS NOT NULL OR load IS NOT NULL)").fetchone()
+        return row[0] or 0
+
     def devices(self):
         with self._lock:
             return [r[0] for r in self.db.execute("SELECT DISTINCT device FROM samples ORDER BY device")]

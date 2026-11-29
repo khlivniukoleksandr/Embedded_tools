@@ -1,6 +1,6 @@
 """Вкладка «Налаштування»: тема, кольори, шрифти, поведінка. Усе зберігається в config."""
 from core.i18n import _T, _TF
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontDatabase
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QScrollArea, QPushButton, QColorDialog,
@@ -46,6 +46,8 @@ class ColorButton(QPushButton):
 
 
 class SettingsPanel(QWidget):
+    test_notification = pyqtSignal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         outer = QVBoxLayout(self)
@@ -155,6 +157,43 @@ class SettingsPanel(QWidget):
         self.hold_spin.valueChanged.connect(lambda v: settings.update(hold_seconds=v))
         g3.addWidget(self.hold_spin, 1, 1, Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(card3)
+
+        # ---------------- сповіщення ----------------
+        from core.notifier import TIMEOUT_OPTS
+        card_n = CardWidget()
+        gn = QGridLayout(card_n)
+        gn.setContentsMargins(18, 16, 18, 16)
+        gn.setHorizontalSpacing(14)
+        gn.setVerticalSpacing(10)
+        gn.addWidget(SubtitleLabel(_T("🔔 Сповіщення")), 0, 0, 1, 3)
+        gn.addWidget(BodyLabel(_T("Де показувати")), 1, 0)
+        self.n_mode = ComboBox()
+        for code, name in (("auto", _T("Авто: системні, коли вікно згорнуте, інакше у вікні")),
+                           ("system", _T("Лише системні")), ("app", _T("Лише у вікні програми")),
+                           ("off", _T("Не показувати"))):
+            self.n_mode.addItem(name, userData=code)
+        self.n_mode.currentIndexChanged.connect(lambda _i: settings.update(notify_mode=self.n_mode.currentData()))
+        gn.addWidget(self.n_mode, 1, 1, 1, 2)
+        gn.addWidget(BodyLabel(_T("Прибирати через")), 2, 0)
+        self.n_timeout = ComboBox()
+        for sec in TIMEOUT_OPTS:
+            self.n_timeout.addItem(_TF("{0} с", sec) if sec else _T("не прибирати"), userData=sec)
+        self.n_timeout.currentIndexChanged.connect(lambda _i: settings.update(notify_timeout=self.n_timeout.currentData()))
+        gn.addWidget(self.n_timeout, 2, 1, Qt.AlignmentFlag.AlignLeft)
+        self.n_transient = QCheckBox(_T("Не залишати в центрі сповіщень системи (зникли — і все)"))
+        self.n_transient.toggled.connect(lambda on: settings.update(notify_transient=on))
+        gn.addWidget(self.n_transient, 3, 0, 1, 3)
+        self.n_group = QCheckBox(_T("Об'єднувати події, що прийшли одночасно, в одне сповіщення "
+                                    "(наприклад, коли зникло кілька пристроїв)"))
+        self.n_group.toggled.connect(lambda on: settings.update(notify_group=on))
+        gn.addWidget(self.n_group, 4, 0, 1, 3)
+        self.n_usb = QCheckBox(_T("Повідомляти про підключення й відключення USB-пристроїв"))
+        self.n_usb.toggled.connect(lambda on: settings.update(notify_usb=on))
+        gn.addWidget(self.n_usb, 5, 0, 1, 3)
+        b_test = PushButton(_T("🔔 Показати тестове"))
+        b_test.clicked.connect(self.test_notification.emit)
+        gn.addWidget(b_test, 6, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addWidget(card_n)
 
         # ---------------- безпека ----------------
         card4 = CardWidget()
@@ -338,6 +377,15 @@ class SettingsPanel(QWidget):
         for b in self.accent_btns:
             b.setStyleSheet(_swatch_css(b.property("accent"), selected=(b.property("accent").lower() == acc.lower())))
         self.accent_custom.set_color(acc)
+        for w, val in ((self.n_mode, s.get("notify_mode")), (self.n_timeout, s.get("notify_timeout"))):
+            w.blockSignals(True)
+            i = w.findData(val)
+            w.setCurrentIndex(i if i >= 0 else 0)
+            w.blockSignals(False)
+        for w, key in ((self.n_transient, "notify_transient"), (self.n_group, "notify_group"), (self.n_usb, "notify_usb")):
+            w.blockSignals(True)
+            w.setChecked(bool(s.get(key)))
+            w.blockSignals(False)
         self.chk_updates.blockSignals(True)
         self.chk_updates.setChecked(bool(s.get("check_updates")))
         self.chk_updates.blockSignals(False)

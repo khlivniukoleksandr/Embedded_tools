@@ -5,7 +5,7 @@ from core.i18n import _T, _TF
 import json
 import time
 
-from PyQt6.QtCore import QDateTime, Qt, QTimer
+from PyQt6.QtCore import QDateTime, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QScrollArea, QFrame, QFileDialog, QMessageBox, QListWidget,
@@ -66,6 +66,9 @@ class KpiTile(QFrame):
 
 
 class MetricsPanel(QWidget):
+    collect_now = pyqtSignal()           # зібрати метрики зараз (опитування груп)
+    enable_monitoring = pyqtSignal()     # увімкнути фоновий моніторинг
+
     def __init__(self, store, sessions_file, parent=None):
         super().__init__(parent)
         self.store = store
@@ -114,6 +117,26 @@ class MetricsPanel(QWidget):
         top.addWidget(self.retention)
         root.addLayout(top)
 
+        # Банер: без фонового моніторингу метрики не збираються — раніше вкладка просто лишалась порожньою
+        self.banner = QFrame()
+        self.banner.setObjectName("mbanner")
+        self.banner.setStyleSheet("QFrame#mbanner { background: rgba(251,191,36,0.12);"
+                                  " border: 1px solid rgba(251,191,36,0.45); border-radius: 8px; }")
+        bl = QHBoxLayout(self.banner)
+        bl.setContentsMargins(12, 8, 12, 8)
+        self.banner_text = BodyLabel("")
+        self.banner_text.setWordWrap(True)
+        bl.addWidget(self.banner_text, 1)
+        b_now = PushButton(_T("🔄 Зібрати зараз"))
+        b_now.clicked.connect(self.collect_now.emit)
+        bl.addWidget(b_now)
+        b_on = PrimaryPushButton(_T("▶ Увімкнути збір у фоні"))
+        b_on.clicked.connect(self.enable_monitoring.emit)
+        bl.addWidget(b_on)
+        root.addWidget(self.banner)
+        settings.changed.connect(self._update_banner)
+        self._update_banner()
+
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self._build_overview(), _T("📊 Огляд усіх пристроїв"))
@@ -131,6 +154,15 @@ class MetricsPanel(QWidget):
         self._debounce.timeout.connect(self.refresh_all)
 
         self.reload_devices()
+
+    def _update_banner(self):
+        on = bool(settings.get("monitor_enabled"))
+        self.banner.setVisible(not on)
+        last = self.store.last_sample_ts()
+        when = (_TF("Останній вимір: {0}.", time.strftime("%Y-%m-%d %H:%M", time.localtime(last))) if last
+                else _T("Вимірів ще немає."))
+        self.banner_text.setText(_T("⏸ Фоновий збір метрик вимкнено: нові дані з'являються лише під час відкриття "
+                                    "цієї вкладки або після «Оновити зараз» у «Стані груп».") + " " + when)
 
     @staticmethod
     def _dt(ts):
@@ -560,4 +592,5 @@ class MetricsPanel(QWidget):
 
     def showEvent(self, e):
         super().showEvent(e)
+        self._update_banner()
         self.refresh_all()

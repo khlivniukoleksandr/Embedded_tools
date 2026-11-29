@@ -2409,6 +2409,9 @@ class SshWorkspace(QMainWindow):
 
         self.metrics = MetricsPanel(self.store, SESSIONS_FILE)
         self.dashboard.sample_added.connect(self.metrics.on_sample)
+        self.dashboard.sample_added.connect(lambda _n: self.metrics._update_banner())
+        self.metrics.collect_now.connect(lambda: self.dashboard.refresh())
+        self.metrics.enable_monitoring.connect(lambda: self.dashboard.chk_monitor.setChecked(True))
         self.tabs.addTab(self.metrics, _T("📈 Метрики"))
         self.tabs.currentChanged.connect(self._on_top_tab)
 
@@ -2417,6 +2420,7 @@ class SshWorkspace(QMainWindow):
         QShortcut(QKeySequence("Ctrl+W"), self, activated=lambda: self.close_tab(self.tabs.currentIndex()))
 
         self.settings_panel = SettingsPanel()
+        self.settings_panel.test_notification.connect(self.notifier.test)
         self.tabs.addTab(self.settings_panel, _T("⚙️ Налаштування"))
         for i in (0, 1, 2):
             self.tabs.tabBar().setTabButton(i, self.tabs.tabBar().ButtonPosition.RightSide, None)
@@ -2572,6 +2576,8 @@ class SshWorkspace(QMainWindow):
             self.tabs.setTabText(0, _T("📊 Стан груп"))
         elif idx == 1:
             self.metrics.reload_devices()
+        if idx in (0, 1):
+            self.dashboard.collect_if_stale()
 
     def show_dashboard(self):
         self.activate_requested.emit()

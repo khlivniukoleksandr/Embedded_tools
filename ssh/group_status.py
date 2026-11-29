@@ -455,6 +455,20 @@ class GroupStatusPanel(QWidget):
             self.summary.setText(_TF('Помилка оновлення: {0}', e))
             self.btn_refresh.setEnabled(True)
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        QTimer.singleShot(300, self.collect_if_stale)
+
+    def collect_if_stale(self):
+        """Зібрати метрики, якщо останній вимір старший за інтервал метрик (вкладку відкрили — дані мають бути свіжі)."""
+        try:
+            interval = METRICS_OPTS[self.metrics_combo.currentIndex()][1]
+            last = self.store.last_sample_ts() if self.store else 0
+            if time.time() - last >= interval:
+                self.refresh(auto=True)
+        except Exception:
+            pass
+
     def presence_tick(self):
         try:
             if self._presence and self._presence.isRunning():

@@ -114,7 +114,7 @@ def test_ping_localhost():
     assert nu.ping("127.0.0.1", 1.0) is not None
 
 
-def test_iot_page_has_net_tabs(monkeypatch):
+def test_iot_page_has_net_tabs(monkeypatch, qapp):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])

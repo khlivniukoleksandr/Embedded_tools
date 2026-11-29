@@ -88,7 +88,7 @@ Sections are grouped in the sidebar. You can switch between the first nine secti
 - **One-click first-time setup**: time and time zone from the PC (Luckfox has no clock battery), SSH (fixing images where `sshd` fails because `libmd.so.0` is missing and `/root` has the wrong owner), your SSH key, disabling password-less telnet, a profile in the SSH section. Separately: root password, hostname.
 - **Pins & interfaces**: pinout from `luckfox-config`, enabling UART / I2C / SPI / PWM with the same code as its menu, CSI camera, USB host/device mode.
 - **Network**: USB network address, Ethernet (DHCP/static), Wi-Fi (Ultra W / Zero).
-- **Flashing** SPI NAND / eMMC with the official `upgrade_tool`: image checks (model, microSD vs flash, RKFW signature), archive unpacking, entering flash mode, progress, udev rule.
+- **Flashing** SPI NAND / eMMC with the official `upgrade_tool`: image checks (model, microSD vs flash, RKFW signature), archive unpacking, entering flash mode, progress, udev rule. **Flash and set up**: a running board is put into flash mode automatically, the image is written, then the app waits for it to boot and does the first setup.
 - Console and files; jump to SSH, the board UART in the Serial monitor, the `rkipc` camera (RTSP) in "Cameras".
 
 ### 🔧 Hardware

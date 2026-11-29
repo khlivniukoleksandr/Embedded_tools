@@ -125,7 +125,7 @@ def _wait(app, cond, sec=5):
     return False
 
 
-def test_panel_with_fake_ssh():
+def test_panel_with_fake_ssh(qapp):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication, QWidget
     app = QApplication.instance() or QApplication([])
@@ -176,7 +176,7 @@ def test_panel_with_fake_ssh():
     p.shutdown()
 
 
-def test_panel_falls_back_to_sudo():
+def test_panel_falls_back_to_sudo(qapp):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication, QWidget
     app = QApplication.instance() or QApplication([])

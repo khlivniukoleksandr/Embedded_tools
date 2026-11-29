@@ -4932,5 +4932,19 @@
  "[УСПІХ] {0}": "[SUCCESS] {0}",
  "Немає доступу до Docker": "No access to Docker",
  "Docker-демон не працює": "Docker daemon is not running",
- "Запустіть: sudo systemctl start docker": "Start it: sudo systemctl start docker"
+ "Запустіть: sudo systemctl start docker": "Start it: sudo systemctl start docker",
+ "Записує весь образ: усі дані й налаштування на платі буде стерто. Якщо плата зараз підключена й працює, програма сама переведе її в режим прошивки.": "Writes the whole image: all data and settings on the board will be erased. If the board is connected and running, the app puts it into flash mode by itself.",
+ "Після прошивки одразу налаштувати: час, SSH, ваш ключ, без telnet, профіль SSH": "Set up right after flashing: time, SSH, your key, no telnet, SSH profile",
+ "Плата завантажилась, але в ПК немає мережі для неї — натисніть «Налаштувати мережу ПК», далі все продовжиться само.": "The board booted, but this PC has no network for it — press \"Set up PC network\" and the rest continues by itself.",
+ "Готово ✅ · налаштування…": "Done ✅ · setting up…",
+ "Плата завантажилась із нового образу — налаштовую…": "The board booted from the new image — setting it up…",
+ "⚡ Прошити й налаштувати": "⚡ Flash and set up",
+ "Сценарій «прошити й налаштувати» скасовано": "\"Flash and set up\" cancelled",
+ "Плата в режимі прошивки: {0}": "Board in flash mode: {0}",
+ "Чекаю на режим прошивки…": "Waiting for flash mode…",
+ "Плата не з'явилась у режимі прошивки. Затисніть BOOT, перепідключіть USB і натисніть «Прошити» ще раз.": "The board did not show up in flash mode. Hold BOOT, reconnect USB and press \"Flash\" again.",
+ "Готово ✅ · чекаю, поки плата завантажиться…": "Done ✅ · waiting for the board to boot…",
+ "Плата перезавантажується — далі налаштування": "The board is rebooting — setup comes next",
+ "Плата не з'явилась по USB за 4 хв після прошивки. Перевірте кабель (порт даних) і перепідключіть її — налаштувати можна кнопкою на вкладці «Перше налаштування».": "The board did not show up over USB within 4 min after flashing. Check the cable (data port) and reconnect it — you can set it up with the button on the \"First setup\" tab.",
+ "Плата зараз працює. Перевести її в режим прошивки й записати {0}?\n\nУсе на платі буде стерто.": "The board is running. Put it into flash mode and write {0}?\n\nEverything on the board will be erased."
 }

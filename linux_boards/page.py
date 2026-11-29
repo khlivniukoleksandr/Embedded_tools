@@ -73,6 +73,9 @@ class LinuxBoardsPage(QWidget):
         self._busy = False
         self._auto_tried = set()
         self._flash_dev_seen = False
+        self._flow = None          # «прошити й налаштувати»: wait_loader → flashing → wait_boot
+        self._flow_src = ""
+        self._flow_token = 0
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
@@ -212,7 +215,7 @@ class LinuxBoardsPage(QWidget):
 
     def hideEvent(self, e):
         super().hideEvent(e)
-        if not self.proc:
+        if not self.proc and not self._flow:
             self.timer.stop()
 
     def scan_usb(self):
@@ -247,13 +250,17 @@ class LinuxBoardsPage(QWidget):
                           ok=lambda ok, i=need_net: self._log(_TF('Мережа ПК на {0}: {1}', i, "OK" if ok else "—"), "sys"))
         # автопідключення, коли плата з'явилась і доступна
         if run and not need_net and not self.link and self.cmb_via.currentData() == "adb" \
-                and settings.get("lf_autoconnect"):
+                and (settings.get("lf_autoconnect") or self._flow == "wait_boot"):
             key = ",".join(d.serial or d.path for d in run)
             if key not in self._auto_tried:
                 self._auto_tried.add(key)
                 self.jobs.run(hostnet.find_board, ok=self._on_found)
         if not run:
             self._auto_tried = {k for k in self._auto_tried if k.startswith("enx")}
+        if need_net and self._flow == "wait_boot" and need_net not in self._auto_tried:
+            self._auto_tried.add(need_net)
+            self.notify.emit(_T("Luckfox прошито"), _T("Плата завантажилась, але в ПК немає мережі для неї — натисніть "
+                                                     "«Налаштувати мережу ПК», далі все продовжиться само."), "warn")
         self._flash_devices_changed(flash)
 
     def _on_found(self, res):
@@ -319,6 +326,12 @@ class LinuxBoardsPage(QWidget):
         self._fill_pins()
         self._fill_network()
         self._fill_flash_board()
+        if self._flow == "wait_boot":
+            self._flow_end()
+            self.lbl_stage.setText(_T("Готово ✅ · налаштування…"))
+            self._log(_T("Плата завантажилась із нового образу — налаштовую…"), "sys")
+            self.tabs.setCurrentIndex(1)
+            QTimer.singleShot(300, self.setup_all)
 
     def _on_fail(self, err):
         self._busy = False
@@ -1040,9 +1053,16 @@ class LinuxBoardsPage(QWidget):
         c.body.addLayout(_row(self.btn_loader))
         v.addWidget(c)
 
-        c = Card(_T("4. Прошивка"), _T("Записує весь образ: усі дані й налаштування на платі буде стерто."))
-        self.btn_flash = PrimaryPushButton(_T("⚡ Прошити"))
+        c = Card(_T("4. Прошивка"), _T("Записує весь образ: усі дані й налаштування на платі буде стерто. "
+                                       "Якщо плата зараз підключена й працює, програма сама переведе її в режим "
+                                       "прошивки."))
+        self.btn_flash = PrimaryPushButton("")
         self.btn_flash.clicked.connect(self.start_flash)
+        self.chk_flash_setup = CheckBox(_T("Після прошивки одразу налаштувати: час, SSH, ваш ключ, без telnet, "
+                                           "профіль SSH"))
+        self.chk_flash_setup.setChecked(bool(settings.get("lf_setup_after_flash")))
+        self.chk_flash_setup.toggled.connect(lambda v: (settings.put(lf_setup_after_flash=v), self._flash_btn_text()))
+        self._flash_btn_text()
         self.btn_flash_stop = PushButton(_T("Зупинити"))
         self.btn_flash_stop.clicked.connect(self.stop_flash)
         self.btn_flash_stop.setEnabled(False)
@@ -1051,6 +1071,7 @@ class LinuxBoardsPage(QWidget):
         self.bar.setValue(0)
         self.lbl_stage = QLabel()
         c.body.addLayout(_row(self.btn_flash, self.btn_flash_stop, self.lbl_stage))
+        c.body.addWidget(self.chk_flash_setup)
         c.body.addWidget(self.bar)
         v.addWidget(c)
         if platform.system() == "Windows":
@@ -1152,6 +1173,12 @@ class LinuxBoardsPage(QWidget):
                                                                                     "натисніть «Доступ до USB без sudo» "
                                                                                     "або прошивка піде через pkexec.")))
             self._flash_acc = acc
+            if self._flow == "wait_loader" and not self.proc:
+                self._flow = "flashing"
+                self._log(_TF("Плата в режимі прошивки: {0}", d.title), "ok")
+                QTimer.singleShot(1500, lambda: self._flash_go(self._flow_src))   # Loader потребує мить на старт
+                self._flash_dev_seen = True
+                return
             if not self._flash_dev_seen and self.tabs.currentIndex() != 4 and not self.proc:
                 self.notify.emit(_T("Rockchip у режимі прошивки"), _T("Відкрийте вкладку «Прошивка»"), "info")
             self._flash_dev_seen = True
@@ -1188,6 +1215,23 @@ class LinuxBoardsPage(QWidget):
             self._log(_T("Немає upgrade_tool"), "err")
             return
         if not any(d.mode == "flash" for d in self.devices):
+            if self.link and self.info:
+                if QMessageBox.warning(
+                        self, _T("Прошивка"),
+                        _TF("Плата зараз працює. Перевести її в режим прошивки й записати {0}?\n\nУсе на платі буде "
+                            "стерто.", os.path.basename(src)),
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                    return
+                self._flow_begin("wait_loader", src)
+                link = self.link
+                self.disconnect_board()
+                self.cmb_via.setCurrentIndex(max(0, self.cmb_via.findData("adb")))
+                self._log(_T("Перезавантаження в режим прошивки…"), "sys")
+                self.lbl_stage.setText(_T("Чекаю на режим прошивки…"))
+                self.jobs.run(lambda: link.run(L.REBOOT_LOADER, 10), fail=lambda e: None)
+                self._flow_timeout(60, _T("Плата не з'явилась у режимі прошивки. Затисніть BOOT, перепідключіть USB "
+                                          "і натисніть «Прошити» ще раз."))
+                return
             QMessageBox.information(self, _T("Прошивка"), _T("Плати в режимі прошивки не видно. Затисніть BOOT, "
                                                             "підключіть USB і відпустіть кнопку."))
             return
@@ -1195,6 +1239,11 @@ class LinuxBoardsPage(QWidget):
                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) \
                 != QMessageBox.StandardButton.Yes:
             return
+        if self.chk_flash_setup.isChecked():
+            self._flow_begin("flashing", src)
+        self._flash_go(src)
+
+    def _flash_go(self, src):
         if src.lower().endswith(".zip"):
             self._log(_T("Розпакування архіву…"), "sys")
             self.lbl_stage.setText(_T("Розпакування…"))
@@ -1205,10 +1254,11 @@ class LinuxBoardsPage(QWidget):
                 if not img:
                     self.btn_flash.setEnabled(True)
                     self._log(_T("В архіві немає update.img"), "err")
+                    self._flow_end()
                     return
                 self._run_tool(img)
             self.jobs.run(fl.extract_zip, src, ok=unpacked,
-                          fail=lambda e: (self._log(e, "err"), self.btn_flash.setEnabled(True)))
+                          fail=lambda e: (self._log(e, "err"), self.btn_flash.setEnabled(True), self._flow_end()))
         else:
             self._run_tool(src)
 
@@ -1252,17 +1302,62 @@ class LinuxBoardsPage(QWidget):
             self.bar.setValue(100)
             self.lbl_stage.setText(_T("Готово ✅"))
             self._log(_T("Прошивку записано. Плата перезавантажується — за ~20 с з'явиться по USB."), "ok")
-            self.notify.emit(_T("Luckfox прошито"), _T("Плата перезавантажується"), "success")
             self._auto_tried.clear()
             self._time_set_once = False
+            if self._flow or self.chk_flash_setup.isChecked():
+                self._flow_begin("wait_boot", self._flow_src)
+                self.lbl_stage.setText(_T("Готово ✅ · чекаю, поки плата завантажиться…"))
+                self.notify.emit(_T("Luckfox прошито"), _T("Плата перезавантажується — далі налаштування"), "success")
+                self._flow_timeout(240, _T("Плата не з'явилась по USB за 4 хв після прошивки. Перевірте кабель "
+                                           "(порт даних) і перепідключіть її — налаштувати можна кнопкою на вкладці "
+                                           "«Перше налаштування»."))
+            else:
+                self.notify.emit(_T("Luckfox прошито"), _T("Плата перезавантажується"), "success")
         else:
             why = fl.explain(self.parser.errors) or (self.parser.errors[-1] if self.parser.errors else
                                                      _TF('код {0}', code))
             self.lbl_stage.setText(_T("Помилка"))
+            self._flow_end()
             self._log(_TF('Прошивка не вдалась: {0}', why), "err")
             self.notify.emit(_T("Прошивка не вдалась"), why, "alert")
 
+    def _flash_btn_text(self):
+        self.btn_flash.setText(_T("⚡ Прошити й налаштувати") if self.chk_flash_setup.isChecked() else _T("⚡ Прошити"))
+
+    def _flow_begin(self, stage, src=""):
+        self._flow = stage
+        self._flow_src = src or self._flow_src
+        self._flow_token += 1
+        self.timer.start()
+        self.btn_flash.setEnabled(False)
+        self.btn_flash_stop.setEnabled(True)
+
+    def _flow_end(self):
+        self._flow = None
+        self._flow_token += 1
+        if not self.proc:
+            self.btn_flash.setEnabled(True)
+            self.btn_flash_stop.setEnabled(False)
+            if not self.isVisible():
+                self.timer.stop()
+
+    def _flow_timeout(self, sec, message):
+        token, stage = self._flow_token, self._flow
+
+        def check():
+            if self._flow == stage and self._flow_token == token:
+                self._flow_end()
+                self.lbl_stage.setText(_T("Зупинено"))
+                self._log(message, "warn")
+                self.notify.emit(_T("Linux-плата"), message, "warn")
+        QTimer.singleShot(int(sec * 1000), check)
+
     def stop_flash(self):
+        if not self.proc and self._flow:          # ще чекаємо на плату — просто скасувати сценарій
+            self._flow_end()
+            self.lbl_stage.setText(_T("Скасовано"))
+            self._log(_T("Сценарій «прошити й налаштувати» скасовано"), "warn")
+            return
         if self.proc and QMessageBox.warning(self, _T("Зупинити"), _T("Перервати запис? Плата не завантажиться, доки "
                                                                      "її не прошити знову (Maskrom лишається)."),
                                              QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) \

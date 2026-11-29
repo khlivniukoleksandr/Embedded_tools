@@ -440,7 +440,7 @@ def test_host_subnet_and_nm_commands(monkeypatch):
 
 
 # ------------------------------------------------------------------ сторінка
-def test_page_builds_without_board(monkeypatch):
+def test_page_builds_without_board(monkeypatch, qapp):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
@@ -456,4 +456,75 @@ def test_page_builds_without_board(monkeypatch):
     p._fill_network()
     assert p.tbl_funcs.rowCount() >= 3 and "libmd.so.0" in p.lbl_ssh.text()
     app.processEvents()
+    p.shutdown()
+
+
+def test_flash_and_setup_flow(monkeypatch, tmp_path, qapp):
+    """Плата працює → режим прошивки → прошивка → завантаження → налаштування (без справжнього upgrade_tool)."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtCore import QEventLoop, QTimer
+    from PyQt6.QtWidgets import QApplication, QMessageBox
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(hostnet, "scan_rockchip", lambda base=None: [])
+    from linux_boards import page as pg
+    monkeypatch.setattr(pg.QMessageBox, "warning", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    p = pg.LinuxBoardsPage()
+    img = tmp_path / "update.img"
+    img.write_bytes(b"RKFW" + b"\0" * 64)
+    p._image = str(img)
+    p._image_errors = []
+    monkeypatch.setattr(p, "check_image", lambda: None)
+    p._tool = "/bin/true"
+    p.chk_flash_setup.setChecked(True)
+    assert "налаштувати" in p.btn_flash.text() or "set up" in p.btn_flash.text()
+
+    class Link:
+        label = "adb"
+
+        def __init__(self):
+            self.cmds = []
+
+        def run(self, cmd, timeout=30):
+            self.cmds.append(cmd)
+            return "", 0
+
+        def close(self):
+            pass
+    link = Link()
+    p.link, p.info = link, L.parse_probe(PROBE_OUT)
+    p.start_flash()
+    assert p._flow == "wait_loader" and p.link is None
+    loop = QEventLoop()
+    QTimer.singleShot(300, loop.quit)
+    loop.exec()
+    assert L.REBOOT_LOADER in link.cmds
+
+    went = []
+    monkeypatch.setattr(p, "_flash_go", lambda src: went.append(src))
+    dev = hostnet.RkDevice("1-1", 0x110C, product="Loader", ifaces=[(0xFF, 6, 5, "")])
+    assert dev.mode == "flash"
+    p.devices = [dev]
+    p._flash_devices_changed([dev])
+    assert p._flow == "flashing"
+    QTimer.singleShot(1700, loop.quit)
+    loop.exec()
+    assert went == [str(img)]
+
+    p.parser = pg.fl.ProgressParser()
+    p.parser.success = True
+    p._tool_done(0, None)
+    assert p._flow == "wait_boot" and p.btn_flash_stop.isEnabled()
+
+    setups = []
+    monkeypatch.setattr(p, "setup_all", lambda: setups.append(1))
+    p.link = link
+    p._on_info(L.parse_probe(PROBE_OUT))
+    QTimer.singleShot(500, loop.quit)
+    loop.exec()
+    assert setups == [1] and p._flow is None and p.btn_flash.isEnabled()
+
+    # скасування під час очікування
+    p._flow_begin("wait_boot", str(img))
+    p.stop_flash()
+    assert p._flow is None
     p.shutdown()

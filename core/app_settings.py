@@ -99,6 +99,7 @@ DEFAULTS = {
     "lf_autotime": True,
     "lf_image": "",
     "lf_upgrade_tool": "",
+    "lf_setup_after_flash": True,    # «Прошити й налаштувати»
     "net_scan_last": "",             # Мережа: остання підмережа сканування
     "net_ping_host": "",
     "wol_targets": [],               # [{name, mac, ip}]

@@ -70,7 +70,7 @@ def test_highlight_spans():
     assert any(k == "kw" for *_x, k in spans("def f(): return None", "py"))
 
 
-def test_page_build_search_and_terminal(qtbot=None):
+def test_page_build_search_and_terminal(qapp):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])

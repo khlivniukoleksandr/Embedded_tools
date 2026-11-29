@@ -25,6 +25,15 @@ from core.styles import setup_app_theme
 CRASH_LOG = data_file("crash.log")
 _fault_file = None
 _in_dialog = False
+_prev_fatal = ""
+
+
+def report_issue(title, details="", parent=None):
+    """Відкрити в браузері новий issue з уже заповненим, знеособленим текстом."""
+    from PyQt6.QtCore import QUrl
+    from PyQt6.QtGui import QDesktopServices
+    from core import crash_report
+    QDesktopServices.openUrl(QUrl(crash_report.issue_url(title, details)))
 
 
 def _log_exception(exc_type, exc, tb, where="main"):
@@ -52,10 +61,19 @@ def _excepthook(exc_type, exc, tb):
         return
     _in_dialog = True
     try:
+        from core import crash_report
         box = QMessageBox(QMessageBox.Icon.Critical, _T("Помилка"),
                           _TF('{0}: {1}\n\nДеталі записано в:\n{2}', exc_type.__name__, exc, CRASH_LOG))
         box.setDetailedText(text)
+        b_report = box.addButton(_T("🐞 Повідомити на GitHub"), QMessageBox.ButtonRole.ActionRole)
+        b_report.setToolTip(crash_report.explain())
+        b_copy = box.addButton(_T("Копіювати"), QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Close)
         box.exec()
+        if box.clickedButton() is b_report:
+            report_issue(crash_report.title_for(text), text)
+        elif box.clickedButton() is b_copy:
+            QApplication.clipboard().setText(crash_report.issue_body(text))
     finally:
         _in_dialog = False
 
@@ -67,7 +85,10 @@ def _thread_excepthook(args):
 
 
 def install_crash_handlers():
-    global _fault_file
+    global _fault_file, _prev_fatal
+    from core import crash_report
+    _prev_fatal = crash_report.last_session_fatal(CRASH_LOG)   # минулий запуск завершився аварійно (SIGSEGV тощо)?
+    crash_report.mark_session_start(CRASH_LOG, datetime.datetime.now().isoformat(timespec="seconds"))
     sys.excepthook = _excepthook
     threading.excepthook = _thread_excepthook
     try:
@@ -173,7 +194,24 @@ def main():
     window.setWindowIcon(app.windowIcon())
     fit_to_screen(window)
     window.show()
+    if _prev_fatal:
+        from PyQt6.QtCore import QTimer
+        QTimer.singleShot(1500, lambda: _offer_fatal_report(window))
     sys.exit(app.exec())
+
+
+def _offer_fatal_report(parent):
+    from core import crash_report
+    crash_report.acknowledge(CRASH_LOG)
+    box = QMessageBox(QMessageBox.Icon.Warning, _T("Минулий запуск"),
+                      _T("Минулого разу програма аварійно завершилась. Повідомити розробнику?") + "\n\n" +
+                      crash_report.explain(), parent=parent)
+    box.setDetailedText(crash_report.sanitize(_prev_fatal[-6000:]))
+    b = box.addButton(_T("🐞 Повідомити на GitHub"), QMessageBox.ButtonRole.AcceptRole)
+    box.addButton(_T("Не треба"), QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    if box.clickedButton() is b:
+        report_issue(crash_report.title_for(_prev_fatal), _prev_fatal)
 
 
 if __name__ == "__main__":

@@ -210,6 +210,13 @@ class SettingsPanel(QWidget):
         self.btn_menu.clicked.connect(self._toggle_menu_entry)
         self.btn_menu.setVisible(desktop_entry.supported())
         btns.addWidget(self.btn_menu)
+        b_bug = PushButton(_T("🐞 Повідомити про проблему"))
+        b_bug.setToolTip(_T("Відкриє на GitHub новий issue з версією програми й системою (без ваших даних)"))
+        b_bug.clicked.connect(self._report_problem)
+        btns.addWidget(b_bug)
+        b_log = PushButton(_T("📄 Журнал збоїв"))
+        b_log.clicked.connect(self._open_crash_log)
+        btns.addWidget(b_log)
         btns.addStretch()
         g5.addLayout(btns, 4, 0, 1, 3)
         lay.addWidget(card5)
@@ -229,6 +236,22 @@ class SettingsPanel(QWidget):
         settings.changed.connect(self.refresh)
         self.refresh()
         self._refresh_security()
+
+    def _report_problem(self):
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        from core import crash_report
+        QDesktopServices.openUrl(QUrl(crash_report.issue_url("", "")))
+
+    def _open_crash_log(self):
+        import os
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        from core.app_paths import data_file
+        path = data_file("crash.log")
+        if not os.path.exists(path):
+            open(path, "a").close()
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def _check_updates_now(self):
         w = self.window()

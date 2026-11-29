@@ -4721,5 +4721,14 @@
  "⚠️ Немає доступу до USB-пристрою: натисніть «Доступ до USB без sudo» або прошивка піде через pkexec.": "⚠️ No access to the USB device: click \"USB access without sudo\" or flashing will go through pkexec.",
  "Стабільних релізів ще немає, а новішої nightly-збірки, ніж у вас, теж немає.": "There are no stable releases yet, and no nightly build newer than yours.",
  "На GitHub ще немає жодного релізу.": "There are no releases on GitHub yet.",
- "Пропонувати nightly-збірки (найсвіжіший код з main, можуть бути нестабільні)": "Offer nightly builds (latest code from main, may be unstable)"
+ "Пропонувати nightly-збірки (найсвіжіший код з main, можуть бути нестабільні)": "Offer nightly builds (latest code from main, may be unstable)",
+ "Минулий запуск": "Previous run",
+ "🐞 Повідомити на GitHub": "🐞 Report on GitHub",
+ "Не треба": "No thanks",
+ "Копіювати": "Copy",
+ "Минулого разу програма аварійно завершилась. Повідомити розробнику?": "The app crashed last time. Report it to the developer?",
+ "Нічого не надсилається автоматично: відкриється сторінка нового issue на GitHub з уже заповненим текстом, де шляхи, ім'я користувача, адреси й паролі прибрано. Ви побачите текст перед надсиланням.": "Nothing is sent automatically: a new GitHub issue page opens with the text filled in, with paths, user name, addresses and passwords removed. You see the text before submitting.",
+ "🐞 Повідомити про проблему": "🐞 Report a problem",
+ "Відкриє на GitHub новий issue з версією програми й системою (без ваших даних)": "Opens a new GitHub issue with the app version and system (none of your data)",
+ "📄 Журнал збоїв": "📄 Crash log"
 }

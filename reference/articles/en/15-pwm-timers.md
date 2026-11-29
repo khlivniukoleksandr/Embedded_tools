@@ -15,6 +15,9 @@
 | LED 1 kHz | 72 MHz | 71 | 999 | 1000 brightness steps |
 | Motor 20 kHz | 72 MHz | 0 | 3599 | 3600 steps, silent |
 
+:::calc tim
+
+
 ## Which frequency to use
 | Load | Frequency | Why |
 |---|---|---|

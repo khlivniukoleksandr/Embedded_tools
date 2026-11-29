@@ -79,3 +79,22 @@ def test_global_palette(qapp, monkeypatch):
     w.close()
     pump(0.3)
     assert errors == []
+
+
+def test_log_error_suggests_reference_wizard(qapp):
+    from core import hints
+    from shell.window import ShellWindow
+    from core.ui import LogView
+    w = ShellWindow()
+    w.go("mcu")
+    hints.hub()._last.clear()
+    LogView().log("A fatal error occurred: Failed to connect to ESP32: Timed out waiting for packet header", "err")
+    pump(0.2)
+    bar = w._hint_bar
+    from qfluentwidgets import PushButton
+    btn = next(b for b in bar.findChildren(PushButton))
+    btn.click()
+    pump(0.2)
+    assert w.stack.currentWidget() is w._holders["reference"]
+    assert w.reference._cur_loc == "ts:flash/chip,esp_port,esp_err,esp_boot"
+    w.close()

@@ -58,5 +58,8 @@ The full address list is in the [I2C](article:02-i2c) article.
 - **HC-SR04** (ultrasonic): 5 V supply, ECHO output is 5 V → use a divider for 3.3 V MCUs; **distance (cm) = time (µs) / 58**.
 - **PIR HC-SR501**: 5…20 V supply, 3.3 V output; it calibrates for ~60 s after power-up and may trigger falsely.
 
+:::calc ntc
+
+
 ## Self-heating
 A sensor on the same board as an ESP32 or a regulator reads 2…5 °C high. Put it on a wire, turn Wi-Fi off between measurements, use deep sleep.

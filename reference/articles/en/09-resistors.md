@@ -20,6 +20,9 @@
 4 bands: digit, digit, multiplier, tolerance. 5 bands: three digits, multiplier, tolerance.
 Example: brown-black-orange-gold = 10 × 1 k = **10 kΩ ±5 %**.
 
+:::calc code
+
+
 ## SMD codes
 - 3 digits: `103` = 10 × 10³ = 10 kΩ, `472` = 4.7 kΩ, `4R7` = 4.7 Ω.
 - 4 digits: `1002` = 100 × 10² = 10 kΩ.
@@ -37,3 +40,7 @@ Example: brown-black-orange-gold = 10 × 1 k = **10 kΩ ±5 %**.
 - RC: τ = R·C, after 5τ the capacitor is 99 % charged.
 
 More calculators — the "Tools" section.
+
+:::calc led
+
+:::calc ohm

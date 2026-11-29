@@ -35,6 +35,7 @@ CATEGORY_ICONS = {
     "Живлення": "🔋", "Power": "🔋",
     "Датчики": "🌡", "Sensors": "🌡",
     "Embedded Linux": "🐧",
+    "Мої статті": "✍", "My articles": "✍",
 }
 
 
@@ -213,6 +214,49 @@ def _callout(lines, t, mono):
             f'<td bgcolor="{bg}" style="padding:10px 14px;">{head}{body}</td></tr></table>')
 
 
+_DIRECTIVE_RE = re.compile(r"^:::(calc|pinout|wizard)\s+([\w.-]+)\s*$", re.I)
+
+
+def directives(md, name):
+    """Аргументи рядків «:::name арг» у тексті (без коду)."""
+    return [d[1] for k, d in parse(md) if k == "directive" and d[0] == name]
+
+
+def _directive(name, arg, t):
+    a = f'style="color:{t["accent"]}; text-decoration:none;"'
+    if name == "pinout":
+        from .pinouts import BOARDS, board_name
+        if arg not in BOARDS:
+            return ""
+        theme_tag = "dark" if t["dark"] else "light"
+        return (f'<p align="center" style="margin-top:10px; margin-bottom:2px;">'
+                f'<a href="pinout:{arg}"><img src="pinout:{arg}@{theme_tag}"></a></p>'
+                f'<p align="center" style="color:{t["muted"]}; font-size:small; margin-top:0px;">'
+                f'📌 {html.escape(board_name(arg))} &nbsp;·&nbsp; '
+                f'<a href="pinout:{arg}" {a}>{_T("відкрити інтерактивну розпіновку")}</a></p>')
+    if name == "calc":
+        from serial_tools.devtools.calcs import CALCS
+        c = next((x for x in CALCS if x["key"] == arg), None)
+        if not c:
+            return ""
+        title, hint, link = c["name"], _T("Порахуйте для своїх значень — калькулятор відкриється праворуч."), \
+            _T("Відкрити калькулятор")
+    elif name == "wizard":
+        from .troubleshoot import WIZARDS
+        w = WIZARDS.get(arg)
+        if not w:
+            return ""
+        title, hint, link = f'{w["icon"]} {w["title"]}', w["summary"], _T("Знайти причину крок за кроком")
+        name = "ts"
+    else:
+        return ""
+    return (f'<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:6px; margin-bottom:12px;">'
+            f'<tr><td width="4" bgcolor="{t["accent"]}"></td>'
+            f'<td bgcolor="{t["toc_bg"]}" style="padding:10px 14px;"><b>{html.escape(title)}</b><br>'
+            f'<span style="color:{t["muted"]};">{html.escape(hint)}</span><br>'
+            f'<a href="{name}:{arg}" {a}><b>▸ {link}</b></a></td></tr></table>')
+
+
 def parse(md):
     """Markdown → список блоків (вид, дані). H1 повертається окремим блоком «title»."""
     lines = md.replace("\r\n", "\n").split("\n")
@@ -228,6 +272,12 @@ def parse(md):
         ln = lines[i]
         s = ln.strip()
         if s.startswith("<!--") and s.endswith("-->"):
+            i += 1
+            continue
+        dm = _DIRECTIVE_RE.match(s)
+        if dm:
+            flush()
+            blocks.append(("directive", (dm.group(1).lower(), dm.group(2))))
             i += 1
             continue
         if s.startswith("```"):
@@ -358,6 +408,11 @@ def render_body(md, t, mono="monospace", actions=True, with_toc=False):
             out.append(_callout(data, t, mono))
         elif kind == "hr":
             out.append(f'<hr style="color:{t["border"]};">')
+        elif kind == "directive":
+            if not toc_done:           # велика картинка до першого розділу — після змісту, а не перед ним
+                out.append(toc_html(heads, t, mono))
+                toc_done = True
+            out.append(_directive(data[0], data[1], t))
     return "".join(out), codes
 
 
@@ -445,7 +500,7 @@ def related_articles(article, articles, n=3):
     return [o for *_k, o in sorted(scored)[:n]]
 
 
-def render_home(articles, t, n_snippets=0, favorites=(), recent=()):
+def render_home(articles, t, n_snippets=0, favorites=(), recent=(), extra=""):
     """Огляд: обране, нещодавні, далі всі статті картками за категоріями."""
     a = f'style="color:{t["accent"]}; text-decoration:none;"'
     by_id = {x.id: x for x in articles}
@@ -470,6 +525,7 @@ def render_home(articles, t, n_snippets=0, favorites=(), recent=()):
 
     strip_list("★ " + _T("ОБРАНЕ"), favorites)
     strip_list("🕘 " + _T("НЕЩОДАВНО ВІДКРИТІ"), recent)
+    out.append(extra)
 
     cats = {}
     for x in articles:
@@ -484,6 +540,7 @@ def render_home(articles, t, n_snippets=0, favorites=(), recent=()):
             cells = []
             for x in pair:
                 star = f'<span style="color:{t["warn"]};">★</span> ' if x.id in favorites else ""
+                star += "✍ " if getattr(x, "own", False) else ""
                 cells.append(
                     f'<td width="50%" bgcolor="{t["card"]}" valign="top" style="padding:12px 14px;">'
                     f'{star}<a href="article:{x.id}" {a}><b style="font-size:11.5pt;">{html.escape(x.title)}</b></a>'

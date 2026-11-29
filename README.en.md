@@ -148,7 +148,11 @@ Adapters: **FT232H/FT2232H** (pyftdi), **Bus Pirate** (binary mode), **CH341A**,
 - **30 articles** laid out like a magazine: a header with a summary and reading time, a table of contents, tables, "Tip / Warning / Danger" callouts, code blocks with "Copy", "To terminal" and "Run" buttons, "See also" and previous/next navigation. An overview page with cards by category, favorites, recently opened, text zoom, saving an article as PDF.
 - Topics: UART, I2C, SPI, CAN and RS-485, USB (VID/PID, udev), ESP32, STM32, RP2040, AVR/Arduino (fuses, avrdude), PWM and timers, ADC, sensors, Modbus, MQTT, Wi-Fi and BLE, SWD/JTAG and GDB (HardFault analysis), logic analyzer and oscilloscope, power and batteries, motors and drivers, FreeRTOS, C for MCUs, Embedded Linux (libgpiod, device tree), Raspberry Pi, Luckfox, resistors, logic levels, Linux, Git, networking, ASCII.
 - **80+ command and code snippets** (dd, nmcli, esptool, st-flash, avrdude, picotool, mbpoll, mosquitto, sigrok, systemd, CRC, bit macros…) with fields for `<parameters>`: paste into the SSH terminal or run right away. Your own snippets with code highlighting (bash, Python, C).
-- **My notes** in Markdown, saved automatically. One search across everything.
+- **Calculators inside articles**: the ADC article has a voltage divider, the motors article a stepper driver Vref calculator, the I2C article pull-ups and so on; they open in a side panel and update as you type.
+- **Board pinouts as pictures**: ESP32 DevKit, Raspberry Pi Pico, Blue Pill, Arduino Nano, the Raspberry Pi 40-pin header. A separate tab makes them interactive: hover over a pin to see all its functions, highlight I2C / SPI / ADC… pins, save as PNG.
+- **"What to do if…"** step-by-step wizards: "board won't flash", "I2C sees nothing", "Serial: silence or garbage", "cannot connect over SSH". Answer a few questions and get the likely cause, what to do and links to articles.
+- **Context hints**: when a flashing log or the Serial monitor shows a typical error (`Failed to connect to ESP32`, `stk500_recv()`, `brownout`, `Host key verification failed`…), a bar appears with a link to the right wizard step. Can be turned off in settings.
+- **My notes** in Markdown, saved automatically. Any note can become **your own article** with the same styling, category, tags and summary; the "✍ Article" button creates one from a template, and `:::calc`, `:::pinout` and `:::wizard` work in the text. One search across everything.
 
 #### Tools
 ![Tools](docs/screenshots/en/ui_dark_tools.png)

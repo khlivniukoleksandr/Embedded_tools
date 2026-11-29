@@ -12,6 +12,11 @@
 
 Example: 12 V → 3.3 V at 200 mA through an LDO is **1.74 W** of heat; a SOT-223 package without a heatsink will overheat.
 
+:::calc ldo
+
+:::calc smps
+
+
 ## Popular parts
 | Part | Type | Current | Notes |
 |---|---|---|---|
@@ -37,6 +42,9 @@ Example: 12 V → 3.3 V at 200 mA through an LDO is **1.74 W** of heat; a SOT-22
 
 Example: an ESP32 wakes every 5 min for 3 s at 120 mA and sleeps at 10 µA.
 Iavg = (120 · 3 + 0.01 · 297) / 300 ≈ **1.21 mA** → a 2000 mAh cell lasts ≈ 1650 h ≈ **69 days** (ignoring self-discharge and converter efficiency).
+
+:::calc bat
+
 
 ## Consumption (rough, chip only)
 | Chip | Active | Sleep |

@@ -1,6 +1,9 @@
 # AVR and Arduino: avrdude, bootloader, fuses
 <!-- category: Microcontrollers; tags: avr arduino atmega328p avrdude fuses bootloader usbasp isp optiboot nano uno attiny updi; summary: Flashing Arduino from the command line, ISP programmers, fuses, restoring the bootloader and decoding avrdude errors. -->
 
+:::pinout arduino-nano
+
+
 ## Flashing through the bootloader (USB-UART)
 ```
 avrdude -c arduino -p m328p -P /dev/ttyUSB0 -b 115200 -U flash:w:firmware.hex:i
@@ -43,6 +46,9 @@ avrdude -c usbasp -p m328p -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h
 | `initialization failed, rc=-1` (ISP) | no power, MISO/MOSI swapped, the chip runs too slowly — add `-B 32` |
 | `Device signature = 0x000000` | no connection to the chip at all |
 | `Expected signature for ATmega328P is 1E 95 0F` | it's an ATmega328 without the "P" (1E 95 14) — use `-p m328` |
+
+:::wizard flash
+
 
 ## ATtiny
 - ATtiny85: 8 KB flash, 5 GPIO (+ RESET), programmed over ISP or with the Micronucleus bootloader (Digispark).

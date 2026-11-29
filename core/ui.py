@@ -151,6 +151,8 @@ class LogView(QPlainTextEdit):
             f.setForeground(QColor(col))
         cur.insertText(str(text), f)
         self._progress_block = None
+        from core import hints
+        hints.check(text)
         self.setTextCursor(cur)
         self.ensureCursorVisible()
 

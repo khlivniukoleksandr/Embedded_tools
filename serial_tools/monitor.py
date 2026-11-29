@@ -1,4 +1,5 @@
 """Serial-монітор: термінал (Text/HEX), живий графік, аналізатор пакетів з перевіркою CRC, макроси."""
+from core import hints
 from core.i18n import _T, _TF
 import codecs
 import os
@@ -1336,6 +1337,7 @@ class SerialMonitorPage(QWidget):
         self._rx_total += len(data)
 
     def _sys(self, text, kind="sys"):
+        hints.check(text)
         self.pending.append(("sys", text.encode("utf-8"), time.time(), kind))
 
     def _store(self, item):
@@ -1387,6 +1389,7 @@ class SerialMonitorPage(QWidget):
 
     def _on_complete_line(self, ts, line):
         self._lines_total += 1
+        hints.check(line)
         self.crash.feed_line(ts, strip_ansi(line))
         if self._log_file and not self._log_binary:
             self._log_file.write(f"[{ts_str(ts)}] {strip_ansi(line)}\n")

@@ -12,6 +12,9 @@
 | RP2040 | 12 bit (≈ 9 effective bits) | 3.3 V (ADC_VREF) |
 | ESP8266 | 10 bit | 0…1 V on pin A0 (NodeMCU has a divider for 3.3 V) |
 
+:::calc adc
+
+
 ## A divider for higher voltages
 **Uadc = Uin · R2 / (R1 + R2)**, R2 goes to ground.
 - 12 V → 3.3 V: R1 = 27 kΩ, R2 = 10 kΩ → 3.24 V.
@@ -20,6 +23,9 @@
 
 > [!TIP]
 > A divider drains the battery all the time: 100 k + 100 k is 21 µA at 4.2 V. Switch it on with a transistor only while measuring, or use ~1 MΩ resistors with a capacitor.
+
+:::calc div
+
 
 ## ESP32
 - **ADC2 doesn't work while Wi-Fi is on** — use ADC1 (GPIO32…39).

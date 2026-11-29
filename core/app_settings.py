@@ -56,7 +56,7 @@ DEFAULTS = {
     "notify_mode": "auto",           # auto (системні, коли вікно неактивне, інакше у вікні) | system | app | off
     "notify_timeout": 8,             # секунд до автоматичного зникнення; 0 — висить, доки не закриють
     "notify_transient": True,        # не залишати сповіщення в центрі сповіщень системи
-    "notify_group": True,            # об'єднувати сплеск подій в одне сповіщення
+    "context_hints": True, "notify_group": True,            # об'єднувати сплеск подій в одне сповіщення
     "language": "auto",              # auto | uk | en — застосовується після перезапуску (core/i18n.py)
     "check_updates": True,           # раз на добу питати GitHub Releases про нову версію
     "last_update_check": 0,

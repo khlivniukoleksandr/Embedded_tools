@@ -33,3 +33,5 @@ date -s "2026-01-01 12:00"   # there is no battery-backed clock
 - `/` and `/root` owned by uid 1005 → key login silently rejected (fix: `chown 0:0 / /root`).
 - Password-less telnet on port 23 — turn it off.
 - The camera (rkipc) reserves ~24 MB RAM; RTSP: `rtsp://172.32.0.93/live/0`.
+
+:::wizard ssh

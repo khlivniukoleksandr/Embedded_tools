@@ -7,6 +7,7 @@ import time
 import uuid
 
 from core import i18n
+from core.i18n import _T
 from core.app_paths import data_file
 
 
@@ -27,6 +28,7 @@ class Article:
     def __init__(self, aid, title, category, tags, text, summary=""):
         self.id, self.title, self.category, self.tags, self.text = aid, title, category, tags, text
         self.summary = summary
+        self.own = False
 
     @property
     def body(self):
@@ -328,17 +330,67 @@ def fill(code, values):
 NOTES_FILE = "notes.json"
 
 
+MY_PREFIX = "my:"          # id власних статей у довіднику: my:<id нотатки>
+
+
 class Note:
-    def __init__(self, nid, title, text, updated=0):
+    """Нотатка; з article=True вона ще й стаття в довіднику (категорія, теги, опис — як у вбудованих)."""
+
+    def __init__(self, nid, title, text, updated=0, article=False, category="", tags="", summary=""):
         self.id, self.title, self.text, self.updated = nid, title, text, updated
+        self.article, self.category, self.tags, self.summary = article, category, tags, summary
 
     def to_dict(self):
-        return {"id": self.id, "title": self.title, "text": self.text, "updated": self.updated}
+        d = {"id": self.id, "title": self.title, "text": self.text, "updated": self.updated}
+        if self.article or self.category or self.tags or self.summary:
+            d.update(article=self.article, category=self.category, tags=self.tags, summary=self.summary)
+        return d
 
 
 def load_notes():
-    return [Note(d.get("id") or uuid.uuid4().hex[:8], d.get("title", ""), d.get("text", ""), d.get("updated", 0))
+    return [Note(d.get("id") or uuid.uuid4().hex[:8], d.get("title", ""), d.get("text", ""), d.get("updated", 0),
+                 bool(d.get("article")), d.get("category", ""), d.get("tags", ""), d.get("summary", ""))
             for d in _load_json(NOTES_FILE)]
+
+
+def own_category():
+    return _T("Мої статті")
+
+
+def note_articles(notes):
+    """Нотатки, позначені як статті → Article (id з префіксом my:)."""
+    out = []
+    for n in notes:
+        if not n.article:
+            continue
+        a = Article(MY_PREFIX + n.id, n.title.strip() or _T("(без назви)"), n.category.strip() or own_category(),
+                    n.tags.replace(",", " ").split(), n.text, n.summary.strip())
+        a.own = True
+        out.append(a)
+    return out
+
+
+def article_template():
+    return _T("""<!-- Підказка: ## розділи, таблиці | A | B |, ```bash код```, > [!TIP] порада, [посилання](article:05-esp32). -->
+<!-- Вставки: :::calc div (калькулятор), :::pinout esp32-devkit | pico | bluepill | arduino-nano | rpi-40, :::wizard flash | i2c | serial | ssh -->
+Коротко: про що ця стаття і для якої плати.
+
+## Підключення
+
+| Пін плати | Куди |
+|---|---|
+| 3V3 | VCC модуля |
+| GND | GND |
+
+## Команди
+
+```bash
+ls /dev/ttyUSB*
+```
+
+> [!TIP]
+> Що варто пам'ятати наступного разу.
+""")
 
 
 def save_notes(notes):

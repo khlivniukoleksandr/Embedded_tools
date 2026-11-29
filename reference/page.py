@@ -3,18 +3,20 @@ from core.i18n import _T, _TF
 import re
 import time
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QTextCharFormat, QTextCursor, QTextDocument
 from PyQt6.QtWidgets import (QFileDialog, QFormLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                             QPlainTextEdit, QSplitter, QStackedWidget, QTabWidget, QTextBrowser, QTextEdit,
-                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import (ComboBox, FluentIcon as FIF, LineEdit, PrimaryPushButton, PushButton, SearchLineEdit,
-                            TransparentToolButton)
+                             QPlainTextEdit, QScrollArea, QSplitter, QStackedWidget, QTabWidget, QTextBrowser,
+                             QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, FluentIcon as FIF, LineEdit, PrimaryPushButton,
+                            PushButton, SearchLineEdit, TransparentToolButton)
 
 from core.app_settings import settings
 from core.ui import PageHeader, copy_text, is_dark, mono_font
 from . import library as lib
-from . import render
+from . import pinouts, render
+from . import troubleshoot as ts
+from .calc_panel import CalcPanel
 from .highlight import CodeHighlighter
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -34,6 +36,15 @@ def _strip_comments(code):
 
 class ArticleView(QTextBrowser):
     """Текст статті вузькою колонкою по центру — як у журналі, а не на всю ширину монітора."""
+
+    def loadResource(self, typ, url):
+        u = url.toString()
+        if u.startswith("pinout:"):            # картинка розпіновки малюється на льоту: pinout:<плата>@dark|light
+            bid, _s, th = u[7:].partition("@")
+            img = pinouts.render_image(bid, dark=th != "light")
+            if img is not None:
+                return img
+        return super().loadResource(typ, url)
 
     def apply_theme(self, t):
         self.setStyleSheet(f"QTextBrowser {{ background: {t['desk']}; color: {t['text']}; border: none; }}")
@@ -76,10 +87,12 @@ class ReferencePage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.articles = lib.load_articles()
+        self.builtin_articles = lib.load_articles()
+        self.notes = lib.load_notes()
+        self.articles = self.builtin_articles + lib.note_articles(self.notes)
+        self._own_sig = self._own_signature()
         self.snippets = lib.builtin_snippets()
         self.mine = lib.user_snippets()
-        self.notes = lib.load_notes()
         self.state = lib.load_state()
         self._query = ""
         self._cur_snippet = None
@@ -105,6 +118,8 @@ class ReferencePage(QWidget):
         self.tabs.addTab(self._build_articles(), "")
         self.tabs.addTab(self._build_snippets(), "")
         self.tabs.addTab(self._build_notes(), "")
+        self.tabs.addTab(self._build_pinouts(), _T("📌 Розпіновки"))
+        self.tabs.currentChanged.connect(lambda i: i == 3 and self.pin_view.set_dark(is_dark()))
         root.addWidget(self.tabs, 1)
         self.apply_search()
         self._select_first(self.tree_s)
@@ -140,6 +155,18 @@ class ReferencePage(QWidget):
         self.crumb = QLabel("")
         self.crumb.setStyleSheet("color:#7d8590;")
         bar.addWidget(self.crumb, 1)
+        self.b_edit = TransparentToolButton(FIF.EDIT)
+        self.b_edit.setToolTip(_T("Редагувати свою статтю"))
+        self.b_edit.clicked.connect(self._edit_own)
+        self.b_edit.hide()
+        bar.addWidget(self.b_edit)
+        self.b_calc = TransparentToolButton(FIF.DEVELOPER_TOOLS)
+        self.b_calc.setCheckable(True)
+        self.b_calc.setChecked(self.state.get("calc_panel", True))
+        self.b_calc.setToolTip(_T("Показати / сховати калькулятори до статті"))
+        self.b_calc.clicked.connect(self._toggle_calc_panel)
+        self.b_calc.hide()
+        bar.addWidget(self.b_calc)
         self.b_fav = TransparentToolButton(FIF.HEART)
         self.b_fav.setCheckable(True)
         self.b_fav.setToolTip(_T("Додати в обране"))
@@ -163,12 +190,20 @@ class ReferencePage(QWidget):
         self.view_a.anchorClicked.connect(self._on_link)
         self.view_a.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view_a.customContextMenuRequested.connect(self._article_menu)
-        rl.addWidget(self.view_a, 1)
+        body = QSplitter()
+        body.setChildrenCollapsible(False)
+        body.addWidget(self.view_a)
+        self.calc_panel = CalcPanel()
+        self.calc_panel.hide()
+        body.addWidget(self.calc_panel)
+        body.setStretchFactor(0, 1)
+        rl.addWidget(body, 1)
         w.addWidget(right)
         w.setStretchFactor(1, 1)
         w.setSizes([270, 820])
         self._article_codes = []
         self._cur_article = None
+        self._cur_loc = None
         self._history = []
         return w
 
@@ -195,7 +230,7 @@ class ReferencePage(QWidget):
             if parent is None:
                 parent = cats[a.category] = self._group(
                     self.tree_a, f"{render.category_icon(a.category)}  {a.category or _T('Інше')}")
-            it = QTreeWidgetItem(parent, [render.short_title(a)])
+            it = QTreeWidgetItem(parent, [("✍ " if a.own else "") + render.short_title(a)])
             it.setData(0, ROLE, a.id)
             it.setToolTip(0, a.title + ("\n" + a.summary if a.summary else ""))
         self.tree_a.expandAll()
@@ -224,8 +259,7 @@ class ReferencePage(QWidget):
         a = next((x for x in self.articles if x.id == aid), None)
         if not a:
             return
-        if remember and self._cur_article and self._cur_article.id != a.id:
-            self._history.append(self._cur_article.id)
+        self._go_to(a.id, remember)
         self._cur_article = a
         order = render.reading_order(self.articles)
         idx = order.index(a)
@@ -241,6 +275,8 @@ class ReferencePage(QWidget):
         self.b_fav.setIcon(FIF.HEART if not fav else FIF.HEART.colored(QColor("#f43f5e"), QColor("#f43f5e")))
         self.b_pdf.setEnabled(True)
         self.b_back.setEnabled(bool(self._history))
+        self.b_edit.setVisible(a.own)
+        self._set_calcs(render.directives(a.body, "calc"))
         rec = [x for x in self.state["recent"] if x != a.id]
         self.state["recent"] = [a.id] + rec[:7]
         self._save_state()
@@ -255,17 +291,52 @@ class ReferencePage(QWidget):
         doc.setDocumentMargin(18)
         self.view_a.setHtml(html_)
 
-    def show_home(self):
-        if self._cur_article:
-            self._history.append(self._cur_article.id)
+    def _go_to(self, loc, remember=True):
+        """Запам'ятати поточне місце (стаття, огляд, крок майстра) для «Назад»."""
+        if remember and self._cur_loc and self._cur_loc != loc:
+            self._history.append(self._cur_loc)
+            del self._history[:-50]
+        self._cur_loc = loc
+
+    def _set_calcs(self, keys):
+        self.calc_panel.set_calcs(keys)
+        self.b_calc.setVisible(bool(keys))
+        self.calc_panel.setVisible(bool(keys) and self.b_calc.isChecked())
+
+    def _toggle_calc_panel(self):
+        self.state["calc_panel"] = self.b_calc.isChecked()
+        self._save_state()
+        self.calc_panel.setVisible(bool(self.calc_panel.keys) and self.b_calc.isChecked())
+
+    def _plain_page(self):
+        """Сторінка, що не є статтею (огляд, майстер): без обраного, PDF і редагування."""
         self._cur_article = None
         self._article_codes = []
-        self._set_html(render.render_home(self.articles, self._theme(), len(self.all_snippets()),
-                                          self.state["favorites"], self.state["recent"]))
-        self.crumb.setText(_TF("{0} статей у {1} категоріях", len(self.articles),
-                               len({a.category for a in self.articles})))
         for b in (self.b_fav, self.b_pdf):
             b.setEnabled(False)
+        self.b_edit.hide()
+
+    def _home_extra(self, t):
+        a = f'style="color:{t["accent"]}; text-decoration:none;"'
+        boards = " &nbsp;·&nbsp; ".join(f'<a href="pinout:{bid}" {a}>{pinouts.board_name(bid)}</a>'
+                                        for bid in pinouts.BOARDS)
+        return (ts.render_index(t)
+                + f'<h2 style="color:{t["heading"]}; margin-top:20px; margin-bottom:2px; font-size:15pt;">'
+                  f'📌 {_T("Розпіновки плат")}</h2><p style="margin-top:2px;">{boards}</p>'
+                  f'<p style="color:{t["muted"]}; margin-top:10px;">✍ <a href="new:article" {a}><b>'
+                  f'{_T("Написати свою статтю")}</b></a> — '
+                  f'{_T("з такими самими розділами, таблицями, командами, калькуляторами й розпіновками; "
+                        "з'являється в дереві поруч із вбудованими.")}</p>')
+
+    def show_home(self, remember=True):
+        self._go_to(HOME, remember)
+        self._plain_page()
+        self._set_calcs([])
+        t = self._theme()
+        self._set_html(render.render_home(self.articles, t, len(self.all_snippets()),
+                                          self.state["favorites"], self.state["recent"], self._home_extra(t)))
+        self.crumb.setText(_TF("{0} статей у {1} категоріях", len(self.articles),
+                               len({a.category for a in self.articles})))
         self.b_back.setEnabled(bool(self._history))
         self.tree_a.blockSignals(True)
         self._reselect(self.tree_a, HOME)
@@ -274,11 +345,57 @@ class ReferencePage(QWidget):
 
     def _go_back(self):
         while self._history:
-            aid = self._history.pop()
-            if any(a.id == aid for a in self.articles):
-                self._open_article_id(aid, remember=False)
+            loc = self._history.pop()
+            if loc == HOME:
+                self.show_home(remember=False)
                 return
-        self.show_home()
+            if loc.startswith("ts:"):
+                self.show_wizard(loc, remember=False)
+                return
+            if any(a.id == loc for a in self.articles):
+                self._open_article_id(loc, remember=False)
+                return
+        self.show_home(remember=False)
+
+    def show_wizard(self, url, remember=True):
+        """Майстер «Що робити, якщо…»: ts:<майстер>/<шлях> або ts: — список майстрів."""
+        self.tabs.setCurrentIndex(0)
+        wid, path = ts.parse_url(url)
+        t = self._theme()
+        loc = ts.url(wid, path) if wid else "ts:"
+        self._go_to(loc, remember)
+        self._plain_page()
+        self.tree_a.blockSignals(True)
+        self.tree_a.setCurrentItem(None)
+        self.tree_a.blockSignals(False)
+        if not wid:
+            self._set_calcs([])
+            self._set_html(ts.render_index(t))
+            self.crumb.setText("🩺 " + _T("Що робити, якщо…"))
+        else:
+            html_, self._article_codes = ts.render_wizard(wid, path, t, self.articles, mono_font().family())
+            self._set_html(html_)
+            node = ts.WIZARDS[wid]["nodes"][path[-1]]
+            self._set_calcs(render.directives(node.get("fix", ""), "calc"))
+            self.crumb.setText(f"🩺 {_T('Що робити, якщо…')}  ›  {ts.WIZARDS[wid]['title']}")
+        self.b_back.setEnabled(bool(self._history))
+        self.view_a.moveCursor(QTextCursor.MoveOperation.Start)
+
+    def open_url(self, url):
+        """Відкрити місце довідника за внутрішнім посиланням (для підказок з інших розділів)."""
+        self._on_link(QUrl(url))
+
+    def show_pinout(self, bid):
+        if bid in pinouts.BOARDS:
+            self.search.clear()
+            self.tabs.setCurrentIndex(3)
+            self.pin_board.setCurrentIndex(list(pinouts.BOARDS).index(bid))
+
+    def _edit_own(self):
+        a = self._cur_article
+        if a and a.own:
+            self.open_item("note", a.id[len(lib.MY_PREFIX):])
+            self.b_preview.setChecked(False)
 
     def _open_article_id(self, aid, remember=True):
         self.tabs.setCurrentIndex(0)
@@ -297,6 +414,16 @@ class ReferencePage(QWidget):
             self.view_a.scrollToAnchor(u[1:])
         elif u.startswith("article:"):
             self._open_article_id(u.split(":", 1)[1])
+        elif u.startswith("ts:"):
+            self.show_wizard(u)
+        elif u.startswith("pinout:"):
+            self.show_pinout(u[7:].partition("@")[0])
+        elif u.startswith("calc:"):
+            self.b_calc.setChecked(True)
+            self._toggle_calc_panel()
+            self.calc_panel.focus_calc(u[5:])
+        elif u == "new:article":
+            self.new_article()
         elif u.startswith("act:"):
             _a, act, n = u.split(":", 2)
             try:
@@ -329,11 +456,18 @@ class ReferencePage(QWidget):
         self._save_state()
         bar = self.view_a.verticalScrollBar()
         frac = bar.value() / max(1, bar.maximum())
-        if self._cur_article:
-            self._show_article(self.tree_a.currentItem(), remember=False)
-        else:
-            self.show_home()
+        self._rerender()
         bar.setValue(int(frac * bar.maximum()))
+
+    def _rerender(self):
+        """Перемалювати поточне місце (після зміни масштабу, теми чи своєї статті)."""
+        loc = self._cur_loc
+        if loc and loc.startswith("ts:"):
+            self.show_wizard(loc, remember=False)
+        elif self._cur_article and any(a.id == self._cur_article.id for a in self.articles):
+            self._open_article_id(self._cur_article.id, remember=False)
+        else:
+            self.show_home(remember=False)
 
     def _export_pdf(self):
         a = self._cur_article
@@ -347,6 +481,10 @@ class ReferencePage(QWidget):
         html_, _c = render.render_article(a, render.theme(False), mono_font().family(), actions=False)
         doc = QTextDocument()
         doc.setDefaultFont(self.font())
+        for bid in render.directives(a.body, "pinout"):
+            img = pinouts.render_image(bid, dark=False)
+            if img is not None:
+                doc.addResource(QTextDocument.ResourceType.ImageResource.value, QUrl(f"pinout:{bid}@light"), img)
         doc.setHtml(html_)
         pr = QPrinter(QPrinter.PrinterMode.HighResolution)
         pr.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
@@ -543,6 +681,89 @@ class ReferencePage(QWidget):
         self.apply_search()
         self._select_first(self.tree_s)
 
+    # ================================================================ розпіновки
+    def _build_pinouts(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 8, 0, 0)
+        top = QHBoxLayout()
+        self.pin_board = ComboBox()
+        for bid in pinouts.BOARDS:
+            self.pin_board.addItem(pinouts.board_name(bid), userData=bid)
+        self.pin_board.currentIndexChanged.connect(self._pin_board_changed)
+        top.addWidget(self.pin_board)
+        top.addSpacing(10)
+        self.pin_filters = {}
+        for key, name, col in pinouts.CATEGORIES:
+            if key in ("gnd", "gpio", "ctrl"):
+                continue
+            b = PushButton(name)
+            b.setCheckable(True)
+            b.setToolTip(_T("Підсвітити піни з цією функцією"))
+            b.setStyleSheet(f"PushButton:checked {{ background: {col}; color: white; border-color: {col}; }}")
+            b.toggled.connect(self._pin_filter_changed)
+            self.pin_filters[key] = b
+            top.addWidget(b)
+        top.addStretch()
+        b_png = TransparentToolButton(FIF.IMAGE_EXPORT)
+        b_png.setToolTip(_T("Зберегти розпіновку як PNG"))
+        b_png.clicked.connect(self._save_pinout_png)
+        top.addWidget(b_png)
+        lay.addLayout(top)
+        sp = QSplitter()
+        self.pin_view = pinouts.PinoutWidget(dark=is_dark())
+        self.pin_view.pin_hovered.connect(self._pin_hover)
+        scroll = QScrollArea()
+        scroll.setWidget(self.pin_view)
+        scroll.setWidgetResizable(True)
+        scroll.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        sp.addWidget(scroll)
+        self.pin_info = QLabel("")
+        self.pin_info.setWordWrap(True)
+        self.pin_info.setTextFormat(Qt.TextFormat.RichText)
+        self.pin_info.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.pin_info.setMinimumWidth(240)
+        self.pin_info.setMaximumWidth(340)
+        self.pin_info.setStyleSheet("padding: 6px 10px;")
+        sp.addWidget(self.pin_info)
+        sp.setStretchFactor(0, 1)
+        lay.addWidget(sp, 1)
+        self._pin_board_changed()
+        return w
+
+    def _pin_board_changed(self, *_):
+        bid = self.pin_board.currentData() or next(iter(pinouts.BOARDS))
+        self.pin_view.set_dark(is_dark())
+        self.pin_view.set_board(bid)
+        self._pin_hover("")
+
+    def _pin_filter_changed(self, *_):
+        self.pin_view.set_filter([k for k, b in self.pin_filters.items() if b.isChecked()])
+
+    def _pin_hover(self, _label):
+        b = self.pin_view.board
+        info = f"<h3>{pinouts.board_name(self.pin_view.bid)}</h3><p>{b.get('note', '')}</p>"
+        if self.pin_view.hover:
+            info += "<hr>" + pinouts.tooltip(b, *self.pin_view.hover)
+        else:
+            info += f"<p style='color:gray'>{_T('Наведіть на пін — тут з’являться всі його функції.')}</p>"
+        self.pin_info.setText(info)
+
+    def _save_pinout_png(self):
+        bid = self.pin_view.bid
+        path, _f = QFileDialog.getSaveFileName(self, _T("Зберегти розпіновку"), f"pinout-{bid}.png", "PNG (*.png)")
+        if path:
+            img = pinouts.render_image(bid, dark=is_dark(), max_width=4000)
+            from PyQt6.QtGui import QImage, QPainter
+            out = QImage(img.size(), QImage.Format.Format_RGB32)
+            out.fill(QColor(self._theme()["page"]))
+            p = QPainter(out)
+            img.setDevicePixelRatio(1.0)
+            p.drawImage(0, 0, img)
+            p.end()
+            out.save(path)
+            self.notify.emit(_T("Довідник"), _TF("Збережено: {0}", path), "success")
+
     # ================================================================ нотатки
     def _build_notes(self):
         w = QSplitter()
@@ -557,6 +778,10 @@ class ReferencePage(QWidget):
         b_new = PushButton(_T("＋ Нова"))
         b_new.clicked.connect(self._new_note)
         row.addWidget(b_new)
+        b_art = PushButton(_T("✍ Стаття"))
+        b_art.setToolTip(_T("Нова власна стаття для довідника — за шаблоном"))
+        b_art.clicked.connect(self.new_article)
+        row.addWidget(b_art)
         self.b_ndel = PushButton(_T("🗑 Видалити"))
         self.b_ndel.clicked.connect(self._delete_note)
         row.addWidget(self.b_ndel)
@@ -576,6 +801,28 @@ class ReferencePage(QWidget):
         self.b_preview.toggled.connect(self._toggle_preview)
         top.addWidget(self.b_preview)
         rl.addLayout(top)
+        art = QHBoxLayout()
+        self.n_is_article = CheckBox(_T("📖 Стаття в довіднику"))
+        self.n_is_article.setToolTip(_T("Показувати нотатку в «Статтях» з тим самим оформленням, у вибраній категорії"))
+        self.n_is_article.toggled.connect(self._article_flag_changed)
+        art.addWidget(self.n_is_article)
+        self.n_cat = EditableComboBox()
+        self.n_cat.setPlaceholderText(_T("Категорія"))
+        self.n_cat.setMinimumWidth(200)
+        self.n_cat.currentTextChanged.connect(lambda _t: self._note_changed())
+        art.addWidget(self.n_cat)
+        self.n_tags = LineEdit()
+        self.n_tags.setPlaceholderText(_T("теги через пробіл"))
+        self.n_tags.textEdited.connect(lambda _: self._note_changed())
+        art.addWidget(self.n_tags, 1)
+        self.n_summary = LineEdit()
+        self.n_summary.setPlaceholderText(_T("Опис одним реченням (для огляду)"))
+        self.n_summary.textEdited.connect(lambda _: self._note_changed())
+        art.addWidget(self.n_summary, 2)
+        self.b_open_art = PushButton(_T("Відкрити як статтю"))
+        self.b_open_art.clicked.connect(self._open_note_article)
+        art.addWidget(self.b_open_art)
+        rl.addLayout(art)
         self.n_stack = QStackedWidget()
         self.n_edit = QPlainTextEdit()
         self.n_edit.setPlaceholderText(_T("Markdown: # заголовок, **жирний**, - список, ```код```, | таблиці |"))
@@ -585,7 +832,14 @@ class ReferencePage(QWidget):
         self.n_view.setOpenLinks(False)
         self.n_view.anchorClicked.connect(self._on_note_link)
         self._note_codes = []
-        self.n_stack.addWidget(self.n_view)
+        prev = QSplitter()
+        prev.setChildrenCollapsible(False)
+        prev.addWidget(self.n_view)
+        self.n_calc = CalcPanel()
+        self.n_calc.hide()
+        prev.addWidget(self.n_calc)
+        prev.setStretchFactor(0, 1)
+        self.n_stack.addWidget(prev)
         rl.addWidget(self.n_stack, 1)
         self.n_status = QLabel("")
         self.n_status.setStyleSheet("color:#7d8590;")
@@ -611,7 +865,7 @@ class ReferencePage(QWidget):
                 self.list_n.setCurrentItem(it)
         self.list_n.blockSignals(False)
         enabled = self.list_n.count() > 0 or self._cur_note is not None
-        for wdg in (self.n_title, self.n_edit, self.b_preview, self.b_ndel):
+        for wdg in (self.n_title, self.n_edit, self.b_preview, self.b_ndel, self.n_is_article):
             wdg.setEnabled(enabled)
         if not self.list_n.count() and not self._query:
             self.n_status.setText(_T("Нотаток ще немає — натисніть «＋ Нова». Зберігаються автоматично."))
@@ -628,8 +882,9 @@ class ReferencePage(QWidget):
         self._loading_note = True
         self.n_title.setText(n.title)
         self.n_edit.setPlainText(n.text)
+        self._fill_note_article(n)
         self._loading_note = False
-        for wdg in (self.n_title, self.n_edit, self.b_preview, self.b_ndel):
+        for wdg in (self.n_title, self.n_edit, self.b_preview, self.b_ndel, self.n_is_article):
             wdg.setEnabled(True)
         self.n_status.setText(_TF("Змінено: {0}", time.strftime("%Y-%m-%d %H:%M", time.localtime(n.updated)))
                               if n.updated else "")
@@ -637,10 +892,75 @@ class ReferencePage(QWidget):
             self._toggle_preview(True)
         _mark_matches(self.n_edit, self._query)
 
+    def _fill_note_article(self, n):
+        cats = list(dict.fromkeys([a.category for a in self.articles if a.category] + [lib.own_category()]))
+        self.n_cat.blockSignals(True)
+        self.n_cat.clear()
+        self.n_cat.addItems(cats)
+        self.n_cat.setText(n.category or lib.own_category())
+        self.n_cat.blockSignals(False)
+        self.n_tags.setText(n.tags)
+        self.n_summary.setText(n.summary)
+        self.n_is_article.blockSignals(True)
+        self.n_is_article.setChecked(n.article)
+        self.n_is_article.blockSignals(False)
+        self._show_article_fields(n.article)
+
+    def _show_article_fields(self, on):
+        for wdg in (self.n_cat, self.n_tags, self.n_summary, self.b_open_art):
+            wdg.setVisible(on)
+
+    def _article_flag_changed(self, on):
+        self._show_article_fields(on)
+        if self._cur_note and not self._loading_note:
+            self._cur_note.article = on
+            if on and not self._cur_note.category:
+                self._cur_note.category = self.n_cat.text().strip() or lib.own_category()
+            self._note_changed()
+            self._save_notes()
+
+    def _open_note_article(self):
+        if self._cur_note:
+            self._save_notes()
+            self._open_article_id(lib.MY_PREFIX + self._cur_note.id)
+
+    def new_article(self):
+        """Нова власна стаття: нотатка за шаблоном, одразу позначена як стаття."""
+        self._new_note()
+        n = self._cur_note
+        n.title, n.text, n.article, n.category = _T("Нова стаття"), lib.article_template(), True, lib.own_category()
+        self._loading_note = True
+        self.n_title.setText(n.title)
+        self.n_edit.setPlainText(n.text)
+        self._fill_note_article(n)
+        self._loading_note = False
+        self._note_changed()
+        self._save_notes()
+        self.tabs.setCurrentIndex(2)
+        self.n_title.setFocus()
+        self.n_title.selectAll()
+
+    def _own_signature(self):
+        return tuple((n.id, n.title, n.text, n.category, n.tags, n.summary) for n in self.notes if n.article)
+
+    def _sync_own_articles(self):
+        """Після змін у нотатках-статтях оновити список статей (дерево, огляд, пошук)."""
+        sig = self._own_signature()
+        if sig == self._own_sig:
+            return
+        self._own_sig = sig
+        self.articles = self.builtin_articles + lib.note_articles(self.notes)
+        if not self._query:
+            self._fill_articles(self.articles)
+        cur = self._cur_article
+        if (cur is None and self._cur_loc == HOME) or (cur is not None and cur.own):
+            self._rerender()
+
     def _toggle_preview(self, on):
         if on:
-            html_, self._note_codes = render.render_body(self.n_edit.toPlainText(), self._theme(),
-                                                         mono_font().family())
+            text = self.n_edit.toPlainText()
+            self.n_calc.set_calcs(render.directives(text, "calc"))
+            html_, self._note_codes = render.render_body(text, self._theme(), mono_font().family())
             self.n_view.apply_theme(self._theme())
             self.n_view.document().setDefaultFont(self._article_font())
             self.n_view.document().setDocumentMargin(18)
@@ -661,8 +981,10 @@ class ReferencePage(QWidget):
                     self.send_to_terminal.emit(_strip_comments(code), act == "run")
         elif u.startswith("#"):
             self.n_view.scrollToAnchor(u[1:])
-        elif u.startswith("article:"):
-            self._open_article_id(u.split(":", 1)[1])
+        elif u.startswith("calc:"):
+            self.n_calc.focus_calc(u[5:])
+        elif u.startswith(("article:", "ts:", "pinout:")):
+            self._on_link(url)
         else:
             QDesktopServices.openUrl(url)
 
@@ -672,6 +994,10 @@ class ReferencePage(QWidget):
         n = self._cur_note
         n.title = self.n_title.text()
         n.text = self.n_edit.toPlainText()
+        if n.article:
+            n.category = self.n_cat.text().strip()
+            n.tags = self.n_tags.text().strip()
+            n.summary = self.n_summary.text().replace(";", ",").strip()
         if not n.title.strip():
             first = n.text.strip().splitlines()[0] if n.text.strip() else ""
             n.title = first.lstrip("# ").strip()[:60]
@@ -691,6 +1017,7 @@ class ReferencePage(QWidget):
                 self.n_status.setText(_T("Збережено"))
         except OSError as e:
             self.n_status.setText(_TF("Не вдалося зберегти: {0}", e))
+        self._sync_own_articles()
 
     def _new_note(self):
         self._save_notes()
@@ -712,6 +1039,7 @@ class ReferencePage(QWidget):
         self.notes = [x for x in self.notes if x.id != n.id]
         self._cur_note = None
         lib.save_notes(self.notes)
+        self._sync_own_articles()
         self.n_title.clear()
         self.n_edit.clear()
         self.apply_search()

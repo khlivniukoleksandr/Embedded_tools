@@ -1,6 +1,9 @@
 # AVR і Arduino: avrdude, загрузчик, ф'юзи
 <!-- category: Мікроконтролери; tags: avr arduino atmega328p avrdude fuses ф'юзи bootloader загрузчик usbasp isp optiboot nano uno attiny updi; summary: Прошивка Arduino з командного рядка, ISP-програматори, ф'юзи, відновлення загрузчика й розшифровка помилок avrdude. -->
 
+:::pinout arduino-nano
+
+
 ## Прошивка через загрузчик (USB-UART)
 ```
 avrdude -c arduino -p m328p -P /dev/ttyUSB0 -b 115200 -U flash:w:firmware.hex:i
@@ -43,6 +46,9 @@ avrdude -c usbasp -p m328p -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h
 | `initialization failed, rc=-1` (ISP) | немає живлення, переплутані MISO/MOSI, чип тактується надто повільно — додайте `-B 32` |
 | `Device signature = 0x000000` | немає зв'язку з чипом взагалі |
 | `Expected signature for ATmega328P is 1E 95 0F` | стоїть ATmega328 без «P» (1E 95 14) — `-p m328` |
+
+:::wizard flash
+
 
 ## ATtiny
 - ATtiny85: 8 КБ flash, 5 GPIO (+ RESET), прошивається через ISP або загрузчиком Micronucleus (Digispark).

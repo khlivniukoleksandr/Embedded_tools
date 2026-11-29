@@ -169,6 +169,8 @@ class ShellWindow(QMainWindow):
         self.reference = ReferencePage()
         self.reference.notify.connect(self.notifier.show_message)
         self.reference.send_to_terminal.connect(self._to_terminal)
+        from core import hints
+        hints.hub().suggest.connect(self._reference_hint)
         self.ssh.global_palette = self.open_palette
         for seq in ("Ctrl+K", "Ctrl+Shift+K"):
             QShortcut(QKeySequence(seq), self, activated=self.open_palette)
@@ -332,6 +334,26 @@ class ShellWindow(QMainWindow):
         if manual:
             self._upd.checked.connect(lambda msg: self.notifier.show_message(_T("Оновлення"), msg, "info"))
         self._upd.start()
+
+    def _reference_hint(self, url, title, why):
+        """Типова помилка в лозі → плашка з посиланням на майстер / статтю довідника."""
+        if not settings.get("context_hints") or self.stack.currentWidget() is self._holders.get("reference"):
+            return
+        from qfluentwidgets import InfoBar, InfoBarIcon, InfoBarPosition, PushButton
+        old = getattr(self, "_hint_bar", None)
+        try:
+            if old is not None:
+                old.close()
+        except RuntimeError:
+            pass
+        bar = InfoBar(InfoBarIcon.INFORMATION, "💡 " + _T("Схоже на відому проблему"), f"{why}. {title}",
+                      orient=Qt.Orientation.Horizontal, isClosable=True, duration=20000,
+                      position=InfoBarPosition.BOTTOM_RIGHT, parent=self)
+        b = PushButton(_T("📖 Відкрити"))
+        b.clicked.connect(lambda: (bar.close(), self.go("reference"), self.reference.open_url(url)))
+        bar.addWidget(b)
+        self._hint_bar = bar
+        bar.show()
 
     def _on_update(self, version, page, fname, url, notes, manual=False):
         if not manual and version == settings.get("skipped_version"):

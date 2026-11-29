@@ -79,7 +79,7 @@ def test_page_build_search_and_terminal(qapp):
     p = ReferencePage()
     sent = []
     p.send_to_terminal.connect(lambda c, r: sent.append((c, r)))
-    assert p.tabs.count() == 3 and p.tree_a.topLevelItemCount() > 3
+    assert p.tabs.count() == 4 and p.tree_a.topLevelItemCount() > 3
     assert "UART" in p.view_a.toPlainText()          # огляд зі списком статей
     p.open_article("05-esp32")
     assert "esptool" in p.view_a.toPlainText() and p._article_codes
@@ -170,3 +170,103 @@ def test_article_links_and_categories(lang):
             assert target in ids, (a.id, target)
         assert render.category_icon(a.category) != "📄", (a.id, a.category)
         assert ";" not in a.summary
+
+
+# ------------------------------------------------------------------ калькулятори, розпіновки, майстри, свої статті
+def test_wizards_consistent_and_urls_sanitized():
+    from reference import troubleshoot as ts
+    assert ts.lint() == []
+    assert ts.parse_url("ts:flash/chip,esp_port,bogus,esp_err") == ("flash", ["chip", "esp_port"])
+    assert ts.parse_url("ts:nope") == (None, [])
+    assert ts.parse_url("ts:i2c")[1] == ["scan"]
+    from reference import render
+    t = render.theme(True)
+    html, _c = ts.render_wizard("flash", ["chip"], t, lib.load_articles())
+    assert "ts:flash/chip,esp_port" in html and "ts:flash/chip,stm_how" in html
+    html, codes = ts.render_wizard("flash", ["chip", "esp_port", "esp_err", "perm"], t, lib.load_articles())
+    assert "dialout" in html and codes and 'href="article:11-linux"' in html
+    for wid, w in ts.WIZARDS.items():            # кожне посилання «докладніше» веде на існуючу статтю
+        ids = {a.id for a in lib.load_articles()}
+        for n in w["nodes"].values():
+            assert set(n.get("see", [])) <= ids, (wid, n.get("see"))
+
+
+def test_context_hints_match_and_cooldown(qapp):
+    from core import hints
+    from reference import troubleshoot as ts
+    assert hints.match("A fatal error occurred: Failed to connect to ESP32: No serial data received.")[0].startswith(
+        "ts:flash/")
+    assert hints.match("avrdude: stk500_recv(): programmer is not responding")[0].endswith("avr_sync")
+    assert hints.match("all good, temp=24.5") is None
+    for _rx, url, _t, _w in hints.RULES:          # кожна підказка відкриває реальний крок майстра
+        wid, path = ts.parse_url(url)
+        assert wid and url in (f"ts:{wid}", ts.url(wid, path)), url
+    got = []
+    h = hints.hub()
+    h.suggest.connect(lambda *a: got.append(a))
+    h._last.clear()
+    hints.check("Wrong boot mode detected (0x13)")
+    hints.check("Wrong boot mode detected (0x13)")
+    assert len(got) == 1
+
+
+def test_directives_calcs_and_pinouts(qapp):
+    from reference import pinouts, render
+    from reference.calc_panel import calcs, compute
+    t = render.theme(False)
+    md = "# T\n\n:::pinout pico\n\n## A\n:::calc div\n\n:::wizard i2c\n\n:::calc nope\n"
+    assert render.directives(md, "calc") == ["div", "nope"]
+    html, _c = render.render_body(md, t, with_toc=True)
+    assert 'src="pinout:pico@light"' in html and 'href="calc:div"' in html and 'href="ts:i2c"' in html
+    for key, c in calcs().items():                # усі калькулятори рахуються з типовими значеннями
+        rows, _note = compute(key, {i[0]: i[2] for i in c["inputs"]})
+        assert rows, key
+    rows, _n = compute("stepper", {"drv": "drv8825", "i": "1.5", "pct": "100", "rs": ""})
+    assert any("0.750" in r[1] for r in rows)     # DRV8825: Vref = I / 2
+    for bid in pinouts.BOARDS:
+        img = pinouts.render_image(bid)
+        assert img is not None and img.width() > 600
+        for side in ("left", "right"):
+            for i in range(len(pinouts.BOARDS[bid][side])):
+                assert pinouts.tooltip(pinouts.BOARDS[bid], side, i)
+    assert len(pinouts.BOARDS["rpi-40"]["left"]) == len(pinouts.BOARDS["pico"]["right"]) == 20
+    assert pinouts.pin_category("GND", []) == "gnd" and pinouts.category("I2C1 SDA") == "i2c"
+    # усі директиви у вбудованих статтях посилаються на існуюче
+    from reference import troubleshoot as ts
+    for lang in ("uk", "en"):
+        for a in lib.load_articles(lang):
+            assert set(render.directives(a.body, "calc")) <= set(calcs()), a.id
+            assert set(render.directives(a.body, "pinout")) <= set(pinouts.BOARDS), a.id
+            assert set(render.directives(a.body, "wizard")) <= set(ts.WIZARDS), a.id
+
+
+def test_page_wizard_pinout_calc_and_own_article(qapp):
+    from PyQt6.QtCore import QUrl
+    from reference.page import ReferencePage
+    p = ReferencePage()
+    p.open_article("16-adc")
+    assert p.calc_panel.keys == ["adc", "div"]
+    p._on_link(QUrl("ts:flash/chip,esp_port"))
+    assert p._cur_article is None and "esptool" in p.view_a.toPlainText()
+    p._on_link(QUrl("ts:flash/chip,esp_port,esp_err,perm"))
+    p._go_back()
+    assert p._cur_loc == "ts:flash/chip,esp_port"
+    p._go_back()
+    assert p._cur_article.id == "16-adc"
+    p._on_link(QUrl("pinout:bluepill"))
+    assert p.tabs.currentIndex() == 3 and p.pin_view.bid == "bluepill"
+    p.new_article()
+    nid = p._cur_note.id
+    assert p.tabs.currentIndex() == 2 and any(a.id == "my:" + nid for a in p.articles)
+    p.n_title.setText("Мій модуль")
+    p.n_edit.setPlainText("Опис\n\n## Розділ\n:::calc led\n")
+    p._save_notes()
+    saved = next(n for n in lib.load_notes() if n.id == nid)
+    assert saved.article and saved.title == "Мій модуль" and saved.category
+    p._open_note_article()
+    assert p._cur_article.own and p.calc_panel.keys == ["led"] and not p.b_edit.isHidden()
+    p._edit_own()
+    assert p.tabs.currentIndex() == 2 and p._cur_note.id == nid
+    p.n_is_article.setChecked(False)
+    assert not any(a.id == "my:" + nid for a in p.articles)
+    p.shutdown()

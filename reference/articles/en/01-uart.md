@@ -33,6 +33,11 @@ One byte = 10 bits on the wire → payload ≈ baud / 10 bytes/s (115200 → ~11
 3. TX/RX swapped — then you get silence, not garbage.
 4. Inverted signal (RS-232 instead of TTL).
 
+:::calc uart
+
+:::wizard serial
+
+
 ## Linux
 ```
 ls /dev/ttyUSB* /dev/ttyACM*        # adapters

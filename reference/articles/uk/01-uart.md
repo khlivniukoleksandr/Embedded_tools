@@ -33,6 +33,11 @@
 3. TX/RX переплутано — тоді тиша, а не сміття.
 4. Інвертований сигнал (RS-232 замість TTL).
 
+:::calc uart
+
+:::wizard serial
+
+
 ## Linux
 ```
 ls /dev/ttyUSB* /dev/ttyACM*        # адаптери

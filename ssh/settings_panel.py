@@ -190,9 +190,13 @@ class SettingsPanel(QWidget):
         self.n_usb = QCheckBox(_T("Повідомляти про підключення й відключення USB-пристроїв"))
         self.n_usb.toggled.connect(lambda on: settings.update(notify_usb=on))
         gn.addWidget(self.n_usb, 5, 0, 1, 3)
+        self.n_hints = QCheckBox(_T("Підказувати статтю чи майстер довідника, коли в лозі типова помилка "
+                                    "(наприклад, «Failed to connect» від esptool)"))
+        self.n_hints.toggled.connect(lambda on: settings.update(context_hints=on))
+        gn.addWidget(self.n_hints, 6, 0, 1, 3)
         b_test = PushButton(_T("🔔 Показати тестове"))
         b_test.clicked.connect(self.test_notification.emit)
-        gn.addWidget(b_test, 6, 0, Qt.AlignmentFlag.AlignLeft)
+        gn.addWidget(b_test, 7, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(card_n)
 
         # ---------------- безпека ----------------
@@ -382,7 +386,8 @@ class SettingsPanel(QWidget):
             i = w.findData(val)
             w.setCurrentIndex(i if i >= 0 else 0)
             w.blockSignals(False)
-        for w, key in ((self.n_transient, "notify_transient"), (self.n_group, "notify_group"), (self.n_usb, "notify_usb")):
+        for w, key in ((self.n_transient, "notify_transient"), (self.n_group, "notify_group"), (self.n_usb, "notify_usb"),
+                       (self.n_hints, "context_hints")):
             w.blockSignals(True)
             w.setChecked(bool(s.get(key)))
             w.blockSignals(False)

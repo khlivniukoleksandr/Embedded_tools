@@ -49,6 +49,9 @@ Set 70…80 % of the motor's rated current. Measure Vref between the potentiomet
 > [!DANGER]
 > Never connect or disconnect a motor from the driver while powered — the inductive kick destroys the driver. Put an electrolytic capacitor of at least 100 µF on the supply next to the module.
 
+:::calc stepper
+
+
 ## Servos
 - A 1…2 ms pulse with a 20 ms period — details in the PWM article.
 - SG90 — ~1.8 kg·cm, MG996R — up to ~10 kg·cm and up to 2.5 A when stalled: use a separate 5…6 V supply.

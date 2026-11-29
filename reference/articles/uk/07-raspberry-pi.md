@@ -27,6 +27,9 @@
 
 Усі GPIO — **3,3 В, не толерантні до 5 В**. Струм на пін — до ~16 мА.
 
+:::pinout rpi-40
+
+
 ## config.txt
 Bookworm і новіші: `/boot/firmware/config.txt`; старіші: `/boot/config.txt`.
 ```

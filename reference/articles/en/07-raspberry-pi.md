@@ -27,6 +27,9 @@
 
 All GPIOs are **3.3 V and not 5 V tolerant**. Up to ~16 mA per pin.
 
+:::pinout rpi-40
+
+
 ## config.txt
 Bookworm and newer: `/boot/firmware/config.txt`; older: `/boot/config.txt`.
 ```

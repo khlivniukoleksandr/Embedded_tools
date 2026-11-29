@@ -21,7 +21,7 @@ def _home(tmp_path, monkeypatch):
 @pytest.mark.parametrize("lang", ["uk", "en"])
 def test_articles_load_with_metadata(lang):
     arts = lib.load_articles(lang)
-    assert len(arts) >= 14
+    assert len(arts) >= 30
     for a in arts:
         assert a.title and a.category and a.tags, a.id
         assert "<!--" not in a.body
@@ -156,3 +156,17 @@ def test_reading_state_roundtrip():
     st["favorites"].append("02-i2c")
     lib.save_state(st)
     assert lib.load_state()["favorites"] == ["02-i2c"]
+
+
+@pytest.mark.parametrize("lang", ["uk", "en"])
+def test_article_links_and_categories(lang):
+    import re
+    from reference import render
+    arts = lib.load_articles(lang)
+    ids = {a.id for a in arts}
+    assert len(arts) >= 30
+    for a in arts:
+        for target in re.findall(r"\]\(article:([\w-]+)\)", a.body):
+            assert target in ids, (a.id, target)
+        assert render.category_icon(a.category) != "📄", (a.id, a.category)
+        assert ";" not in a.summary

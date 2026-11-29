@@ -42,6 +42,17 @@ def category_icon(cat):
     return CATEGORY_ICONS.get(cat, "📄")
 
 
+def short_title(article):
+    """Коротка назва для дерева: «UART: швидкості…» → «UART»; якщо префікс = категорія — те, що після двокрапки."""
+    head, sep, rest = article.title.partition(":")
+    if not sep:
+        return article.title
+    if head.strip().lower() == (article.category or "").strip().lower() and rest.strip():
+        rest = rest.strip()
+        return rest[:1].upper() + rest[1:]
+    return head.strip()
+
+
 def theme(dark, accent="#3b82f6"):
     if dark:
         return {"dark": True, "accent": accent, "page": "#1d2025", "desk": "#16181c", "text": "#e6e6e6", "muted": "#9aa4b2", "heading": "#ffffff",
@@ -114,6 +125,7 @@ def code_html(code, lang, t, mono):
     return "".join(out).rstrip("\n")
 
 
+SHELL_TAGS = ("", "sh", "bash", "shell", "console")       # лише такі блоки можна відправити в термінал
 LANG_LABELS = {"bash": "SHELL", "python": "PYTHON", "c": "C / C++"}
 
 
@@ -125,7 +137,7 @@ def code_block(idx, code, lang_tag, t, mono, actions=True):
     if actions:
         a = f'style="color:{t["accent"]}; text-decoration:none;"'
         links = (f'<a href="act:copy:{idx}" {a}>📋 {_T("Копіювати")}</a>')
-        if lang == "bash":
+        if (lang_tag or "").lower() in SHELL_TAGS:
             links += (f'&nbsp;&nbsp;&nbsp;<a href="act:paste:{idx}" {a}>⌨ {_T("В термінал")}</a>'
                       f'&nbsp;&nbsp;&nbsp;<a href="act:run:{idx}" {a}>▶ {_T("Виконати")}</a>')
     return (f'<table width="100%" cellspacing="0" cellpadding="0" border="0" '
@@ -454,7 +466,7 @@ def render_home(articles, t, n_snippets=0, favorites=(), recent=()):
         out.append(f'<p style="color:{t["muted"]}; font-size:small; font-weight:600; margin-top:14px;">{title}</p>'
                    f'<p style="margin-top:0px;">'
                    + " &nbsp;&nbsp; ".join(f'{category_icon(x.category)} <a href="article:{x.id}" {a}>'
-                                           f'{html.escape(x.title.split(":")[0])}</a>' for x in items[:8]) + "</p>")
+                                           f'{html.escape(short_title(x))}</a>' for x in items[:8]) + "</p>")
 
     strip_list("★ " + _T("ОБРАНЕ"), favorites)
     strip_list("🕘 " + _T("НЕЩОДАВНО ВІДКРИТІ"), recent)

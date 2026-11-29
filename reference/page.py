@@ -186,7 +186,7 @@ class ReferencePage(QWidget):
             if favs:
                 parent = self._group(self.tree_a, "★ " + _T("Обране"))
                 for a in favs:
-                    it = QTreeWidgetItem(parent, [a.title.split(":")[0]])
+                    it = QTreeWidgetItem(parent, [render.short_title(a)])
                     it.setData(0, ROLE, a.id)
                     it.setToolTip(0, a.title)
         cats = {}
@@ -195,7 +195,7 @@ class ReferencePage(QWidget):
             if parent is None:
                 parent = cats[a.category] = self._group(
                     self.tree_a, f"{render.category_icon(a.category)}  {a.category or _T('Інше')}")
-            it = QTreeWidgetItem(parent, [a.title.split(":")[0]])
+            it = QTreeWidgetItem(parent, [render.short_title(a)])
             it.setData(0, ROLE, a.id)
             it.setToolTip(0, a.title + ("\n" + a.summary if a.summary else ""))
         self.tree_a.expandAll()

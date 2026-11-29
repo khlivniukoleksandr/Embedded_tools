@@ -145,8 +145,9 @@ Adapters: **FT232H/FT2232H** (pyftdi), **Bus Pirate** (binary mode), **CH341A**,
 - The stream goes to the Serial monitor or out via TCP, UDP or a **`/dev/pts/N` pseudo-terminal**, so Mission Planner, QGroundControl, Betaflight Configurator or your own script can connect to it.
 
 #### Reference
-- Cheat-sheet articles: UART, I2C (common sensor addresses, pull-ups), SPI, CAN and RS-485, ESP32, STM32, Raspberry Pi, Luckfox, resistors, logic levels, Linux, Git, networking, ASCII.
-- **Command snippets** (dd, nmcli, esptool, st-flash, systemd…) with fields for `<parameters>`: paste into the SSH terminal or run right away. Your own snippets with code highlighting (bash, Python, C).
+- **30 articles** laid out like a magazine: a header with a summary and reading time, a table of contents, tables, "Tip / Warning / Danger" callouts, code blocks with "Copy", "To terminal" and "Run" buttons, "See also" and previous/next navigation. An overview page with cards by category, favorites, recently opened, text zoom, saving an article as PDF.
+- Topics: UART, I2C, SPI, CAN and RS-485, USB (VID/PID, udev), ESP32, STM32, RP2040, AVR/Arduino (fuses, avrdude), PWM and timers, ADC, sensors, Modbus, MQTT, Wi-Fi and BLE, SWD/JTAG and GDB (HardFault analysis), logic analyzer and oscilloscope, power and batteries, motors and drivers, FreeRTOS, C for MCUs, Embedded Linux (libgpiod, device tree), Raspberry Pi, Luckfox, resistors, logic levels, Linux, Git, networking, ASCII.
+- **80+ command and code snippets** (dd, nmcli, esptool, st-flash, avrdude, picotool, mbpoll, mosquitto, sigrok, systemd, CRC, bit macros…) with fields for `<parameters>`: paste into the SSH terminal or run right away. Your own snippets with code highlighting (bash, Python, C).
 - **My notes** in Markdown, saved automatically. One search across everything.
 
 #### Tools

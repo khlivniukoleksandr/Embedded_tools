@@ -16,7 +16,7 @@ KEYWORDS = {
 }
 COMMENT = {"bash": r"(?<![\w$])#(?!!).*$", "python": r"#.*$", "c": r"//.*$"}
 LANG_ALIASES = {"sh": "bash", "shell": "bash", "console": "bash", "": "bash", "py": "python", "cpp": "c", "h": "c",
-                "c++": "c", "ino": "c"}
+                "c++": "c", "ino": "c", "dts": "c", "gdb": "bash", "text": "bash"}
 
 
 def norm_lang(lang):

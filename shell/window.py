@@ -17,6 +17,7 @@ from board_designer.page import BoardDesignerPage
 from devices.page import UsbPage
 from cameras.page import CamerasPage
 from linux_boards.page import LinuxBoardsPage
+from reference.page import ReferencePage
 from projects.page import BuildPage
 from iot.page import IotPage
 from flashers.page import FlashersPage
@@ -163,11 +164,15 @@ class ShellWindow(QMainWindow):
         self.linux.open_serial.connect(lambda prof: (self.ssh.reload_sessions(), self.go("serial"),
                                                      self.serial.show_ssh_board(prof)))
         self.linux.open_camera.connect(lambda name, url: (self.go("cameras"), self.cameras.add_stream(name, url)))
+        self.reference = ReferencePage()
+        self.reference.notify.connect(self.notifier.show_message)
+        self.reference.send_to_terminal.connect(self._to_terminal)
         self.home = HomePage(self._status)
         self.pages = {"home": self.home, "ssh": self.ssh, "serial": self.serial, "esp32": self.esp,
                       "stm32": self.stm32, "mcu": self.mcu, "debug": self.debug, "buses": self.buses, "boards": self.boards, "sim": self.sim,
                       "tools": self.tools, "build": self.build, "iot": self.iot, "usb": self.usb,
-                      "cameras": self.cameras, "linux": self.linux}
+                      "cameras": self.cameras, "linux": self.linux,
+                      "reference": self.reference}
         self._holders = {}
         for key, w in self.pages.items():
             holder = self._scroll_wrap(w) if key != "home" else w
@@ -225,6 +230,18 @@ class ShellWindow(QMainWindow):
         self.ssh.reload_sessions()
         self.go("ssh")
         self.ssh.connect_profile(name)
+
+    def _to_terminal(self, cmd, run):
+        """Команда з довідника → поточна SSH-вкладка (вставити або одразу виконати)."""
+        page = self.ssh._current_page()
+        if page is None or not page.terminal_ready():
+            self.notifier.show_message(_T("Довідник"), _T("Немає відкритої SSH-сесії: спочатку підключіться в розділі SSH. "
+                                                         "Команду скопійовано в буфер."), "warn")
+            from core.ui import copy_text
+            copy_text(cmd)
+            return
+        self.go("ssh")
+        page.terminal_insert(cmd, run)
 
     def go(self, key):
         if key not in self.pages:
@@ -429,7 +446,7 @@ class ShellWindow(QMainWindow):
             event.ignore()
             return
         for p in (self.esp, self.stm32, self.serial, self.boards, self.sim, self.iot, self.mcu, self.debug, self.buses,
-                  self.cameras, self.linux):
+                  self.cameras, self.linux, self.reference):
             try:
                 p.shutdown()
             except Exception:

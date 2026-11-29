@@ -141,6 +141,11 @@ Adapters: **FT232H/FT2232H** (pyftdi), **Bus Pirate** (binary mode), **CH341A**,
 - Virtual devices with no hardware: GPS (NMEA/UBX), ELRS/CRSF receiver, MAVLink drone or rover, MSP, Modbus, CAN, JSON telemetry, a custom protocol.
 - The stream goes to the Serial monitor or out via TCP, UDP or a **`/dev/pts/N` pseudo-terminal**, so Mission Planner, QGroundControl, Betaflight Configurator or your own script can connect to it.
 
+#### Reference
+- Cheat-sheet articles: UART, I2C (common sensor addresses, pull-ups), SPI, CAN and RS-485, ESP32, STM32, Raspberry Pi, Luckfox, resistors, logic levels, Linux, Git, networking, ASCII.
+- **Command snippets** (dd, nmcli, esptool, st-flash, systemd…) with fields for `<parameters>`: paste into the SSH terminal or run right away. Your own snippets with code highlighting (bash, Python, C).
+- **My notes** in Markdown, saved automatically. One search across everything.
+
 #### Tools
 ![Tools](docs/screenshots/en/ui_dark_tools.png)
 - **22 circuit calculators**: voltage divider, LED resistor, RC filter, UART baud error, timers, LDO heating, buck/boost (L and C), CAN bit timing (BTR), trace width (IPC-2221), transistor base resistor, IWDG, dBm↔mW, throughput, RC charge time and more.
@@ -306,6 +311,7 @@ GitHub Actions (`.github/workflows/ci.yml`) on every push:
   - portable mode: if there is a `portable` file or old `ssh_sessions.json` next to the program, data is stored in its folder.
 - **`--self-test`** quickly checks the program on another machine.
 - **Updates.** Once a day the app asks GitHub Releases whether a new stable version is out. The request contains none of your data. If there is a newer version, a "Download" button for your OS appears at the bottom of the window. Turn it off in *Settings → Application*.
+- **Report a problem**: a button in the error dialog or in *Settings → Application* opens a new GitHub issue with the version, OS and traceback. Paths, user name, IP addresses and passwords are stripped; nothing is sent without you. After a hard crash (segfault) the app offers to report it on the next start.
 - When reporting a bug, attach `crash.log`, the `--self-test` output and the board or adapter model.
 
 ---

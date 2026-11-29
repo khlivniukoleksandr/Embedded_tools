@@ -1846,6 +1846,25 @@ class SSHFileManager(QMainWindow):
         self.terminal_thread.send_input("\x15" + cmd + "\r")
         self.terminal_view.setFocus()
 
+    def terminal_ready(self):
+        return bool(self.ssh_client and self.terminal_thread and self.terminal_thread.isRunning())
+
+    def terminal_insert(self, cmd, run=False):
+        """Вставити текст у термінал (Ctrl+U спершу очищає рядок); run — одразу натиснути Enter."""
+        if not self.terminal_ready():
+            return False
+        self.term_tabs.setCurrentWidget(self.terminal_view)
+        cmd = cmd.replace("\r\n", "\n")
+        if run:
+            self._terminal_busy = True
+            self.terminal_thread.send_input("\x15" + cmd.replace("\n", "\r") + "\r")
+        else:
+            # багаторядковий текст без запуску: bracketed paste, щоб оболонка не виконала рядки по одному
+            body = cmd if "\n" not in cmd else "\x1b[200~" + cmd + "\x1b[201~"
+            self.terminal_thread.send_input("\x15" + body)
+        self.terminal_view.setFocus()
+        return True
+
     def execute_macro_command(self, cmd):
         self.terminal_send_line(cmd)
 

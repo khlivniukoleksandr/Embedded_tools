@@ -49,6 +49,9 @@ SECTIONS = [
          _T("Віртуальні GPS, ELRS/CRSF, MAVLink, MSP, Modbus, CAN, свій протокол — без заліза"), "#84cc16"),
         ("tools", F.APPLICATION, _T("Інструменти"),
          _T("CRC, 22 калькулятори схем, C-структури, кодування кадрів, таблиці, розмір прошивки"), "#eab308"),
+        ("reference", F.LIBRARY, _T("Довідник"),
+         _T("Шпаргалки: UART, I2C-адреси, SPI, CAN, ESP32, STM32, Raspberry Pi; команди з вставкою в термінал, нотатки"),
+         "#10b981"),
     ]),
 ]
 
@@ -57,7 +60,7 @@ BY_KEY = {k: (icon, title, desc, color) for _g, items in SECTIONS for k, icon, t
 # емодзі, якими сторінки викликають PageHeader → ключ розділу
 EMOJI_TO_KEY = {"🖥": "ssh", "📟": "serial", "⚡": "esp32", "🔷": "stm32", "🧷": "mcu", "🛠": "build", "🐞": "debug",
                 "🧵": "buses", "🔌": "usb", "🧩": "boards", "🧪": "sim", "🧮": "tools", "📡": "iot",
-                "📷": "cameras", "🐧": "linux"}
+                "📷": "cameras", "🐧": "linux", "📚": "reference"}
 
 
 def icon(key, color=None):

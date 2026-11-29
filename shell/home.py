@@ -297,6 +297,8 @@ class HomePage(QWidget):
                 self.tiles["linux"].set_status(_T("Luckfox підключено по USB"), "ok", "●")
             else:
                 self.tiles["linux"].set_status("Luckfox Pico · RV1103 / RV1106", "dim")
+        if "reference" in self.tiles:
+            self.tiles["reference"].set_status(_T("Статті, команди, нотатки"), "dim")
         if "sim" in self.tiles:
             n = len(settings.get("serial_sim_scenarios") or [])
             self.tiles["sim"].set_status(_TF('Сценаріїв: {0}', n) if n else _T("Створіть сценарій"), "ok" if n else "dim")

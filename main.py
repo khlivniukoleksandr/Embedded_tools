@@ -156,6 +156,14 @@ def self_test():
     check("qt multimedia", qt_multimedia)
     check("luckfox stub", lambda: _TF('{0} байт', len(__import__('linux_boards.stublib', fromlist=['x']).empty_shared_object())))
     check("ssh-serial agent", lambda: _TF('{0} байт', len(__import__('serial_tools.ssh_serial', fromlist=['x']).agent_command("list"))))
+
+    def reference_articles():
+        from reference.library import load_articles
+        n = (len(load_articles("uk")), len(load_articles("en")))
+        if min(n) < 10:
+            raise RuntimeError(f"articles uk/en = {n}")
+        return f"uk {n[0]}, en {n[1]}"
+    check("reference", reference_articles)
     lines = [f"{'OK ' if ok else 'ERR'}  {name:<18} {info}" for name, ok, info in checks]
     out = os.environ.get("EDT_SELFTEST_OUT")       # Windows-збірка без консолі: stdout = None → пишемо у файл
     if out:

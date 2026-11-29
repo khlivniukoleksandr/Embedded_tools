@@ -123,6 +123,16 @@ def self_test():
     if sys.platform.startswith("linux"):           # smbus2 = Linux i2c-dev (на Windows немає fcntl)
         check("smbus2", lambda: __import__("smbus2") and "ok")
     check("pyelftools", lambda: __import__("elftools").__version__)
+    def qt_multimedia():
+        import glob
+        from PyQt6 import QtMultimedia  # noqa: F401  — камери: USB (QCamera) і RTSP (QMediaPlayer)
+        from PyQt6.QtCore import QLibraryInfo
+        d = os.path.join(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath), "multimedia")
+        found = [os.path.basename(p) for p in glob.glob(os.path.join(d, "*"))]
+        if not any("ffmpeg" in f for f in found):
+            raise RuntimeError(_TF('немає плагіна FFmpeg у {0}', d))
+        return ", ".join(found)
+    check("qt multimedia", qt_multimedia)
     check("ssh-serial agent", lambda: _TF('{0} байт', len(__import__('serial_tools.ssh_serial', fromlist=['x']).agent_command("list"))))
     lines = [f"{'OK ' if ok else 'ERR'}  {name:<18} {info}" for name, ok, info in checks]
     out = os.environ.get("EDT_SELFTEST_OUT")       # Windows-збірка без консолі: stdout = None → пишемо у файл

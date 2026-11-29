@@ -284,6 +284,10 @@ class HomePage(QWidget):
                           ("iot", "MQTT · BLE · mDNS"), ("usb", _T("Права, драйвери, udev"))):
             if key in self.tiles:
                 self.tiles[key].set_status(text, "dim")
+        if "cameras" in self.tiles:
+            n = len(settings.get("cameras") or [])
+            self.tiles["cameras"].set_status(_TF('Камер: {0}', n) if n else _T("ESP32-CAM · Raspberry Pi · USB · RTSP"),
+                                             "ok" if n else "dim")
         if "sim" in self.tiles:
             n = len(settings.get("serial_sim_scenarios") or [])
             self.tiles["sim"].set_status(_TF('Сценаріїв: {0}', n) if n else _T("Створіть сценарій"), "ok" if n else "dim")

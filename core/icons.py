@@ -33,6 +33,9 @@ SECTIONS = [
          _T("I2C/SPI через FT232H, Bus Pirate, CH341A; SPI-flash (flashrom); логічний аналізатор"), "#22c55e"),
         ("usb", F.FINGERPRINT, _T("USB і доступ"),
          _T("Підключені USB-пристрої, драйвери, права на порти, хто тримає порт, udev-правила"), "#06b6d4"),
+        ("cameras", F.CAMERA, _T("Камери"),
+         _T("ESP32-CAM, Raspberry Pi по SSH, USB, RTSP/ONVIF: перегляд 2×2, знімки, запис, налаштування сенсора"),
+         "#f43f5e"),
     ]),
     (_T("Розробка"), [
         ("build", F.DEVELOPER_TOOLS, _T("Збірка"),
@@ -50,7 +53,8 @@ BY_KEY = {k: (icon, title, desc, color) for _g, items in SECTIONS for k, icon, t
 
 # емодзі, якими сторінки викликають PageHeader → ключ розділу
 EMOJI_TO_KEY = {"🖥": "ssh", "📟": "serial", "⚡": "esp32", "🔷": "stm32", "🧷": "mcu", "🛠": "build", "🐞": "debug",
-                "🧵": "buses", "🔌": "usb", "🧩": "boards", "🧪": "sim", "🧮": "tools", "📡": "iot"}
+                "🧵": "buses", "🔌": "usb", "🧩": "boards", "🧪": "sim", "🧮": "tools", "📡": "iot",
+                "📷": "cameras"}
 
 
 def icon(key, color=None):

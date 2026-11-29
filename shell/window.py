@@ -15,6 +15,7 @@ from core.notifier import Notifier
 from core.styles import apply_theme
 from board_designer.page import BoardDesignerPage
 from devices.page import UsbPage
+from cameras.page import CamerasPage
 from projects.page import BuildPage
 from iot.page import IotPage
 from flashers.page import FlashersPage
@@ -152,10 +153,14 @@ class ShellWindow(QMainWindow):
         self.mcu = FlashersPage()
         self.debug = DebugPage()
         self.buses = BusesPage()
+        self.cameras = CamerasPage()
+        self.cameras.notify.connect(self.notifier.show_message)
+        self.cameras.open_build_project.connect(lambda folder: (self.go("build"), self.build.add_project(folder)))
         self.home = HomePage(self._status)
         self.pages = {"home": self.home, "ssh": self.ssh, "serial": self.serial, "esp32": self.esp,
                       "stm32": self.stm32, "mcu": self.mcu, "debug": self.debug, "buses": self.buses, "boards": self.boards, "sim": self.sim,
-                      "tools": self.tools, "build": self.build, "iot": self.iot, "usb": self.usb}
+                      "tools": self.tools, "build": self.build, "iot": self.iot, "usb": self.usb,
+                      "cameras": self.cameras}
         self._holders = {}
         for key, w in self.pages.items():
             holder = self._scroll_wrap(w) if key != "home" else w
@@ -405,11 +410,14 @@ class ShellWindow(QMainWindow):
     def closeEvent(self, event):
         busy = [n for n, p in (("ESP32", self.esp), ("STM32", self.stm32), (_T("Інші МК"), self.mcu), (_T("Шини"), self.buses),
                                          (_T("Збірка"), self.build)) if p.busy()]
+        if self.cameras.recording():
+            busy.append(_T("запис з камери"))
         if busy and QMessageBox.question(self, _T("Вихід"), _TF('Зараз іде операція ({0}). Перервати й вийти? Прошивка може залишитись неповною.', ', '.join(busy))) \
                 != QMessageBox.StandardButton.Yes:
             event.ignore()
             return
-        for p in (self.esp, self.stm32, self.serial, self.boards, self.sim, self.iot, self.mcu, self.debug, self.buses):
+        for p in (self.esp, self.stm32, self.serial, self.boards, self.sim, self.iot, self.mcu, self.debug, self.buses,
+                  self.cameras):
             try:
                 p.shutdown()
             except Exception:

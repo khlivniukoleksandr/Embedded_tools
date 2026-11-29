@@ -85,6 +85,13 @@ DEFAULTS = {
     "serial_net_local": 14550,
     "serial_ssh_profile": "",        # порт плати по SSH (serial_tools/ssh_serial.py)
     "serial_ssh_port": "",
+    # ---- Камери (cameras/) ----
+    "cameras": [],                   # [{id, kind: esp32|rpi|usb|rtsp|mjpeg, name, …}] — паролі в системному сховищі
+    "cam_tiles": [],                 # які камери в плитках сітки
+    "cam_layout": 1,                 # 1 або 4 (2×2)
+    "cam_dir": "",                   # папка знімків і записів ("" — ~/Pictures/Dev Toolkit)
+    "cam_burn_overlay": False,       # час і FPS на знімках і в записі
+    "cam_fw_dir": "",
     "serial_elf": "",
     "serial_elf_recent": [],
     "serial_crash_decode": True,

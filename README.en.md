@@ -48,6 +48,7 @@ Sections are grouped in the sidebar. You can switch between the first nine secti
 - **Protocol decoders**: NMEA/UBX (GPS), CRSF/ELRS, MAVLink, MSP, SBUS, iBUS, SmartPort, Modbus RTU, SLCAN. You can also describe your own protocol.
 - **Crash decoding**: finds Guru Meditation, abort, watchdog or HardFault in the log and uses the ELF file to show the function and `file:line`. Works for ESP32, ESP8266, ESP32-C3/C6 (RISC-V) and Cortex-M, even without an installed toolchain.
 - Network "ports" (TCP client, TCP server, UDP), e.g. for ser2net, ESP-Link or MAVLink from SITL on UDP 14550.
+- **Board port over SSH**: a USB-UART plugged into a Raspberry Pi or another Linux board works like a local one (plots, packets, protocols, Reset, DTR/RTS). Nothing is installed on the board; it only needs `python3`. The "📟 Board serial" button in SSH opens that board's ports.
 - Session recording to `.serrec` with exact timestamps and playback as a virtual port.
 
 #### IoT & network
@@ -104,6 +105,15 @@ Adapters: **FT232H/FT2232H** (pyftdi), **Bus Pirate** (binary mode), **CH341A**,
 - **Who holds the port**: shows the process and lets you release the port.
 - Warnings about `brltty` and ModemManager, which "steal" CH340/CP210x adapters.
 - **udev rule generator** for ST-Link, J-Link, CMSIS-DAP, FTDI, CH341A, ESP and RP2040, installed in one click via `pkexec`.
+
+#### Cameras
+- **ESP32-CAM / ESP-EYE / XIAO ESP32S3 Sense**: network discovery (mDNS and subnet scan), MJPEG stream, `/capture` snapshot, all sensor settings (resolution, quality, exposure, white balance, mirroring, LED).
+- **Diagnostics**: FPS, bitrate, stream pauses, response time; a board reboot shows up as an `X-Timestamp` reset. Hints on whether it is Wi-Fi or power (brownout).
+- **Camera firmware**: generates a PlatformIO project compatible with CameraWebServer that also reports RSSI, uptime and the reset reason. The project opens in Build.
+- **Raspberry Pi over SSH**: CSI cameras (`rpicam-vid`) and USB cameras on the board (ffmpeg / v4l2-ctl). Video travels as MJPEG over the SSH channel, so no ports need opening. Full-resolution stills, diagnostics (ribbon, `config.txt`, camera busy).
+- **USB/UVC cameras** on this PC; on Linux, sliders for exposure, focus and white balance (v4l2).
+- **RTSP / ONVIF**: IP camera discovery (WS-Discovery) and RTSP URL lookup; MJPEG over HTTP (IP Webcam, motion, OctoPrint).
+- 2×2 grid, snapshots, MJPEG-AVI recording, time and FPS overlay.
 
 ### 🛠 Development
 

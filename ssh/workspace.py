@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QDialog, QTabWidget, QProgressBar
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer
+from PyQt6 import sip
 from PyQt6.QtGui import QFont, QAction, QShortcut, QKeySequence, QCursor
 
 from qfluentwidgets import (
@@ -97,6 +98,7 @@ class SSHFileManager(QMainWindow):
         self.reconnect_timer = None
         self.reconnect_in_progress = False
         self.connection_credentials = None
+        self._closed = False
         self.transfer_threads = []
         self._connection_loss_handled = False
         self.ansi_console = None
@@ -1249,6 +1251,13 @@ class SSHFileManager(QMainWindow):
         self.reconnect_thread = thread
 
         def success(ssh, sftp):
+            if self._gone():         # вкладку закрили, поки йшло підключення
+                for cl in (sftp, ssh):
+                    try:
+                        cl.close()
+                    except Exception:
+                        pass
+                return
             if self.reconnect_timer:
                 self.reconnect_timer.stop()
             self.reconnect_in_progress = False
@@ -1295,6 +1304,8 @@ class SSHFileManager(QMainWindow):
             self.log(_T("[СИСТЕМА] SSH-з'єднання відновлено."))
 
         def failed(error):
+            if self._gone():
+                return
             self.reconnect_in_progress = False
             self.log(_TF('[RECONNECT] Не вдалося: {0}. Наступна спроба через 3 с.', error))
 
@@ -1306,7 +1317,12 @@ class SSHFileManager(QMainWindow):
         self.shutdown()
         event.accept()
 
+    def _gone(self):
+        """Вкладку вже закрито (або C++-об'єкт знищено) — запізнілі сигнали потоків ігноруємо."""
+        return self._closed or sip.isdeleted(self)
+
     def shutdown(self):
+        self._closed = True
         try:
             self.service_panel.shutdown()
             self.gpio_panel.shutdown()
@@ -2319,7 +2335,7 @@ class SSHFileManager(QMainWindow):
     def log(self, text):
         """Службові повідомлення менеджера (не сирий вивід термінала) -
         кольорові, завжди з нового рядка, як системні рядки в реальних клієнтах."""
-        if not text:
+        if not text or self._gone():
             return
 
         color = "#7d8590"

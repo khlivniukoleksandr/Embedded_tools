@@ -58,7 +58,7 @@ DEFAULTS = {
     "notify_transient": True,        # не залишати сповіщення в центрі сповіщень системи
     "context_hints": True, "notify_group": True,            # об'єднувати сплеск подій в одне сповіщення
     "language": "auto",              # auto | uk | en — застосовується після перезапуску (core/i18n.py)
-    "check_updates": True,           # раз на добу питати GitHub Releases про нову версію
+    "check_updates": True,           # при запуску (і раз на добу) питати GitHub Releases про нову версію
     "last_update_check": 0,
     "update_channel": "stable",      # stable | nightly (збірка кожного коміту в main)
     "skipped_version": "",

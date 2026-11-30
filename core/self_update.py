@@ -39,7 +39,9 @@ class UpdateError(Exception):
 def install_kind(env=None, frozen=None, exe=None, meipass=None, platform=None):
     env = os.environ if env is None else env
     frozen = getattr(sys, "frozen", False) if frozen is None else frozen
-    exe = os.path.realpath(exe or sys.executable)
+    # realpath лише для справжнього sys.executable (посилання /usr/bin → /opt): переданий шлях не чіпаємо,
+    # інакше на Windows «/opt/…» перетворюється на «D:\opt\…»
+    exe = os.path.realpath(sys.executable) if exe is None else exe
     meipass = getattr(sys, "_MEIPASS", "") if meipass is None else meipass
     platform = platform or sys.platform
     if not frozen:

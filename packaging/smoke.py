@@ -10,7 +10,7 @@ import time
 def main():
     exe = os.path.abspath(sys.argv[1])
     home = tempfile.mkdtemp(prefix="edt_smoke_")
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", SSHFM_HOME=home,
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", SSHFM_HOME=home, EDT_NO_UPDATE_CHECK="1",
                EDT_SELFTEST_OUT=os.path.join(home, "selftest.txt"))
     rc = subprocess.run([exe, "--self-test"], env=env, timeout=180).returncode
     with open(env["EDT_SELFTEST_OUT"], encoding="utf-8") as f:

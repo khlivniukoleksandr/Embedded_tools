@@ -5,6 +5,7 @@ import threading
 import time
 import webbrowser
 
+from PyQt6 import sip
 from PyQt6.QtCore import QThread, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QProgressBar, QSplitter, QTableWidgetItem,
@@ -166,6 +167,8 @@ class NetTools:
         return w
 
     def _show_oui_source(self):
+        if sip.isdeleted(self.sc_oui_lbl):      # вікно закрили до того, як спрацював відкладений виклик
+            return
         db = self.oui()
         src = _T("вбудована") if db.source == "builtin" else ("nmap" if "nmap" in db.source else db.source)
         self.sc_oui_lbl.setText(_TF("Виробники: {0} ({1})", f"{len(db):,}".replace(",", " "), src))
@@ -325,6 +328,8 @@ class NetTools:
 
         def ok(_path):
             self._oui = None
+            if sip.isdeleted(self.sc_oui_lbl):
+                return
             self._show_oui_source()
             self.sc_oui_btn.setEnabled(True)
             # уже знайдені пристрої — перерахувати виробників
@@ -335,6 +340,8 @@ class NetTools:
                     self.sc_tbl.item(r, 3).setText(db.vendor(mac))
 
         def fail(e):
+            if sip.isdeleted(self.sc_oui_lbl):
+                return
             self.sc_oui_lbl.setText(_TF("Не вдалося: {0}", e))
             self.sc_oui_btn.setEnabled(True)
         self._start(lambda item, prog, stopped: nu.download_oui(), done=ok, fail=fail)

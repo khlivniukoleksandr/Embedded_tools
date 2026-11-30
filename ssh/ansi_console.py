@@ -1,6 +1,7 @@
 import re
 from PyQt6.QtGui import QTextCursor, QTextCharFormat, QColor, QFont
 from PyQt6.QtCore import Qt
+from PyQt6 import sip
 
 # Розпізнає ESC-послідовності виду CSI: \x1b[ <params> <final-letter>
 _CSI_RE = re.compile(r'\x1b\[([0-9;?]*)([A-Za-z])')
@@ -44,6 +45,10 @@ class AnsiConsole:
         self.edit = text_edit
         self._pending = ""  # незавершена ESC-послідовність на межі чанків
         self._reset_state()
+
+    def alive(self) -> bool:
+        """QTextEdit ще існує (вкладку могли закрити, а потік — ще прислати рядок)."""
+        return self.edit is not None and not sip.isdeleted(self.edit)
 
     def _reset_state(self):
         self.fg = DEFAULT_FG
@@ -154,7 +159,7 @@ class AnsiConsole:
 
     def feed(self, chunk: str):
         """Додає новий шматок сирого виводу термінала на екран."""
-        if not chunk:
+        if not chunk or not self.alive():
             return
 
         text = self._pending + chunk
@@ -214,6 +219,8 @@ class AnsiConsole:
     def write_system_line(self, text: str, color: str = None, bold: bool = True):
         """Для власних службових повідомлень менеджера ([СИСТЕМА]/[ПОМИЛКА]/...),
         а не сирого виводу термінала - завжди на новому рядку."""
+        if not self.alive():
+            return
         cursor = self._cursor_at_end()
         if not self.edit.document().isEmpty():
             cursor.insertText("\n")
@@ -231,7 +238,8 @@ class AnsiConsole:
         sb.setValue(sb.maximum())
 
     def clear(self):
-        self.edit.clear()
+        if self.alive():
+            self.edit.clear()
         self._reset_state()
         self._pending = ""
 

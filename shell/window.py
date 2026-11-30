@@ -320,8 +320,17 @@ class ShellWindow(QMainWindow):
 
     # ------------------------------ оновлення ------------------------------
     def _auto_update_check(self):
-        from core.updates import due
-        if settings.get("check_updates") and due(settings.get("last_update_check")):
+        """Щоразу після запуску (і далі раз на добу, якщо програма довго відкрита) — тихий запит до GitHub."""
+        import os
+        from core.updates import CHECK_EVERY_S
+        if os.environ.get("EDT_NO_UPDATE_CHECK"):
+            return
+        if getattr(self, "_upd_timer", None) is None:
+            self._upd_timer = QTimer(self)
+            self._upd_timer.setInterval(CHECK_EVERY_S * 1000)
+            self._upd_timer.timeout.connect(self._auto_update_check)
+            self._upd_timer.start()
+        if settings.get("check_updates"):
             settings.put(last_update_check=__import__("time").time())
             self.check_updates(manual=False)
 
@@ -358,6 +367,10 @@ class ShellWindow(QMainWindow):
     def _on_update(self, version, page, fname, url, notes, manual=False):
         if not manual and version == settings.get("skipped_version"):
             return
+        if not version.startswith("nightly") and not getattr(self, "_offered", None) == version:
+            self._offered = version          # стабільний реліз — питаємо одразу діалогом, а не плашкою в куті
+            self._offer_stable_update(version, page, url, notes)
+            return
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QDesktopServices
         from qfluentwidgets import InfoBar, InfoBarIcon, InfoBarPosition, PrimaryPushButton, PushButton
@@ -385,6 +398,38 @@ class ShellWindow(QMainWindow):
         s.clicked.connect(lambda: (settings.put(skipped_version=version), bar.close()))
         bar.addWidget(s)
         bar.show()
+
+    def _offer_stable_update(self, version, page, url, notes):
+        """Вийшла нова стабільна версія: «Оновити зараз» (в один клік, якщо цей вид встановлення вміє) / «Пізніше» /
+        «Пропустити цю версію». Нотатки релізу — під кнопкою «Показати деталі»."""
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        from core import self_update as su
+        from core.version import version_label
+        rel = getattr(self._upd, "release", None) or {}
+        kind = su.install_kind()
+        one_click = su.supported(kind) and bool(su.pick_asset(rel.get("assets"), kind))
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle(_T("Оновлення"))
+        box.setText(_TF('Вийшла нова стабільна версія {0}.', version))
+        box.setInformativeText(_TF('У вас {0}. Оновити зараз?', version_label()))
+        if notes.strip():
+            box.setDetailedText(notes)
+        b_now = box.addButton(_T("⬆ Оновити зараз") if one_click else (_T("Завантажити") if url else _T("Відкрити реліз")),
+                              QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(_T("Пізніше"), QMessageBox.ButtonRole.RejectRole)
+        b_skip = box.addButton(_T("Пропустити цю версію"), QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(b_now)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is b_now:
+            if one_click:
+                self._self_update(version, rel)
+            else:
+                QDesktopServices.openUrl(QUrl(url or page))
+        elif clicked is b_skip:
+            settings.put(skipped_version=version)
 
     def open_palette(self):
         from shell.command_palette import build_entries
@@ -520,6 +565,11 @@ class ShellWindow(QMainWindow):
         except Exception:
             pass
         self.notifier.shutdown()
+        try:
+            from core import hints
+            hints.hub().suggest.disconnect(self._reference_hint)
+        except (TypeError, RuntimeError):
+            pass
         cmd = getattr(self, "_pending_restart", None)
         if cmd:
             try:

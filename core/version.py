@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 REPO = "khlivniukoleksandr/Embedded_tools"
 APP_ID = "io.github.khlivniukoleksandr.devtoolkit"
 BUILD_INFO_NAME = "build_info.json"

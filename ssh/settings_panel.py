@@ -228,7 +228,7 @@ class SettingsPanel(QWidget):
         g5.addWidget(SubtitleLabel(_T("📦 Програма")), 0, 0, 1, 3)
         from core.version import version_label
         g5.addWidget(BodyLabel(_TF('Версія {0}', version_label())), 1, 0)
-        self.chk_updates = QCheckBox(_T("Перевіряти оновлення раз на добу (запит до GitHub Releases, без ваших даних)"))
+        self.chk_updates = QCheckBox(_T("Перевіряти оновлення при запуску (запит до GitHub Releases, без ваших даних)"))
         self.chk_updates.toggled.connect(lambda on: settings.update(check_updates=on))
         g5.addWidget(self.chk_updates, 2, 0, 1, 3)
         self.chk_nightly = QCheckBox(_T("Пропонувати nightly-збірки (найсвіжіший код з main, можуть бути нестабільні)"))

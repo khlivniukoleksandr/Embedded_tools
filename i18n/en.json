@@ -2262,7 +2262,6 @@
  "Перевірка оперативної пам'яті": "Check memory",
  "Перевірка інтернету": "Internet check",
  "Перевірте дані": "Check the data",
- "Перевіряти оновлення раз на добу (запит до GitHub Releases, без ваших даних)": "Check for updates once a day (a request to GitHub Releases, none of your data is sent)",
  "Перегляд IP-адрес": "Show IP addresses",
  "Перегрів": "Overheating",
  "Передавач (TX-модуль)": "Transmitter (TX module)",
@@ -5336,5 +5335,9 @@
  "DRV8825 — до ~1,5 А без обдуву, 2,2 А максимум": "DRV8825 — up to ~1.5 A without airflow, 2.2 A max",
  "📖 Відкрити": "📖 Open",
  "Схоже на відому проблему": "Looks like a known problem",
- "Підказувати статтю чи майстер довідника, коли в лозі типова помилка (наприклад, «Failed to connect» від esptool)": "Suggest a reference article or wizard when a log shows a typical error (e.g. «Failed to connect» from esptool)"
+ "Підказувати статтю чи майстер довідника, коли в лозі типова помилка (наприклад, «Failed to connect» від esptool)": "Suggest a reference article or wizard when a log shows a typical error (e.g. «Failed to connect» from esptool)",
+ "Вийшла нова стабільна версія {0}.": "A new stable version {0} is available.",
+ "У вас {0}. Оновити зараз?": "You have {0}. Update now?",
+ "Пропустити цю версію": "Skip this version",
+ "Перевіряти оновлення при запуску (запит до GitHub Releases, без ваших даних)": "Check for updates on startup (a request to GitHub Releases, none of your data is sent)"
 }

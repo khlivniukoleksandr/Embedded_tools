@@ -98,3 +98,27 @@ def test_log_error_suggests_reference_wizard(qapp):
     assert w.stack.currentWidget() is w._holders["reference"]
     assert w.reference._cur_loc == "ts:flash/chip,esp_port,esp_err,esp_boot"
     w.close()
+
+
+def test_stable_update_offered_on_start(qapp, monkeypatch):
+    """Новий стабільний реліз → діалог «Оновити зараз / Пізніше / Пропустити цю версію»; nightly — лише плашка."""
+    from PyQt6.QtWidgets import QMessageBox
+    from core.app_settings import settings
+    from shell.window import ShellWindow
+    shown = []
+
+    def fake_exec(box):
+        shown.append(box.text())
+        skip = next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.ButtonRole.DestructiveRole)
+        skip.click()
+        return 0
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    w = ShellWindow()
+    w._on_update("9.9.9", "https://x/rel", "", "", "notes", manual=False)
+    assert len(shown) == 1 and "9.9.9" in shown[0]
+    assert settings.get("skipped_version") == "9.9.9"
+    w._on_update("9.9.9", "https://x/rel", "", "", "notes", manual=False)      # пропущену не пропонуємо
+    w._on_update("nightly abc1234", "https://x/n", "", "", "", manual=False)
+    assert len(shown) == 1
+    settings.put(skipped_version="")
+    w.close()

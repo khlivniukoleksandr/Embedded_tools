@@ -148,3 +148,9 @@ def test_final_command():
     if not sys.platform.startswith("win"):
         c = su.final_command("restart", ["/x/app", "--a"], pid=123)
         assert c[:2] == ["/bin/sh", "-c"] and c[3] == "123" and c[4:] == ["/x/app", "--a"]
+
+
+def test_install_kind_keeps_given_path_on_windows_host(monkeypatch):
+    """Переданий шлях не проганяється через realpath (на Windows «/opt/…» ставав «D:\\opt\\…» → 'onedir')."""
+    monkeypatch.setattr(su.os.path, "realpath", lambda p: "D:\\" + p.strip("/").replace("/", "\\"))
+    assert su.install_kind({}, True, "/opt/dev-toolkit/dev-toolkit", "/opt/dev-toolkit/_internal", "linux") == "deb"

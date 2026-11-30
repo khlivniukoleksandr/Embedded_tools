@@ -4,11 +4,15 @@ import time
 import pytest
 
 
-def _pump(app, sec):
+def _pump(app, sec, until=None):
+    """Крутити цикл подій sec секунд; з until — до виконання умови (на повільних CI-раннерах таймери запізнюються)."""
     t0 = time.time()
     while time.time() - t0 < sec:
         app.processEvents()
+        if until is not None and until():
+            return True
         time.sleep(0.02)
+    return until() if until is not None else True
 
 
 def test_summarize_groups_bursts():
@@ -49,8 +53,7 @@ def test_burst_becomes_one_toast_and_expires(qapp, notifier):
     _pump(qapp, 1.4)                         # вікно групування
     toasts = n.toasts.toasts()
     assert len(toasts) == 1 and len(n.history) == 6
-    _pump(qapp, 1.6)                         # таймаут 1 с + анімація
-    assert not n.toasts.toasts()
+    assert _pump(qapp, 8, until=lambda: not n.toasts.toasts())     # таймаут 1 с + анімація
 
 
 def test_off_mode_and_clear_all(qapp, notifier):

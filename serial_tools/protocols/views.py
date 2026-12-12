@@ -700,6 +700,9 @@ class GenericView(_View):
         self.lbl = QLabel("")
         self.lbl.setStyleSheet("color: gray;")
         bar.addWidget(self.lbl, 1)
+        self.cmd_row = QHBoxLayout()
+        self.cmd_row.setSpacing(6)
+        bar.addLayout(self.cmd_row)
         b = PushButton(_T("📌 Плитки…"))
         b.setToolTip(_T("Обрати, які значення показувати великими плитками вгорі"))
         b.clicked.connect(self._choose_tiles)
@@ -714,8 +717,11 @@ class GenericView(_View):
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for c in range(2, 7):
+            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         card.body.addWidget(self.table, 1)
         lay.addWidget(card, 1)
         self.pinned = None
@@ -726,16 +732,36 @@ class GenericView(_View):
         self.tiles.clear()
         self.pinned = None
         self.table.setRowCount(0)
+        while self.cmd_row.count():
+            it = self.cmd_row.takeAt(0)
+            w = it.widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        for title, data in getattr(dec, "commands", None) or []:
+            b = PushButton(title)
+            b.setToolTip(_T("Надіслати в порт: ") + ("" if callable(data) else data.hex(" ").upper()[:120]))
+            b.clicked.connect(lambda _=False, d=data, t=title: self.send.emit(d() if callable(d) else d, t))
+            self.cmd_row.addWidget(b)
         super().set_decoder(dec)
 
     def _keys(self):
         return list((self.dec.state.get("values") or {}).keys()) if self.dec else []
 
+    @staticmethod
+    def _default_tiles(vals):
+        """Спершу числові поля (їх цікаво бачити великими), потім короткі текстові."""
+        num = [k for k, d in vals.items() if isinstance(d["v"], (int, float)) and not isinstance(d["v"], bool)]
+        txt = [k for k, d in vals.items() if k not in num and len(str(d["v"])) <= 24]
+        return (num + txt)[:6]
+
     def _choose_tiles(self):
         keys = self._keys()
         if not keys:
             return
-        cur = ", ".join(self.pinned if self.pinned is not None else keys[:6])
+        vals = self.dec.state.get("values") or {}
+        cur = ", ".join(self.pinned if self.pinned is not None else self._default_tiles(vals))
         txt, ok = QInputDialog.getText(self, _T("Плитки"), _T("Поля через кому (доступні: ") + ", ".join(keys[:40]) + "):", text=cur)
         if ok:
             self.pinned = [k.strip() for k in txt.split(",") if k.strip() in keys][:12]
@@ -752,7 +778,7 @@ class GenericView(_View):
             return
         vals = self.dec.state.get("values") or {}
         keys = list(vals.keys())
-        pinned = self.pinned if self.pinned is not None else keys[:6]
+        pinned = self.pinned if self.pinned is not None else self._default_tiles(vals)
         if list(self.tiles) != pinned:
             from .widgets import Tile
             for t in self.tiles.values():

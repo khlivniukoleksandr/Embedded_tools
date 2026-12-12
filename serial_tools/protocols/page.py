@@ -95,6 +95,9 @@ class ProtocolPage(QWidget):
                        "• SmartPort — телеметрія FrSky: напруга, банки, RSSI, GPS\n"
                        "• Modbus RTU — аналізатор шини RS-485: транзакції й карта регістрів\n"
                        "• CAN (SLCAN) — кадри шини через CANable/USBtin: ID, частоти, зміни байтів\n"
+                       "• rosserial, Dynamixel 2.0 — роботи: теми ROS на Arduino/STM32, сервоприводи ROBOTIS\n"
+                       "• Modbus ASCII, AT-команди (модеми), JSON Lines, MIDI\n"
+                       "• Датчики: лідари TFmini / TF-Luna, пил PMS5003; RTCM 3 — поправки RTK GNSS\n"
                        "• 🛠 Власні — опишіть формат свого пакета, і він розбиратиметься так само\n\n"
                        "Термінал і графік продовжують працювати паралельно."))
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -233,7 +236,7 @@ class ProtocolPage(QWidget):
         settings.put(serial_protocol=key)
         p = dec.port
         self.btn_port.setEnabled(bool(p))
-        self.btn_port.setText(_TF('⚙ Порт: {0} {1}{2}', p['baud'], PARITY_NAME.get(p['parity'], '8N'), p['stop']) if p else _T("⚙ Порт"))
+        self.btn_port.setText(_TF('⚙ Порт: {0} {1}{2}', p['baud'], f"{p.get('bits', 8)}{p['parity']}", p['stop']) if p else _T("⚙ Порт"))
         self.hint.setText("ℹ️ " + dec.hint)
         self.chk_poll.setVisible(hasattr(dec, "poll"))
         if self.chk_poll.isChecked() and hasattr(dec, "poll"):

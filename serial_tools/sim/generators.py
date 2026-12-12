@@ -928,5 +928,7 @@ def _lim(code):
 
 GENERATORS = [KvGen, LogGen, NmeaGen, CrsfGen, MavlinkGen, MspGen, SbusGen, IbusGen, SportGen, ModbusGen, SlcanGen,
               CustomGen, RawGen]
+from .extra_gens import EXTRA_GENS  # noqa: E402  (після Gen/P/ev — extra_gens їх імпортує)
+GENERATORS[-2:-2] = EXTRA_GENS
 BY_KEY = {g.key: g for g in GENERATORS}
 _ = crc8_dvb_s2

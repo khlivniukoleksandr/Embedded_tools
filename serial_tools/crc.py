@@ -43,6 +43,7 @@ CATALOG = [
     CrcSpec("CRC-16/BUYPASS (UMTS)", 16, 0x8005, 0x0000, False, False, 0x0000, 0xFEE8, ""),
     CrcSpec("CRC-24/OPENPGP", 24, 0x864CFB, 0xB704CE, False, False, 0x000000, 0x21CF02, ""),
     CrcSpec("CRC-24/BLE", 24, 0x00065B, 0x555555, True, True, 0x000000, 0xC25A56, ""),
+    CrcSpec("CRC-24/LTE-A (CRC-24Q)", 24, 0x864CFB, 0x000000, False, False, 0x000000, 0xCDE703, "RTCM3, Qualcomm"),
     CrcSpec("CRC-32 (ISO-HDLC, zlib)", 32, 0x04C11DB7, 0xFFFFFFFF, True, True, 0xFFFFFFFF, 0xCBF43926, "Ethernet, ZIP, PNG"),
     CrcSpec("CRC-32/MPEG-2 (STM32 HW CRC)", 32, 0x04C11DB7, 0xFFFFFFFF, False, False, 0x00000000, 0x0376E6E7,
             _T("Апаратний CRC-блок STM32 за замовчуванням (по байтах)")),

@@ -406,7 +406,7 @@ STATE_FILE = "reference_state.json"
 
 
 def load_state():
-    """Обране, нещодавно відкриті статті, масштаб шрифту."""
+    """Обране, нещодавно відкриті статті, масштаб шрифту, вигляд панелей і дерева."""
     try:
         with open(data_file(STATE_FILE), encoding="utf-8") as f:
             d = json.load(f)
@@ -414,9 +414,15 @@ def load_state():
         d = {}
     if not isinstance(d, dict):
         d = {}
-    return {"favorites": [x for x in d.get("favorites", []) if isinstance(x, str)],
-            "recent": [x for x in d.get("recent", []) if isinstance(x, str)][:8],
-            "zoom": d.get("zoom", 1) if isinstance(d.get("zoom", 1), int) else 1}
+    st = {"favorites": [x for x in d.get("favorites", []) if isinstance(x, str)],
+          "recent": [x for x in d.get("recent", []) if isinstance(x, str)][:8],
+          "zoom": d.get("zoom", 1) if isinstance(d.get("zoom", 1), int) else 1}
+    for key in ("calc_panel", "outline"):            # панелі праворуч від статті: показані чи сховані
+        if isinstance(d.get(key), bool):
+            st[key] = d[key]
+    if isinstance(d.get("open_cats"), list):          # розгорнуті категорії в дереві статей
+        st["open_cats"] = [x for x in d["open_cats"] if isinstance(x, str)]
+    return st
 
 
 def save_state(state):

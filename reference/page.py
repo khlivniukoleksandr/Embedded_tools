@@ -5,9 +5,9 @@ import time
 
 from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QTextCharFormat, QTextCursor, QTextDocument
-from PyQt6.QtWidgets import (QFileDialog, QFormLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                             QPlainTextEdit, QScrollArea, QSplitter, QStackedWidget, QTabWidget, QTextBrowser,
-                             QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QListWidget,
+                             QListWidgetItem, QPlainTextEdit, QProgressBar, QScrollArea, QSplitter, QStackedWidget,
+                             QTabWidget, QTextBrowser, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, FluentIcon as FIF, LineEdit, PrimaryPushButton,
                             PushButton, SearchLineEdit, TransparentToolButton)
 
@@ -21,7 +21,44 @@ from .highlight import CodeHighlighter
 
 ROLE = Qt.ItemDataRole.UserRole
 HOME = "__home__"
-READ_WIDTH = 880        # ширина колонки тексту статті, px
+READ_WIDTH = 860        # ширина колонки тексту статті, px
+OUTLINE_MIN = 3         # панель «На цій сторінці» — для статей із щонайменше стількома розділами
+
+
+def _rgba(color, alpha):
+    c = QColor(color)
+    return f"rgba({c.red()},{c.green()},{c.blue()},{alpha})"
+
+
+def _pane_qss(t):
+    """Картка-«аркуш», на якій лежить стаття з панеллю інструментів."""
+    return (f"QFrame#refPane {{ background: {t['page']}; border: 1px solid {t['border']}; border-radius: 10px; }}"
+            f"QFrame#refBar {{ background: transparent; border: none; border-bottom: 1px solid {t['border']};"
+            f" border-radius: 0px; }}"
+            f"QLabel#refCrumb {{ color: {t['muted']}; background: transparent; border: none; }}"
+            f"QLabel#refSide {{ color: {t['muted']}; background: transparent; border: none; font-weight: 600;"
+            f" font-size: 11px; letter-spacing: 1px; padding: 4px 8px 2px 8px; }}"
+            f"QProgressBar#refProgress {{ background: transparent; border: none; min-height: 2px; max-height: 2px;"
+            f" border-radius: 0px; }}"
+            f"QProgressBar#refProgress::chunk {{ background: {t['accent']}; border-radius: 0px; }}")
+
+
+def _side_qss(t):
+    """Списки ліворуч (статті, шпаргалки, нотатки) і зміст праворуч — без рамок, з м'яким виділенням."""
+    sel = _rgba(t["accent"], 0.22)
+    hover = _rgba(t["text"], 0.06)
+    return (f"QTreeWidget, QListWidget {{ background: transparent; border: none; outline: 0; color: {t['text']};"
+            f" show-decoration-selected: 0; }}"
+            f"QTreeWidget::item, QListWidget::item {{ padding: 4px 6px; border: none; border-radius: 6px;"
+            f" margin: 1px 0px; }}"
+            f"QTreeWidget::item:hover, QListWidget::item:hover {{ background: {hover}; }}"
+            f"QTreeWidget::item:selected, QListWidget::item:selected {{ background: {sel}; color: {t['heading']}; }}"
+            f"QTreeWidget::branch {{ background: transparent; }}")
+
+
+def _side_pane_qss(t):
+    return (f"QFrame#refSidePane {{ background: {_rgba(t['text'], 0.025)}; border: 1px solid {t['border']};"
+            f" border-radius: 10px; }}")
 
 
 def _strip_comments(code):
@@ -47,8 +84,8 @@ class ArticleView(QTextBrowser):
         return super().loadResource(typ, url)
 
     def apply_theme(self, t):
-        self.setStyleSheet(f"QTextBrowser {{ background: {t['desk']}; color: {t['text']}; border: none; }}")
-        self.viewport().setStyleSheet(f"background: {t['page']}; color: {t['text']};")
+        self.setStyleSheet(f"QTextBrowser {{ background: transparent; color: {t['text']}; border: none; }}")
+        self.viewport().setStyleSheet(f"background: {t['page']}; color: {t['text']}; border-radius: 10px;")
 
     def resizeEvent(self, e):
         m = max(0, (self.width() - READ_WIDTH) // 2)
@@ -98,6 +135,7 @@ class ReferencePage(QWidget):
         self._cur_snippet = None
         self._cur_note = None
         self._ph_edits = {}
+        self._shown_articles = self.articles
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
@@ -121,6 +159,10 @@ class ReferencePage(QWidget):
         self.tabs.addTab(self._build_pinouts(), _T("📌 Розпіновки"))
         self.tabs.currentChanged.connect(lambda i: i == 3 and self.pin_view.set_dark(is_dark()))
         root.addWidget(self.tabs, 1)
+        self._style_sig = (is_dark(), settings.get("accent"))
+        self._restyle()
+        # метод, а не lambda: PyQt від'єднає його разом зі сторінкою
+        settings.changed.connect(self._on_settings_changed)
         self.apply_search()
         self._select_first(self.tree_s)
         self.show_home()
@@ -128,22 +170,58 @@ class ReferencePage(QWidget):
     # ================================================================ статті
     def _build_articles(self):
         w = QSplitter()
-        left = QWidget()
+        w.setChildrenCollapsible(False)
+        left = QFrame()
+        left.setObjectName("refSidePane")
+        self._side_panes = [left]
         ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setContentsMargins(6, 6, 2, 6)
+        ll.setSpacing(2)
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        self.side_title = QLabel(_T("СТАТТІ"))
+        self.side_title.setObjectName("refSide")
+        head.addWidget(self.side_title, 1)
+        b_exp = TransparentToolButton(FIF.DOWN)
+        b_exp.setToolTip(_T("Розгорнути всі категорії"))
+        b_exp.setFixedSize(26, 26)
+        b_exp.clicked.connect(lambda: self._expand_all(True))
+        head.addWidget(b_exp)
+        b_col = TransparentToolButton(FIF.UP)
+        b_col.setToolTip(_T("Згорнути всі категорії"))
+        b_col.setFixedSize(26, 26)
+        b_col.clicked.connect(lambda: self._expand_all(False))
+        head.addWidget(b_col)
+        ll.addLayout(head)
         self.tree_a = QTreeWidget()
         self.tree_a.setHeaderHidden(True)
-        self.tree_a.setMinimumWidth(240)
-        self.tree_a.setIndentation(14)
+        self.tree_a.setColumnCount(2)
+        self.tree_a.header().setStretchLastSection(False)
+        self.tree_a.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.tree_a.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree_a.setMinimumWidth(250)
+        self.tree_a.setIndentation(12)
+        self.tree_a.setAnimated(True)
+        self.tree_a.setUniformRowHeights(True)
+        self.tree_a.setSelectionBehavior(QTreeWidget.SelectionBehavior.SelectItems)
         self.tree_a.currentItemChanged.connect(lambda cur, _p: self._show_article(cur))
+        self.tree_a.itemClicked.connect(self._tree_clicked)
+        self.tree_a.itemExpanded.connect(lambda it: self._remember_expanded(it, True))
+        self.tree_a.itemCollapsed.connect(lambda it: self._remember_expanded(it, False))
         ll.addWidget(self.tree_a, 1)
         w.addWidget(left)
 
-        right = QWidget()
+        right = QFrame()
+        right.setObjectName("refPane")
+        self._pane = right
         rl = QVBoxLayout(right)
-        rl.setContentsMargins(6, 0, 0, 0)
-        rl.setSpacing(4)
-        bar = QHBoxLayout()
+        rl.setContentsMargins(1, 1, 1, 1)
+        rl.setSpacing(0)
+        barw = QFrame()
+        barw.setObjectName("refBar")
+        bar = QHBoxLayout(barw)
+        bar.setContentsMargins(8, 4, 8, 4)
+        bar.setSpacing(2)
         self.b_home = TransparentToolButton(FIF.HOME)
         self.b_home.setToolTip(_T("Огляд усіх статей"))
         self.b_home.clicked.connect(self.show_home)
@@ -152,14 +230,22 @@ class ReferencePage(QWidget):
         self.b_back.setToolTip(_T("Назад"))
         self.b_back.clicked.connect(self._go_back)
         bar.addWidget(self.b_back)
+        bar.addSpacing(6)
         self.crumb = QLabel("")
-        self.crumb.setStyleSheet("color:#7d8590;")
+        self.crumb.setObjectName("refCrumb")
         bar.addWidget(self.crumb, 1)
         self.b_edit = TransparentToolButton(FIF.EDIT)
         self.b_edit.setToolTip(_T("Редагувати свою статтю"))
         self.b_edit.clicked.connect(self._edit_own)
         self.b_edit.hide()
         bar.addWidget(self.b_edit)
+        self.b_outline = TransparentToolButton(FIF.MENU)
+        self.b_outline.setCheckable(True)
+        self.b_outline.setChecked(self.state.get("outline", True))
+        self.b_outline.setToolTip(_T("Показати / сховати зміст «На цій сторінці»"))
+        self.b_outline.clicked.connect(self._toggle_outline)
+        self.b_outline.hide()
+        bar.addWidget(self.b_outline)
         self.b_calc = TransparentToolButton(FIF.DEVELOPER_TOOLS)
         self.b_calc.setCheckable(True)
         self.b_calc.setChecked(self.state.get("calc_panel", True))
@@ -184,15 +270,40 @@ class ReferencePage(QWidget):
         self.b_pdf.setToolTip(_T("Зберегти статтю в PDF"))
         self.b_pdf.clicked.connect(self._export_pdf)
         bar.addWidget(self.b_pdf)
-        rl.addLayout(bar)
+        rl.addWidget(barw)
+        self.progress = QProgressBar()
+        self.progress.setObjectName("refProgress")
+        self.progress.setTextVisible(False)
+        self.progress.setRange(0, 1000)
+        self.progress.setFixedHeight(2)
+        rl.addWidget(self.progress)
         self.view_a = ArticleView()
         self.view_a.setOpenLinks(False)
+        self.view_a.setFrameShape(QFrame.Shape.NoFrame)
         self.view_a.anchorClicked.connect(self._on_link)
         self.view_a.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view_a.customContextMenuRequested.connect(self._article_menu)
+        self.view_a.verticalScrollBar().valueChanged.connect(self._on_scroll)
+        self.view_a.verticalScrollBar().rangeChanged.connect(lambda *_: self._on_scroll())
         body = QSplitter()
         body.setChildrenCollapsible(False)
         body.addWidget(self.view_a)
+        self.outline_box = QWidget()
+        ol = QVBoxLayout(self.outline_box)
+        ol.setContentsMargins(4, 10, 6, 6)
+        ol.setSpacing(2)
+        cap = QLabel(_T("НА ЦІЙ СТОРІНЦІ"))
+        cap.setObjectName("refSide")
+        ol.addWidget(cap)
+        self.outline = QListWidget()
+        self.outline.setWordWrap(True)
+        self.outline.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.outline.itemClicked.connect(self._outline_clicked)
+        ol.addWidget(self.outline, 1)
+        self.outline_box.setMinimumWidth(190)
+        self.outline_box.setMaximumWidth(260)
+        self.outline_box.hide()
+        body.addWidget(self.outline_box)
         self.calc_panel = CalcPanel()
         self.calc_panel.hide()
         body.addWidget(self.calc_panel)
@@ -200,50 +311,180 @@ class ReferencePage(QWidget):
         rl.addWidget(body, 1)
         w.addWidget(right)
         w.setStretchFactor(1, 1)
-        w.setSizes([270, 820])
+        w.setSizes([280, 1000])
         self._article_codes = []
         self._cur_article = None
         self._cur_loc = None
         self._history = []
+        self._anchors = None
+        self._filling = False
         return w
+
+    # ---------------------------------------------------------------- оформлення
+    def _restyle(self):
+        """Стилі панелей під поточну тему й акцент; перемалювати відкрите (тема могла змінитися)."""
+        t = self._theme()
+        self._pane.setStyleSheet(_pane_qss(t))
+        for p in self._side_panes:
+            p.setStyleSheet(_side_pane_qss(t) + _pane_qss(t))
+        side = _side_qss(t)
+        for v in (self.tree_a, self.tree_s, self.list_n, self.outline):
+            v.setStyleSheet(side)
+
+    def _on_settings_changed(self):
+        sig = (is_dark(), settings.get("accent"))
+        if sig == getattr(self, "_style_sig", None):
+            return
+        self._style_sig = sig
+        self._restyle()
+        self._fill_articles(self._shown_articles)
+        self._rerender()
+        if self.b_preview.isChecked():
+            self._toggle_preview(True)
+
+    # ---------------------------------------------------------------- дерево
+    def _tree_clicked(self, item, _col):
+        """Клік по рядку категорії згортає / розгортає її."""
+        if item.data(0, ROLE) is None and item.childCount():
+            item.setExpanded(not item.isExpanded())
+
+    def _remember_expanded(self, item, on):
+        if self._filling or self._query or item.data(0, ROLE) is not None:
+            return
+        key = item.data(0, Qt.ItemDataRole.UserRole + 1)
+        if not key:
+            return
+        opened = self.state.setdefault("open_cats", [])
+        if on and key not in opened:
+            opened.append(key)
+        elif not on and key in opened:
+            opened.remove(key)
+        self._save_state()
+
+    def _expand_all(self, on):
+        for i in range(self.tree_a.topLevelItemCount()):
+            it = self.tree_a.topLevelItem(i)
+            if it.childCount():
+                it.setExpanded(on)
+
+    # ---------------------------------------------------------------- зміст і прогрес читання
+    def _toggle_outline(self):
+        self.state["outline"] = self.b_outline.isChecked()
+        self._save_state()
+        self._rerender()
+
+    def _outline_on(self, article):
+        return self.b_outline.isChecked() and len(render.toc(article.body)) >= OUTLINE_MIN
+
+    def _fill_outline(self, article):
+        self.outline.clear()
+        heads = render.toc(article.body) if article else []
+        show = bool(article) and len(heads) >= OUTLINE_MIN
+        self.b_outline.setVisible(show)
+        for n, title in heads:
+            it = QListWidgetItem(title)
+            it.setData(ROLE, f"s{n}")
+            it.setToolTip(title)
+            self.outline.addItem(it)
+        self.outline_box.setVisible(show and self.b_outline.isChecked())
+
+    def _outline_clicked(self, item):
+        self.view_a.scrollToAnchor(item.data(ROLE))
+
+    def _anchor_positions(self):
+        """[(y, «sN»)] — де в документі починаються розділи (для підсвітки поточного в змісті)."""
+        if self._anchors is None:
+            doc = self.view_a.document()
+            lay = doc.documentLayout()
+            out = []
+            b = doc.begin()
+            while b.isValid():
+                # порожній <a name> Qt зберігає у форматі блоку заголовка, а не у фрагментах тексту
+                names = list(b.charFormat().anchorNames())
+                it = b.begin()
+                while not it.atEnd():
+                    names += it.fragment().charFormat().anchorNames()
+                    it += 1
+                for name in names:
+                    if name[:1] == "s" and name[1:].isdigit():
+                        out.append((lay.blockBoundingRect(b).top(), name))
+                b = b.next()
+            self._anchors = out
+        return self._anchors
+
+    def _on_scroll(self, *_):
+        bar = self.view_a.verticalScrollBar()
+        self.progress.setValue(int(1000 * bar.value() / bar.maximum()) if bar.maximum() > 0 else 0)
+        if not self.outline_box.isVisible() or not self.outline.count():
+            return
+        y = bar.value() + 40
+        cur = None
+        for top, name in self._anchor_positions():
+            if top <= y:
+                cur = name
+        if bar.maximum() > 0 and bar.value() >= bar.maximum() - 2:
+            cur = self.outline.item(self.outline.count() - 1).data(ROLE)   # дочитали до кінця — останній розділ
+        for i in range(self.outline.count()):
+            it = self.outline.item(i)
+            if it.data(ROLE) == cur:
+                if self.outline.currentItem() is not it:
+                    self.outline.blockSignals(True)
+                    self.outline.setCurrentItem(it)
+                    self.outline.blockSignals(False)
+                return
+        self.outline.clearSelection()
 
     def _theme(self):
         return render.theme(is_dark(), settings.get("accent") or "#3b82f6")
 
     def _fill_articles(self, items):
+        self._shown_articles = items
+        self._filling = True
         self.tree_a.blockSignals(True)
         cur_id = self._cur_id(self.tree_a)
         self.tree_a.clear()
+        muted = QColor(self._theme()["muted"])
+        opened = set(self.state.get("open_cats", []))
         if not self._query:
-            home = QTreeWidgetItem(self.tree_a, ["🏠 " + _T("Огляд")])
+            home = QTreeWidgetItem(self.tree_a, ["🏠  " + _T("Огляд")])
             home.setData(0, ROLE, HOME)
             favs = [a for a in self.articles if a.id in self.state["favorites"]]
             if favs:
-                parent = self._group(self.tree_a, "★ " + _T("Обране"))
+                parent = self._group(self.tree_a, "★  " + _T("Обране"), len(favs), muted, "__fav__")
                 for a in favs:
                     it = QTreeWidgetItem(parent, [render.short_title(a)])
                     it.setData(0, ROLE, a.id)
                     it.setToolTip(0, a.title)
         cats = {}
         for a in items:
-            parent = cats.get(a.category)
-            if parent is None:
-                parent = cats[a.category] = self._group(
-                    self.tree_a, f"{render.category_icon(a.category)}  {a.category or _T('Інше')}")
-            it = QTreeWidgetItem(parent, [("✍ " if a.own else "") + render.short_title(a)])
-            it.setData(0, ROLE, a.id)
-            it.setToolTip(0, a.title + ("\n" + a.summary if a.summary else ""))
-        self.tree_a.expandAll()
+            cats.setdefault(a.category, []).append(a)
+        for cat, arts in cats.items():
+            parent = self._group(self.tree_a, f"{render.category_icon(cat)}  {cat or _T('Інше')}", len(arts),
+                                 muted, cat)
+            for a in arts:
+                it = QTreeWidgetItem(parent, [("✍ " if a.own else "") + render.short_title(a)])
+                it.setData(0, ROLE, a.id)
+                it.setToolTip(0, a.title + ("\n" + a.summary if a.summary else ""))
+        for i in range(self.tree_a.topLevelItemCount()):
+            top = self.tree_a.topLevelItem(i)
+            key = top.data(0, Qt.ItemDataRole.UserRole + 1)
+            # під час пошуку видно всі знайдені; інакше — лише розгорнуті користувачем (і обране)
+            top.setExpanded(bool(self._query) or key == "__fav__" or key in opened)
         self.tree_a.blockSignals(False)
         self._reselect(self.tree_a, cur_id)
+        self._filling = False
 
     @staticmethod
-    def _group(tree, label):
-        parent = QTreeWidgetItem(tree, [label])
+    def _group(tree, label, count=None, muted=None, key=None):
+        parent = QTreeWidgetItem(tree, [label, str(count) if count is not None else ""])
         parent.setFlags(parent.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+        parent.setData(0, Qt.ItemDataRole.UserRole + 1, key)
         f = parent.font(0)
         f.setBold(True)
         parent.setFont(0, f)
+        if muted is not None:
+            parent.setForeground(1, muted)
+            parent.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return parent
 
     def _article_font(self):
@@ -267,9 +508,11 @@ class ReferencePage(QWidget):
         nxt = order[idx + 1] if idx + 1 < len(order) else None
         fav = a.id in self.state["favorites"]
         html_, self._article_codes = render.render_article(
-            a, self._theme(), mono_font().family(), render.related_articles(a, self.articles), prev, nxt, fav)
+            a, self._theme(), mono_font().family(), render.related_articles(a, self.articles), prev, nxt, fav,
+            with_toc=not self._outline_on(a))
+        self._fill_outline(a)
         self._set_html(html_)
-        self.crumb.setText(f"{render.category_icon(a.category)} {a.category}  ›  {a.title}")
+        self.crumb.setText(f"{render.category_icon(a.category)}  {a.category}   ›   {a.title}")
         self.b_fav.setEnabled(True)
         self.b_fav.setChecked(fav)
         self.b_fav.setIcon(FIF.HEART if not fav else FIF.HEART.colored(QColor("#f43f5e"), QColor("#f43f5e")))
@@ -288,8 +531,10 @@ class ReferencePage(QWidget):
         self.view_a.apply_theme(self._theme())
         doc = self.view_a.document()
         doc.setDefaultFont(self._article_font())
-        doc.setDocumentMargin(18)
+        doc.setDocumentMargin(22)
         self.view_a.setHtml(html_)
+        self._anchors = None          # setHtml сам смикає прокрутку, поки документ ще порожній — кеш скинути
+        self._on_scroll()
 
     def _go_to(self, loc, remember=True):
         """Запам'ятати поточне місце (стаття, огляд, крок майстра) для «Назад»."""
@@ -315,6 +560,7 @@ class ReferencePage(QWidget):
         for b in (self.b_fav, self.b_pdf):
             b.setEnabled(False)
         self.b_edit.hide()
+        self._fill_outline(None)
 
     def _home_extra(self, t):
         a = f'style="color:{t["accent"]}; text-decoration:none;"'
@@ -478,7 +724,7 @@ class ReferencePage(QWidget):
         if not path:
             return
         # для друку — світла тема незалежно від інтерфейсу
-        html_, _c = render.render_article(a, render.theme(False), mono_font().family(), actions=False)
+        html_, _c = render.render_article(a, render.theme(False), mono_font().family(), actions=False, with_toc=True)
         doc = QTextDocument()
         doc.setDefaultFont(self.font())
         for bid in render.directives(a.body, "pinout"):
@@ -510,11 +756,15 @@ class ReferencePage(QWidget):
     # ================================================================ шпаргалки
     def _build_snippets(self):
         w = QSplitter()
-        left = QWidget()
+        w.setChildrenCollapsible(False)
+        left = QFrame()
+        left.setObjectName("refSidePane")
+        self._side_panes.append(left)
         ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setContentsMargins(6, 6, 6, 6)
         self.tree_s = QTreeWidget()
         self.tree_s.setHeaderHidden(True)
+        self.tree_s.setIndentation(12)
         self.tree_s.setMinimumWidth(230)
         self.tree_s.currentItemChanged.connect(lambda cur, _p: self._show_snippet(cur))
         ll.addWidget(self.tree_s, 1)
@@ -768,9 +1018,12 @@ class ReferencePage(QWidget):
     # ================================================================ нотатки
     def _build_notes(self):
         w = QSplitter()
-        left = QWidget()
+        w.setChildrenCollapsible(False)
+        left = QFrame()
+        left.setObjectName("refSidePane")
+        self._side_panes.append(left)
         ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setContentsMargins(6, 6, 6, 6)
         self.list_n = QListWidget()
         self.list_n.setMinimumWidth(230)
         self.list_n.currentItemChanged.connect(lambda cur, _p: self._show_note(cur))
@@ -1103,7 +1356,12 @@ class ReferencePage(QWidget):
     def _reselect(self, tree, item_id):
         for it in self._walk(tree):
             if it.data(0, ROLE) == item_id:
+                if it.parent() is not None and not it.parent().isExpanded():
+                    it.parent().setExpanded(True)        # стаття в згорнутій категорії — показати її
+                    if tree is self.tree_a:
+                        self._remember_expanded(it.parent(), True)   # сигнали дерева тут бувають заблоковані
                 tree.setCurrentItem(it)
+                tree.scrollToItem(it)
                 return True
         return False
 

@@ -36,6 +36,7 @@ CATEGORY_ICONS = {
     "Датчики": "🌡", "Sensors": "🌡",
     "Embedded Linux": "🐧",
     "ROS 2": "🐢",
+    "Дрони": "🚁", "Drones": "🚁",
     "Мої статті": "✍", "My articles": "✍",
 }
 
@@ -57,16 +58,18 @@ def short_title(article):
 
 def theme(dark, accent="#3b82f6"):
     if dark:
-        return {"dark": True, "accent": accent, "page": "#1d2025", "desk": "#16181c", "text": "#e6e6e6", "muted": "#9aa4b2", "heading": "#ffffff",
-                "border": "#3a404a", "code_bg": "#1e2228", "code_head": "#2a2f37", "inline_bg": "#2d333b",
-                "inline_fg": "#f0b37e", "th_bg": "#2c323b", "zebra": "#252a31", "card": "#252a31",
-                "chip_bg": "#2d333b", "toc_bg": "#22262c",
+        return {"dark": True, "accent": accent, "page": "#1f1f22", "desk": "#1f1f22", "text": "#e4e4e7",
+                "muted": "#a1a1aa", "heading": "#fafafa",
+                "border": "#34343a", "code_bg": "#17171a", "code_head": "#26262b", "inline_bg": "#2c2c32",
+                "inline_fg": "#f5b97a", "th_bg": "#2a2a30", "zebra": "#242428", "card": "#27272c",
+                "chip_bg": "#2c2c32", "toc_bg": "#25252a",
                 "ok": "#4ade80", "info": "#60a5fa", "warn": "#fbbf24", "err": "#f87171",
                 "ok_bg": "#1d2b22", "info_bg": "#1c2534", "warn_bg": "#2e2817", "err_bg": "#311d1f"}
-    return {"dark": False, "accent": accent, "page": "#ffffff", "desk": "#f0f2f5", "text": "#1f2328", "muted": "#59636e", "heading": "#0d1117",
-            "border": "#d8dee4", "code_bg": "#f6f8fa", "code_head": "#eaeef2", "inline_bg": "#eff1f3",
-            "inline_fg": "#953800", "th_bg": "#eef1f4", "zebra": "#f8f9fb", "card": "#f6f8fa",
-            "chip_bg": "#eef1f4", "toc_bg": "#f6f8fa",
+    return {"dark": False, "accent": accent, "page": "#ffffff", "desk": "#ffffff", "text": "#27272a",
+            "muted": "#63636e", "heading": "#09090b",
+            "border": "#e4e4e7", "code_bg": "#f7f7f8", "code_head": "#ececef", "inline_bg": "#f1f1f3",
+            "inline_fg": "#9a3412", "th_bg": "#f1f1f4", "zebra": "#fafafa", "card": "#f6f6f8",
+            "chip_bg": "#f1f1f4", "toc_bg": "#f6f6f8",
             "ok": "#1a7f37", "info": "#0969da", "warn": "#9a6700", "err": "#cf222e",
             "ok_bg": "#e9f6ec", "info_bg": "#e8f1fd", "warn_bg": "#fdf6e3", "err_bg": "#fdecee"}
 
@@ -137,18 +140,20 @@ def code_block(idx, code, lang_tag, t, mono, actions=True):
         else LANG_LABELS.get(lang, lang.upper())
     links = ""
     if actions:
-        a = f'style="color:{t["accent"]}; text-decoration:none;"'
-        links = (f'<a href="act:copy:{idx}" {a}>📋 {_T("Копіювати")}</a>')
+        def pill(act, text):
+            return (f'<a href="act:{act}:{idx}" style="color:{t["accent"]}; text-decoration:none;">'
+                    f'<span style="background-color:{t["page"]};">&nbsp;{text}&nbsp;</span></a>')
+        links = pill("copy", f'📋 {_T("Копіювати")}')
         if (lang_tag or "").lower() in SHELL_TAGS:
-            links += (f'&nbsp;&nbsp;&nbsp;<a href="act:paste:{idx}" {a}>⌨ {_T("В термінал")}</a>'
-                      f'&nbsp;&nbsp;&nbsp;<a href="act:run:{idx}" {a}>▶ {_T("Виконати")}</a>')
+            links += "&nbsp; " + pill("paste", f'⌨ {_T("В термінал")}') + "&nbsp; " + pill("run", f'▶ {_T("Виконати")}')
     return (f'<table width="100%" cellspacing="0" cellpadding="0" border="0" '
             f'style="margin-top:6px; margin-bottom:10px;">'
-            f'<tr><td bgcolor="{t["code_head"]}" style="padding:4px 12px;">'
-            f'<span style="color:{t["muted"]}; font-size:small; font-weight:600;">{html.escape(label)}</span></td>'
-            f'<td bgcolor="{t["code_head"]}" align="right" style="padding:4px 12px; font-size:small;">{links}</td></tr>'
-            f'<tr><td colspan="2" bgcolor="{t["code_bg"]}" style="padding:10px 14px;">'
-            f'<pre style="font-family:\'{mono}\'; margin:0;">{code_html(code, lang, t, mono)}</pre></td></tr></table>')
+            f'<tr><td bgcolor="{t["code_head"]}" style="padding:5px 12px;">'
+            f'<span style="color:{t["muted"]}; font-size:small; font-weight:600;">● {html.escape(label)}</span></td>'
+            f'<td bgcolor="{t["code_head"]}" align="right" style="padding:5px 10px; font-size:small;">{links}</td></tr>'
+            f'<tr><td colspan="2" bgcolor="{t["code_bg"]}" style="padding:12px 16px;">'
+            f'<pre style="font-family:\'{mono}\'; margin:0; white-space:pre-wrap;">{code_html(code, lang, t, mono)}</pre>'
+            f'</td></tr></table>')
 
 
 # ------------------------------------------------------------------ блоки
@@ -191,7 +196,7 @@ def _list(items, t, mono):
             stack.append((indent, ordered))
             out.append('<ol style="margin-top:2px; margin-bottom:8px;">' if ordered
                        else '<ul style="margin-top:2px; margin-bottom:8px;">')
-        out.append(f'<li style="margin-bottom:3px;">{inline(text, t, mono)}</li>')
+        out.append(f'<li style="margin-bottom:4px; line-height:135%;">{inline(text, t, mono)}</li>')
     while stack:
         out.append("</ol>" if stack.pop()[1] else "</ul>")
     return "".join(out)
@@ -388,14 +393,14 @@ def render_body(md, t, mono="monospace", actions=True, with_toc=False):
                 out.append(toc_html(heads, t, mono))
                 toc_done = True
             h2n += 1
-            out.append(f'<a name="s{h2n}"></a><h2 style="color:{t["heading"]}; margin-top:22px; margin-bottom:6px;'
+            out.append(f'<a name="s{h2n}"></a><h2 style="color:{t["heading"]}; margin-top:26px; margin-bottom:8px;'
                        f' font-size:15pt; font-weight:600;"><span style="color:{t["accent"]};">▍</span>'
                        f'{inline(data, t, mono)}</h2>')
         elif kind == "h3":
             out.append(f'<h3 style="color:{t["heading"]}; margin-top:14px; margin-bottom:4px; font-size:12pt;">'
                        f'{inline(data, t, mono)}</h3>')
         elif kind == "p":
-            out.append('<p style="margin-top:4px; margin-bottom:8px; line-height:140%;">'
+            out.append('<p style="margin-top:4px; margin-bottom:10px; line-height:145%;">'
                        + "<br>".join(inline(x, t, mono) for x in data) + "</p>")
         elif kind == "code":
             lang, code = data
@@ -430,29 +435,36 @@ def toc_html(heads, t, mono):
             f'</tr></table>')
 
 
-def chip(text, t, color=None):
-    return (f'<span style="background-color:{t["chip_bg"]}; color:{color or t["muted"]}; font-size:small;">'
-            f'&nbsp;{html.escape(text)}&nbsp;</span>')
+def chip(text, t, color=None, bold=False):
+    w = " font-weight:600;" if bold else ""
+    return (f'<span style="background-color:{t["chip_bg"]}; color:{color or t["muted"]}; font-size:small;{w}">'
+            f'&nbsp;{html.escape(text).replace(" ", "&nbsp;")}&nbsp;</span>')      # чіп не розривається між рядками
 
 
-def render_article(article, t, mono="monospace", related=(), prev=None, nxt=None, favorite=False, actions=True):
-    """Повна сторінка статті: шапка, зміст, текст, схожі статті, попередня/наступна."""
-    body, codes = render_body(article.body, t, mono, actions=actions, with_toc=True)
+def render_article(article, t, mono="monospace", related=(), prev=None, nxt=None, favorite=False, actions=True,
+                   with_toc=True):
+    """Повна сторінка статті: шапка, зміст, текст, схожі статті, попередня/наступна.
+    with_toc=False — коли зміст показано окремою панеллю поруч зі статтею."""
+    body, codes = render_body(article.body, t, mono, actions=actions, with_toc=with_toc)
     mins = reading_minutes(article.body)
     star = f' &nbsp;<span style="color:{t["warn"]};">★</span>' if favorite else ""
-    head = (f'<p style="margin-bottom:2px;"><span style="color:{t["accent"]}; font-size:small; font-weight:600;">'
-            f'{category_icon(article.category)} {html.escape(article.category.upper())}</span></p>'
-            f'<h1 style="color:{t["heading"]}; font-size:22pt; font-weight:700; margin-top:0px; margin-bottom:6px;">'
+    head = (f'<p style="margin-top:6px; margin-bottom:6px;">'
+            + chip(f'{category_icon(article.category)}  {article.category.upper()}', t, t["accent"], bold=True)
+            + '</p>'
+            f'<h1 style="color:{t["heading"]}; font-size:24pt; font-weight:700; margin-top:2px; margin-bottom:8px;">'
             f'{html.escape(article.title)}{star}</h1>')
     if article.summary:
-        head += (f'<p style="color:{t["muted"]}; font-size:12pt; margin-top:0px; margin-bottom:8px;">'
-                 f'{inline(article.summary, t, mono)}</p>')
+        head += (f'<p style="color:{t["muted"]}; font-size:12.5pt; margin-top:0px; margin-bottom:10px;'
+                 f' line-height:125%;">{inline(article.summary, t, mono)}</p>')
     meta = [f'⏱ {_TF("{0} хв читання", mins)}']
     if codes:
         meta.append(f'⌨ {_TF("прикладів коду: {0}", len(codes))}')
-    head += (f'<p style="color:{t["muted"]}; font-size:small; margin-bottom:4px;">{" &nbsp;·&nbsp; ".join(meta)}</p>'
-             f'<p style="margin-top:0px; margin-bottom:10px;">'
-             + " ".join(chip("#" + tag, t) for tag in article.tags[:10]) + "</p>"
+    n_sec = sum(1 for k, _d in parse(article.body) if k == "h2")
+    if n_sec:
+        meta.append(f'§ {_TF("розділів: {0}", n_sec)}')
+    head += (f'<p style="color:{t["muted"]}; font-size:small; margin-bottom:6px;">{" &nbsp;·&nbsp; ".join(meta)}</p>'
+             f'<p style="margin-top:0px; margin-bottom:12px; line-height:170%;">'
+             + " &nbsp;".join(chip("#" + tag, t) for tag in article.tags[:10]) + "</p>"
              + f'<hr style="color:{t["border"]};">')
     return head + body + footer(related, prev, nxt, t), codes
 
@@ -506,14 +518,29 @@ def render_home(articles, t, n_snippets=0, favorites=(), recent=(), extra=""):
     a = f'style="color:{t["accent"]}; text-decoration:none;"'
     by_id = {x.id: x for x in articles}
     total_min = sum(reading_minutes(x.body) for x in articles)
-    out = [f'<h1 style="color:{t["heading"]}; font-size:22pt; font-weight:700; margin-bottom:4px;">'
+    cats = {}
+    for x in articles:
+        cats.setdefault(x.category, []).append(x)
+    out = [f'<h1 style="color:{t["heading"]}; font-size:24pt; font-weight:700; margin-top:6px; margin-bottom:4px;">'
            f'📚 {_T("Довідник")}</h1>'
-           f'<p style="color:{t["muted"]}; font-size:12pt; margin-top:0px;">'
+           f'<p style="color:{t["muted"]}; font-size:12.5pt; margin-top:0px; line-height:125%;">'
            f'{_T("Короткі практичні статті про інтерфейси, плати, електроніку й інструменти — "
-                 "з таблицями, схемами підключення і командами, які можна одразу запустити в терміналі.")}</p>'
-           f'<p style="color:{t["muted"]}; font-size:small;">'
-           f'{_TF("{0} статей", len(articles))} &nbsp;·&nbsp; {_TF("{0} шпаргалок команд", n_snippets)}'
-           f' &nbsp;·&nbsp; {_TF("≈ {0} хв читання загалом", total_min)}</p>']
+                 "з таблицями, схемами підключення і командами, які можна одразу запустити в терміналі.")}</p>']
+
+    def tile(value, label):
+        return (f'<td width="25%" bgcolor="{t["card"]}" style="padding:10px 14px;">'
+                f'<span style="color:{t["heading"]}; font-size:17pt; font-weight:700;">{value}</span><br>'
+                f'<span style="color:{t["muted"]}; font-size:small;">{html.escape(label)}</span></td>')
+
+    out.append(f'<table width="100%" cellspacing="8" cellpadding="0" style="margin-top:4px;"><tr>'
+               + tile(len(articles), _T("статей")) + tile(len(cats), _T("категорій"))
+               + tile(n_snippets, _T("шпаргалок команд")) + tile(f"≈ {total_min}", _T("хв читання"))
+               + '</tr></table>')
+    jump = " &nbsp;".join(
+        f'<a href="#c{k}" style="color:{t["text"]}; text-decoration:none;">'
+        + chip(f"{category_icon(c)} {c}  {len(items)}", t, t["text"]) + '</a>'
+        for k, (c, items) in enumerate(cats.items(), 1))
+    out.append(f'<p style="margin-top:6px; line-height:190%;">{jump}</p>')
 
     def strip_list(title, ids):
         items = [by_id[i] for i in ids if i in by_id]
@@ -528,11 +555,9 @@ def render_home(articles, t, n_snippets=0, favorites=(), recent=(), extra=""):
     strip_list("🕘 " + _T("НЕЩОДАВНО ВІДКРИТІ"), recent)
     out.append(extra)
 
-    cats = {}
-    for x in articles:
-        cats.setdefault(x.category, []).append(x)
-    for cat, items in cats.items():
-        out.append(f'<h2 style="color:{t["heading"]}; margin-top:20px; margin-bottom:2px; font-size:15pt;">'
+    for k, (cat, items) in enumerate(cats.items(), 1):
+        out.append(f'<a name="c{k}"></a><h2 style="color:{t["heading"]}; margin-top:22px; margin-bottom:2px;'
+                   f' font-size:15pt;">'
                    f'{category_icon(cat)} {html.escape(cat)} '
                    f'<span style="color:{t["muted"]}; font-size:small; font-weight:400;">{len(items)}</span></h2>')
         rows = []

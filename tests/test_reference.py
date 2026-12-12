@@ -270,3 +270,44 @@ def test_page_wizard_pinout_calc_and_own_article(qapp):
     p.n_is_article.setChecked(False)
     assert not any(a.id == "my:" + nid for a in p.articles)
     p.shutdown()
+
+
+def test_page_outline_tree_state_and_theme(qapp):
+    """Зміст «На цій сторінці» з підсвіткою розділу, згортання категорій із запам'ятовуванням, зміна теми."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QApplication
+    from core.app_settings import settings
+    from reference.page import ReferencePage
+    p = ReferencePage()
+    p.resize(1400, 900)
+    p.show()
+    QApplication.processEvents()
+    tops = {p.tree_a.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole + 1): p.tree_a.topLevelItem(i)
+            for i in range(p.tree_a.topLevelItemCount())}
+    drones = tops["Дрони"]
+    assert drones.text(1) == str(drones.childCount()) and not drones.isExpanded()   # спершу все згорнуто
+    p.open_article("44-mavlink")
+    assert drones.isExpanded() and "Дрони" in lib.load_state()["open_cats"]
+    assert p.outline_box.isVisible() and p.outline.count() == 6
+    assert 'href="#s1"' not in p.view_a.toHtml()          # зміст — збоку, а не в тексті
+    pos = dict((n, y) for y, n in p._anchor_positions())
+    assert list(pos) == [f"s{i}" for i in range(1, 7)]
+    p.view_a.verticalScrollBar().setValue(int(pos["s4"]))
+    assert p.outline.currentItem().data(Qt.ItemDataRole.UserRole) == "s4" and p.progress.value() > 0
+    p._outline_clicked(p.outline.item(1))
+    assert p.view_a.verticalScrollBar().value() > 0
+    p.b_outline.setChecked(False)
+    p._toggle_outline()
+    assert not p.outline_box.isVisible() and lib.load_state()["outline"] is False
+    p._tree_clicked(drones, 0)                            # клік по категорії згортає її
+    assert not drones.isExpanded() and "Дрони" not in lib.load_state()["open_cats"]
+    p._expand_all(True)
+    assert all(t.isExpanded() for t in tops.values() if t.childCount())
+    old = settings.get("theme")
+    try:
+        settings.update(theme="light" if old != "light" else "dark")
+        assert p._style_sig[0] == (settings.get("theme") != "light")
+        assert p._cur_article.id == "44-mavlink"           # відкрита стаття перемальована в новій темі
+    finally:
+        settings.update(theme=old)
+    p.shutdown()

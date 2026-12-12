@@ -15,6 +15,9 @@ SECTIONS = [
          _T("Термінали, файли, сервіси systemd, GPIO, моніторинг груп пристроїв і метрики"), "#0ea5e9"),
         ("serial", F.CONNECT, _T("Serial-монітор"),
          _T("UART: термінал Text/HEX, живі графіки, пакети з перевіркою CRC, макроси"), "#14b8a6"),
+        ("ros2", F.GAME, "ROS 2",
+         _T("Вузли й теми з частотами, перегляд і графіки, публікація, телекерування, сервіси, параметри, TF, rosbag"),
+         "#22d3ee"),
         ("iot", F.IOT, _T("IoT і мережа"),
          _T("MQTT і брокер, BLE, mDNS; пристрої в мережі, сканер портів, ping із графіком, трасування, Wake-on-LAN"),
          "#8b5cf6"),
@@ -61,7 +64,8 @@ BY_KEY = {k: (icon, title, desc, color) for _g, items in SECTIONS for k, icon, t
 # емодзі, якими сторінки викликають PageHeader → ключ розділу
 EMOJI_TO_KEY = {"🖥": "ssh", "📟": "serial", "⚡": "esp32", "🔷": "stm32", "🧷": "mcu", "🛠": "build", "🐞": "debug",
                 "🧵": "buses", "🔌": "usb", "🧩": "boards", "🧪": "sim", "🧮": "tools", "📡": "iot",
-                "📷": "cameras", "🐧": "linux", "📚": "reference"}
+                "📷": "cameras", "🐧": "linux", "📚": "reference",
+                "🐢": "ros2"}
 
 
 def icon(key, color=None):

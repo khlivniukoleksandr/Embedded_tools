@@ -46,6 +46,7 @@ datas = (collect_data_files('esptool') + collect_data_files('esp_pylib') + colle
             ('i18n/en.json', 'i18n'),
             ('reference/articles', 'reference/articles'),
             ('serial_tools/remote_agent.py', 'serial_tools'),
+            ('ros_tools/agent.py', 'ros_tools'),
             (BUILD_INFO, '.')])   # агент Serial по SSH: передається на плату як текст   # переклад інтерфейсу (core/i18n.py)   # описи MAVLink-повідомлень
 hiddenimports = (collect_submodules('esptool') + collect_submodules('esp_pylib') + collect_submodules('espefuse')
                  + collect_submodules('esp_coredump') + collect_submodules('esp_idf_nvs_partition_gen')

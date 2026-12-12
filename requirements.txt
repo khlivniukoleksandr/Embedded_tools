@@ -16,3 +16,4 @@ cbor2
 pyocd
 pyftdi
 smbus2
+PyYAML

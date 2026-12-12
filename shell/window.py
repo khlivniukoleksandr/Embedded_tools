@@ -31,6 +31,7 @@ from serial_tools.ports import FAMILY_ICON, PortWatcher
 from serial_tools.sim.page import SimulatorPage
 from serial_tools.tools_page import ToolsPage
 from ssh.workspace import SshWorkspace
+from ros_tools.page import Ros2Page
 from .home import HomePage
 
 NAV = [(k, ic, t) for _g, items in SECTIONS for k, ic, t, _d, _c in items]
@@ -166,6 +167,7 @@ class ShellWindow(QMainWindow):
                                                      self.serial.show_ssh_board(prof)))
         self.linux.open_camera.connect(lambda name, url: (self.go("cameras"), self.cameras.add_stream(name, url)))
         self.iot.open_ssh_host.connect(self._ssh_to_host)
+        self.ros2 = Ros2Page()
         self.reference = ReferencePage()
         self.reference.notify.connect(self.notifier.show_message)
         self.reference.send_to_terminal.connect(self._to_terminal)
@@ -178,7 +180,7 @@ class ShellWindow(QMainWindow):
         self.pages = {"home": self.home, "ssh": self.ssh, "serial": self.serial, "esp32": self.esp,
                       "stm32": self.stm32, "mcu": self.mcu, "debug": self.debug, "buses": self.buses, "boards": self.boards, "sim": self.sim,
                       "tools": self.tools, "build": self.build, "iot": self.iot, "usb": self.usb,
-                      "cameras": self.cameras, "linux": self.linux,
+                      "cameras": self.cameras, "linux": self.linux, "ros2": self.ros2,
                       "reference": self.reference}
         self._holders = {}
         for key, w in self.pages.items():
@@ -555,7 +557,7 @@ class ShellWindow(QMainWindow):
             event.ignore()
             return
         for p in (self.esp, self.stm32, self.serial, self.boards, self.sim, self.iot, self.mcu, self.debug, self.buses,
-                  self.cameras, self.linux, self.reference):
+                  self.cameras, self.linux, self.reference, self.ros2):
             try:
                 p.shutdown()
             except Exception:

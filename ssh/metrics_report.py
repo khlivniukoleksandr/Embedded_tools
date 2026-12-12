@@ -53,43 +53,62 @@ def _pct(vals, q):
     return s[f] if f == c else s[f] + (s[c] - s[f]) * (k - f)
 
 
+_ALL_COLS = ("ts", "online", "ping", "temp", "load", "mem", "disk", "throttled", "failed", "clock", "volts")
+
+
+def to_cols(rows):
+    """Рядки-словники → колонки списками (для сумісності зі старим форматом query())."""
+    if isinstance(rows, dict):
+        return rows
+    return {k: [r.get(k) for r in rows] for k in _ALL_COLS}
+
+
+def _nn(col):
+    return [v for v in col if v is not None]
+
+
 def compute_stats(rows, t0, t1):
-    st = {"samples": len(rows), "first": rows[0]["ts"] if rows else None, "last": rows[-1]["ts"] if rows else None}
-    online = [r for r in rows if r["online"]]
-    st["availability"] = (100.0 * len(online) / len(rows)) if rows else None
+    """Статистика за період. rows — список словників (query()) або колонки (query_cols()); колонки — у рази швидше."""
+    c = to_cols(rows)
+    ts, online = c.get("ts") or [], c.get("online") or []
+    n = len(ts)
+    st = {"samples": n, "first": ts[0] if n else None, "last": ts[-1] if n else None}
+    n_on = sum(1 for o in online if o)
+    st["availability"] = (100.0 * n_on / n) if n else None
     # епізоди offline і час простою
     episodes, down, start = 0, 0.0, None
-    for r in rows:
-        if not r["online"] and start is None:
-            start = r["ts"]
-            episodes += 1
-        elif r["online"] and start is not None:
-            down += r["ts"] - start
-            start = None
+    if n_on != n:
+        for t, o in zip(ts, online):
+            if not o and start is None:
+                start = t
+                episodes += 1
+            elif o and start is not None:
+                down += t - start
+                start = None
     if start is not None:
         down += min(t1, time.time()) - start
     st["offline_episodes"] = episodes
     st["downtime"] = down
-    st["offline_now"] = bool(rows) and not rows[-1]["online"]
+    st["offline_now"] = bool(n) and not online[-1]
     # покриття: частка періоду, де вимірювання йшли регулярно
-    gaps = [rows[i + 1]["ts"] - rows[i]["ts"] for i in range(len(rows) - 1)]
-    if gaps:
+    if n > 1:
+        gaps = list(map(float.__sub__, map(float, ts[1:]), map(float, ts[:-1])))
         med = sorted(gaps)[len(gaps) // 2]
         cap = max(med * 6, 180)
         covered = sum(g for g in gaps if g <= cap)
         st["coverage"] = min(100.0, 100.0 * covered / max(1.0, t1 - t0))
         st["interval"] = med
     else:
-        st["coverage"] = 0.0 if not rows else None
+        st["coverage"] = 0.0 if not n else None
         st["interval"] = None
     for key, *_ in METRICS:
-        vals = [r[key] for r in rows if r.get(key) is not None]
+        vals = _nn(c.get(key) or [])
         if vals:
             st[key] = {"min": min(vals), "avg": sum(vals) / len(vals), "max": max(vals), "last": vals[-1],
                        "p95": _pct(vals, 0.95), "n": len(vals)}
         else:
             st[key] = None
-    thr = [int(r["throttled"]) for r in rows if r.get("throttled") is not None]
+    thr = [int(v) for v in _nn(c.get("throttled") or [])]
     if thr:
         st["undervolt_pct"] = 100.0 * sum(1 for v in thr if v & 0x1) / len(thr)
         st["throttle_pct"] = 100.0 * sum(1 for v in thr if v & 0b1110) / len(thr)
@@ -99,12 +118,12 @@ def compute_stats(rows, t0, t1):
         st["undervolt_pct"] = st["throttle_pct"] = None
         st["power_hist"] = False
         st["power_last"] = None
-    failed = [int(r["failed"]) for r in rows if r.get("failed") is not None]
+    failed = [int(v) for v in _nn(c.get("failed") or [])]
     st["failed_max"] = max(failed) if failed else None
     st["failed_last"] = failed[-1] if failed else None
-    volts = [r["volts"] for r in rows if r.get("volts") is not None]
+    volts = _nn(c.get("volts") or [])
     st["volts_min"] = min(volts) if volts else None
-    clock = [r["clock"] for r in rows if r.get("clock") is not None]
+    clock = _nn(c.get("clock") or [])
     st["clock_avg"] = sum(clock) / len(clock) if clock else None
     st["verdict"], st["reasons"] = verdict(st)
     return st
@@ -203,12 +222,13 @@ def bucketize(rows, t0, t1, sec):
 
 
 def offline_bands(rows, t1):
+    c = to_cols(rows)
     bands, start = [], None
-    for r in rows:
-        if not r["online"] and start is None:
-            start = r["ts"]
-        elif r["online"] and start is not None:
-            bands.append((start, r["ts"]))
+    for t, o in zip(c.get("ts") or [], c.get("online") or []):
+        if not o and start is None:
+            start = t
+        elif o and start is not None:
+            bands.append((start, t))
             start = None
     if start is not None:
         bands.append((start, min(t1, time.time())))

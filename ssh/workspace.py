@@ -2738,6 +2738,10 @@ class SshWorkspace(QMainWindow):
                 p.shutdown()
             except Exception:
                 pass
+        try:
+            self.metrics.shutdown()
+        except Exception:
+            pass
         self.store.close()
 
     def closeEvent(self, event):

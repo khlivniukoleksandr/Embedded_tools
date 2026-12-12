@@ -41,6 +41,45 @@ def _theme_colors(widget):
     return text, base
 
 
+def downsample(pts, target=700, agg="mean"):
+    """[(ts, v|None)] → не більше ~target точок (середнє або максимум у кожному шматку). Можна викликати з потоку."""
+    if len(pts) <= target * 2:
+        return pts
+    size = math.ceil(len(pts) / target)
+    out = []
+    for i in range(0, len(pts), size):
+        chunk = pts[i:i + size]
+        vals = [v for _, v in chunk if v is not None]
+        ts = (chunk[0][0] + chunk[-1][0]) / 2
+        if not vals:
+            out.append((ts, None))
+        else:
+            out.append((ts, max(vals) if agg == "max" else sum(vals) / len(vals)))
+    return out
+
+
+def flag_runs(samples, lanes):
+    """Для FlagTimeline: [(ts, throttled)] → {bit: [(від, до), ...]} — злиті інтервали, де біт був увімкнений.
+    Рахується один раз при set_data (раніше — на кожну перемальовку, по всіх точках)."""
+    valid = [(t, int(v)) for t, v in samples if v is not None]
+    gaps = sorted(valid[i + 1][0] - valid[i][0] for i in range(len(valid) - 1))
+    median = gaps[len(gaps) // 2] if gaps else 120
+    cap = max(median * 3, 180)
+    runs = {}
+    for *_x, bit in lanes:
+        mask, out = 1 << bit, []
+        for j, (t, v) in enumerate(valid):
+            if v & mask:
+                nxt = valid[j + 1][0] if j + 1 < len(valid) else t + median
+                end = min(nxt, t + cap)
+                if out and out[-1][1] >= t - 1e-6:          # стикується з попереднім — зливаємо
+                    out[-1] = (out[-1][0], max(out[-1][1], end))
+                else:
+                    out.append((t, end))
+        runs[bit] = out
+    return runs, bool(valid)
+
+
 class _ChartBase(QWidget):
     ML, MR, MT, MB = 54, 16, 30, 26
 
@@ -116,19 +155,7 @@ class LineChart(_ChartBase):
         self.update()
 
     def _downsample(self, pts, target):
-        if len(pts) <= target * 2:
-            return pts
-        size = math.ceil(len(pts) / target)
-        out = []
-        for i in range(0, len(pts), size):
-            chunk = pts[i:i + size]
-            vals = [v for _, v in chunk if v is not None]
-            ts = sum(t for t, _ in chunk) / len(chunk)
-            if not vals:
-                out.append((ts, None))
-            else:
-                out.append((ts, max(vals) if self.agg == "max" else sum(vals) / len(vals)))
-        return out
+        return downsample(pts, target, self.agg)
 
     def _stats(self):
         vals = [v for _, v in self.points if v is not None]
@@ -295,9 +322,11 @@ class FlagTimeline(_ChartBase):
         self.setMinimumHeight(min_height)
         self.ML = 150
 
-    def set_data(self, samples, t0, t1):
+    def set_data(self, samples, t0, t1, runs=None):
+        """samples — [(ts, throttled)]; або готові runs=(flag_runs(...)) з фонового потоку."""
         self.t0, self.t1 = t0, max(t1, t0 + 1)
         self.samples = samples
+        self._runs, self._has = runs if runs is not None else flag_runs(samples, self.lanes)
         self.update()
 
     def paintEvent(self, e):
@@ -317,10 +346,7 @@ class FlagTimeline(_ChartBase):
         self._draw_time_axis(p, text_col)
 
         lane_h = r.height() / max(1, len(self.lanes))
-        valid = [(t, v) for t, v in self.samples if v is not None]
-        gaps = sorted(valid[i + 1][0] - valid[i][0] for i in range(len(valid) - 1))
-        median = gaps[len(gaps) // 2] if gaps else 120
-        span_cap = max(median * 3, 180)
+        runs = getattr(self, "_runs", {})
         for i, (label, color, bit) in enumerate(self.lanes):
             y0 = r.top() + i * lane_h
             p.setPen(text_col)
@@ -330,13 +356,10 @@ class FlagTimeline(_ChartBase):
             p.fillRect(QRectF(r.left(), y0 + 3, r.width(), lane_h - 6), lane_bg)
             col = QColor(color)
             col.setAlpha(210)
-            for j, (t, v) in enumerate(valid):
-                if v & (1 << bit):
-                    nxt = valid[j + 1][0] if j + 1 < len(valid) else t + median
-                    end = min(nxt, t + span_cap)
-                    xa, xb = self.x_of(t), self.x_of(end)
-                    p.fillRect(QRectF(xa, y0 + 3, max(2.0, xb - xa), lane_h - 6), col)
-        if not valid:
+            for a, b in runs.get(bit, ()):
+                xa, xb = self.x_of(a), self.x_of(b)
+                p.fillRect(QRectF(xa, y0 + 3, max(2.0, xb - xa), lane_h - 6), col)
+        if not getattr(self, "_has", False):
             p.setPen(text_col)
             p.drawText(QPointF(r.left() + 10, r.top() + 24), _T("немає даних vcgencmd (не Raspberry Pi OS або ще не було опитування)"))
         p.end()

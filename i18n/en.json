@@ -5339,5 +5339,14 @@
  "Вийшла нова стабільна версія {0}.": "A new stable version {0} is available.",
  "У вас {0}. Оновити зараз?": "You have {0}. Update now?",
  "Пропустити цю версію": "Skip this version",
- "Перевіряти оновлення при запуску (запит до GitHub Releases, без ваших даних)": "Check for updates on startup (a request to GitHub Releases, none of your data is sent)"
+ "Перевіряти оновлення при запуску (запит до GitHub Releases, без ваших даних)": "Check for updates on startup (a request to GitHub Releases, none of your data is sent)",
+ "🗑 Очистити всі метрики": "🗑 Clear all metrics",
+ "Видалити всю історію вимірювань і подій усіх пристроїв і стиснути файл бази": "Delete the whole measurement and event history of all devices and compact the database file",
+ "⚠ Помилка: {0}": "⚠ Error: {0}",
+ "⏳ Обчислення…": "⏳ Computing…",
+ "Очистити всі метрики": "Clear all metrics",
+ "Видалити ВСЮ історію метрик і подій усіх пристроїв ({0} вимірювань, база {1})?\nЦю дію не можна скасувати.": "Delete ALL metrics and event history of all devices ({0} measurements, database {1})?\nThis cannot be undone.",
+ "Видалено записів: {0}. Базу стиснуто.": "Records deleted: {0}. The database has been compacted.",
+ "Зараз: {0} вимірювань, {1}": "Now: {0} measurements, {1}",
+ "⏳ Обчислення… {0}/{1}": "⏳ Computing… {0}/{1}"
 }

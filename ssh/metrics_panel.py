@@ -14,7 +14,8 @@ from PyQt6.QtWidgets import (
 from qfluentwidgets import ComboBox, PushButton, PrimaryPushButton, BodyLabel, SubtitleLabel, CardWidget, CaptionLabel
 
 from core.app_settings import settings
-from core.charts import LineChart, FlagTimeline
+from core.bg import LatestJob
+from core.charts import LineChart, FlagTimeline, downsample, flag_runs
 from . import metrics_report as mr
 from . import power_status
 
@@ -22,6 +23,24 @@ RANGES = [(_T("1 година"), 3600), (_T("6 годин"), 6 * 3600), (_T("24 
           (_T("7 днів"), 7 * 86400), (_T("30 днів"), 30 * 86400), (_T("Уся історія"), -1), (_T("Свій період…"), 0)]
 RETENTION = [7, 14, 30, 90, 180]
 LEVEL_COLOR = {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171"}
+# для огляду не потрібні clock/volts — менше колонок, швидше читання
+STAT_COLS = ("ping", "temp", "load", "mem", "disk", "throttled", "failed")
+CHARTS = (("temp", "max"), ("mem", "mean"), ("load", "max"), ("ping", "max"), ("disk", "mean"))
+FLAG_LANES = [(_T("Недостатня напруга"), "#ef4444", 0), (_T("Тротлінг"), "#fb923c", 2),
+              (_T("Обмеження частоти"), "#facc15", 1), (_T("М'яке обмеж. темп."), "#a855f7", 3)]
+
+
+def quantum(span):
+    """Крок, з яким «ковзний» період вважається тим самим (кеш статистики): 1 год → 15 с, 24 год → ~43 с,
+    30 днів → ~22 хв. За такий зсув статистика великого періоду помітно не змінюється."""
+    return max(15.0, span / 2000.0)
+
+
+def fmt_size(n):
+    for i, unit in enumerate((_T("Б"), _T("КБ"), _T("МБ"), _T("ГБ"))):
+        if n < 1024 or i == 3:
+            return f"{n:.0f} {unit}" if i == 0 else f"{n:.1f} {unit}"
+        n /= 1024.0
 
 
 class _NumItem(QTableWidgetItem):
@@ -73,6 +92,10 @@ class MetricsPanel(QWidget):
         super().__init__(parent)
         self.store = store
         self.sessions_file = sessions_file
+        self._stats_cache = {}               # (пристрій, t0//q, t1//q) → статистика
+        self._dev_cache = {}                 # те саме для детального перегляду
+        self._ov_job = LatestJob(self, "metrics-ov")
+        self._dev_job = LatestJob(self, "metrics-dev")
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
@@ -102,6 +125,11 @@ class MetricsPanel(QWidget):
         btn.setToolTip(_T("Оновити"))
         btn.clicked.connect(self.refresh_all)
         top.addWidget(btn)
+        self.busy_lbl = CaptionLabel("")
+        self.busy_lbl.setStyleSheet("color:#7d8590;")
+        top.addWidget(self.busy_lbl)
+        for j in (self._ov_job, self._dev_job):
+            j.busy_changed.connect(self._on_busy)
         top.addStretch()
         self.btn_report = PrimaryPushButton(_T("📄 Звіт PDF / Excel…"))
         self.btn_report.setToolTip(_T("Зведений документ по кількох пристроях: статистика, оцінка, графіки, події"))
@@ -115,6 +143,10 @@ class MetricsPanel(QWidget):
         self.retention.setToolTip(_T("Скільки днів зберігати історію вимірювань (довше — більше даних для звітів)"))
         self.retention.currentIndexChanged.connect(self._on_retention)
         top.addWidget(self.retention)
+        self.btn_clear_all = PushButton(_T("🗑 Очистити всі метрики"))
+        self.btn_clear_all.setToolTip(_T("Видалити всю історію вимірювань і подій усіх пристроїв і стиснути файл бази"))
+        self.btn_clear_all.clicked.connect(self.clear_all)
+        top.addWidget(self.btn_clear_all)
         root.addLayout(top)
 
         # Банер: без фонового моніторингу метрики не збираються — раніше вкладка просто лишалась порожньою
@@ -211,16 +243,41 @@ class MetricsPanel(QWidget):
 
     def refresh_overview(self):
         t0, t1 = self._period()
-        meta = mr.read_profiles_meta(self.sessions_file)
         names = self._all_names()
+        q = quantum(t1 - t0)
+        kb = (int(t0 // q), int(t1 // q))
+        store, cache = self.store, self._stats_cache
+        if len(cache) > 2000:
+            cache.clear()
+
+        def work(ctx):
+            out = {}
+            for i, n in enumerate(names):
+                ctx.check()
+                st = cache.get((n,) + kb)
+                if st is None:
+                    st = mr.compute_stats(store.query_cols(n, t0, t1, cols=STAT_COLS), t0, t1)
+                    cache[(n,) + kb] = st
+                out[n] = st
+                if len(names) > 3:
+                    ctx.progress((i + 1, len(names)))
+            return out
+
+        self._ov_job.run(work, lambda res: self._fill_overview(names, res, t0, t1),
+                         on_progress=lambda p: self.busy_lbl.setText(_TF("⏳ Обчислення… {0}/{1}", *p)),
+                         on_error=self._on_error)
+
+    def _fill_overview(self, names, stats, t0, t1):
+        meta = mr.read_profiles_meta(self.sessions_file)
+        self.ov.setUpdatesEnabled(False)
         self.ov.setSortingEnabled(False)
         self.ov.setRowCount(len(names))
         counts = {"ok": 0, "warn": 0, "bad": 0, "nodata": 0}
         for r, n in enumerate(names):
-            rows = self.store.query(n, t0, t1)
-            st = mr.compute_stats(rows, t0, t1)
+            st = stats[n]
             counts[st["verdict"]] += 1
             g = lambda k, f: (st.get(k) or {}).get(f)
+            last = max(filter(None, (st["last"], self.store.last_ts(n))), default=None)   # живе, не з кешу
             cells = [
                 (QTableWidgetItem(n), None),
                 (QTableWidgetItem(meta.get(n, {}).get("group", "")), None),
@@ -237,7 +294,7 @@ class MetricsPanel(QWidget):
                 (_NumItem("—" if st["undervolt_pct"] is None else f"{st['undervolt_pct']:.1f}%", st["undervolt_pct"]),
                  mr.level("undervolt_pct", st["undervolt_pct"])),
                 (_NumItem(str(st["samples"]), st["samples"]), None),
-                (_NumItem(mr.fmt_dt(st["last"]), st["last"]), None),
+                (_NumItem(mr.fmt_dt(last), last), None),
             ]
             for c, (it, lvl) in enumerate(cells):
                 if lvl in LEVEL_COLOR:
@@ -249,6 +306,7 @@ class MetricsPanel(QWidget):
                     it.setFont(f)
                 self.ov.setItem(r, c, it)
         self.ov.setSortingEnabled(True)
+        self.ov.setUpdatesEnabled(True)
         parts = [_TF('Пристроїв: {0}', len(names))]
         for k, label in (("ok", _T("🟢 норма")), ("warn", _T("🟡 увага")), ("bad", _T("🔴 проблема")), ("nodata", _T("⚪ без даних"))):
             if counts[k]:
@@ -340,12 +398,7 @@ class MetricsPanel(QWidget):
         cg.addWidget(self._card(self.ch_load), 1, 0)
         cg.addWidget(self._card(self.ch_ping), 1, 1)
         cg.addWidget(self._card(self.ch_disk), 2, 0)
-        self.timeline = FlagTimeline([
-            (_T("Недостатня напруга"), "#ef4444", 0),
-            (_T("Тротлінг"), "#fb923c", 2),
-            (_T("Обмеження частоти"), "#facc15", 1),
-            (_T("М'яке обмеж. темп."), "#a855f7", 3),
-        ])
+        self.timeline = FlagTimeline(FLAG_LANES)
         cg.addWidget(self._card(self.timeline), 2, 1)
         lay.addLayout(cg)
         lay.addWidget(self.power_card)
@@ -387,9 +440,8 @@ class MetricsPanel(QWidget):
         if span > 0:
             return now - span, now
         if span == -1:
-            firsts = [self.store.span(n)[0] for n in self.store.devices()]
-            firsts = [f for f in firsts if f]
-            return (min(firsts) if firsts else now - 86400), now
+            first = self.store.first_ts()
+            return (first or now - 86400), now
         return float(self.from_edit.dateTime().toSecsSinceEpoch()), float(self.to_edit.dateTime().toSecsSinceEpoch())
 
     def _on_range(self, *_):
@@ -405,6 +457,7 @@ class MetricsPanel(QWidget):
             self.store.set_retention(days)
         except Exception:
             pass
+        self._invalidate()
 
     def reload_devices(self):
         prev = self.device_combo.currentText() if self.device_combo.count() else ""
@@ -437,33 +490,63 @@ class MetricsPanel(QWidget):
         else:
             self.refresh()
 
-    @staticmethod
-    def _bands(rows):
-        return mr.offline_bands(rows, time.time())
+    def _on_busy(self, _b=None):
+        busy = self._ov_job.busy() or self._dev_job.busy()
+        self.busy_lbl.setText(_T("⏳ Обчислення…") if busy else "")
+
+    def _on_error(self, e):
+        self.busy_lbl.setText(_TF("⚠ Помилка: {0}", e))
+
+    def _invalidate(self):
+        self._stats_cache.clear()
+        self._dev_cache.clear()
 
     def refresh(self, *_):
         dev = self.device_combo.currentText()
         if not dev:
             return
         t0, t1 = self._period()
-        rows = self.store.query(dev, t0, t1)
-        bands = self._bands(rows)
+        q = quantum(t1 - t0)
+        # короткий період — новий вимір одразу видно; довгий — оновлюється раз на квант (див. quantum)
+        key = (dev, int(t0 // q), int(t1 // q), self.store.count(dev) if t1 - t0 <= 6 * 3600 else 0)
+        hit = self._dev_cache.get(dev)
+        if hit and hit[0] == key:
+            self._apply_device(dev, hit[1])
+            return
+        store = self.store
 
-        def series(col):
-            return [(r["ts"], r[col]) for r in rows]
+        def work(ctx):
+            c = store.query_cols(dev, t0, t1)
+            ctx.check()
+            ts = c["ts"]
+            res = {"t0": t0, "t1": t1, "stats": mr.compute_stats(c, t0, t1), "bands": mr.offline_bands(c, t1)}
+            ctx.check()
+            res["series"] = {k: downsample(list(zip(ts, c[k])), 700, agg) for k, agg in CHARTS}
+            thr = list(zip(ts, c["throttled"]))
+            res["runs"] = flag_runs(thr, FLAG_LANES)
+            vals = [int(v) for v in c["throttled"] if v is not None]
+            res["thr"] = (len(vals), sum(1 for v in vals if v & 1), sum(1 for v in vals if v & 0b1110))
+            res["latest"] = {k: store.latest(dev, k) for k in ("throttled", "clock", "volts")}
+            res["events"] = [e for e in store.events(dev, t0, 300) if e[0] <= t1]
+            res["n"] = len(ts)
+            res["n_off"] = len(ts) - sum(1 for o in c["online"] if o)
+            return res
 
-        self.ch_temp.set_data(series("temp"), t0, t1, bands)
-        self.ch_mem.set_data(series("mem"), t0, t1, bands)
-        self.ch_load.set_data(series("load"), t0, t1, bands)
-        self.ch_ping.set_data(series("ping"), t0, t1, bands)
-        self.ch_disk.set_data(series("disk"), t0, t1, bands)
-        self.timeline.set_data(series("throttled"), t0, t1)
-        st = mr.compute_stats(rows, t0, t1)
-        self._update_kpi(st)
-        self._update_power(dev, rows)
-        self._update_events(dev, t0, t1)
-        n_off = sum(1 for r in rows if not r["online"])
-        self.info.setText(_TF('{0} вимірювань', len(rows)) + (f" • offline: {n_off}" if n_off else ""))
+        def done(res):
+            self._dev_cache = {dev: (key, res)}
+            if self.device_combo.currentText() == dev:
+                self._apply_device(dev, res)
+        self._dev_job.run(work, done, on_error=self._on_error)
+
+    def _apply_device(self, dev, res):
+        t0, t1, bands = res["t0"], res["t1"], res["bands"]
+        for (k, _agg), ch in zip(CHARTS, (self.ch_temp, self.ch_mem, self.ch_load, self.ch_ping, self.ch_disk)):
+            ch.set_data(res["series"][k], t0, t1, bands)
+        self.timeline.set_data([], t0, t1, runs=res["runs"])
+        self._update_kpi(res["stats"])
+        self._update_power(res["latest"], res["thr"])
+        self._update_events(res["events"])
+        self.info.setText(_TF('{0} вимірювань', res["n"]) + (f" • offline: {res['n_off']}" if res["n_off"] else ""))
 
     def _update_kpi(self, st):
         v = st["verdict"]
@@ -490,13 +573,12 @@ class MetricsPanel(QWidget):
         col = {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171"}.get(v, "#9ca3af")
         self.reasons.setText("".join(f"<div style='color:{col}'>• {r}</div>" for r in st["reasons"]))
 
-    def _update_power(self, dev, rows):
+    def _update_power(self, latest_vals, thr_counts):
         while self.power_grid.count():
             it = self.power_grid.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        thr_rows = [r for r in rows if r["throttled"] is not None]
-        latest = self.store.latest(dev, "throttled")
+        latest = latest_vals.get("throttled")
         if latest is None:
             self.power_verdict.setText(_T("ℹ️ Даних про живлення ще немає. Потрібна Raspberry Pi OS із `vcgencmd`; дані "
                                        "з'являються після опитування пристрою (вкладка «Стан груп»)."))
@@ -530,25 +612,22 @@ class MetricsPanel(QWidget):
             on = bool(v & (1 << bit))
             self.power_grid.addWidget(BodyLabel(("🟠 " if on else "⚪ ") + name), row, 1)
             row += 1
-        total = len(thr_rows)
-        under = sum(1 for r in thr_rows if int(r["throttled"]) & 1)
-        thr = sum(1 for r in thr_rows if int(r["throttled"]) & 0b1110)
+        total, under, thr = thr_counts
         raw = _TF('get_throttled = 0x{0:X} (оновлено {1} с тому)', v, age)
         if total:
             raw += (_TF('  •  за період: недостатня напруга у {0} із {1} вимірювань ({2}%), тротлінг — {3} ({4}%)', under, total, 100 * under // total, thr, 100 * thr // total))
-        clk = self.store.latest(dev, "clock")
-        volts = self.store.latest(dev, "volts")
+        clk = latest_vals.get("clock")
+        volts = latest_vals.get("volts")
         if clk:
             raw += _TF('  •  частота ARM: {0:.0f} МГц', clk[1])
         if volts:
             raw += _TF('  •  напруга ядра: {0:.3f} В', volts[1])
         self.power_stats.setText(raw)
 
-    def _update_events(self, dev, since, until):
+    def _update_events(self, events):
+        self.events.setUpdatesEnabled(False)
         self.events.clear()
-        for ts, device, kind, text in self.store.events(dev, since, 300):
-            if ts > until:
-                continue
+        for ts, device, kind, text in events:
             it = QListWidgetItem(f"[{time.strftime('%d.%m %H:%M:%S', time.localtime(ts))}]  {text}")
             col = {"offline": "#f87171", "online": "#4ade80", "alert": "#fbbf24"}.get(kind or "")
             if col:
@@ -556,6 +635,7 @@ class MetricsPanel(QWidget):
             self.events.addItem(it)
         if self.events.count() == 0:
             self.events.addItem(_T("Подій за цей період немає."))
+        self.events.setUpdatesEnabled(True)
 
     # ================================ дії ================================
     def open_report(self, devices=None):
@@ -588,9 +668,50 @@ class MetricsPanel(QWidget):
                 self, _T("Очистити історію"), _TF('Видалити всю збережену історію «{0}»?', dev),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
             self.store.clear_device(dev)
+            self._invalidate()
             self.refresh_all()
+
+    def clear_all(self):
+        """Повністю очистити базу метрик (усі пристрої, усі події) — з підтвердженням; VACUUM у фоні."""
+        n = self.store.count()
+        size = fmt_size(self.store.size_bytes())
+        if QMessageBox.question(
+                self, _T("Очистити всі метрики"),
+                _TF("Видалити ВСЮ історію метрик і подій усіх пристроїв ({0} вимірювань, база {1})?\n"
+                    "Цю дію не можна скасувати.", n, size),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        self.btn_clear_all.setEnabled(False)
+        store = self.store
+
+        def done(deleted):
+            self.btn_clear_all.setEnabled(True)
+            self._invalidate()
+            self.reload_devices()
+            self._update_banner()
+            self._update_size()
+            QMessageBox.information(self, _T("Метрики"), _TF("Видалено записів: {0}. Базу стиснуто.", deleted))
+
+        def failed(e):
+            self.btn_clear_all.setEnabled(True)
+            QMessageBox.critical(self, _T("Помилка"), str(e))
+        self._ov_job.run(lambda ctx: store.clear_all(), done, on_error=failed)
+
+    def _update_size(self):
+        try:
+            self.btn_clear_all.setToolTip(
+                _T("Видалити всю історію вимірювань і подій усіх пристроїв і стиснути файл бази") + "\n" +
+                _TF("Зараз: {0} вимірювань, {1}", self.store.count(), fmt_size(self.store.size_bytes())))
+        except Exception:
+            pass
 
     def showEvent(self, e):
         super().showEvent(e)
         self._update_banner()
+        self._update_size()
         self.refresh_all()
+
+    def shutdown(self):
+        for j in (self._ov_job, self._dev_job):
+            j.shutdown()

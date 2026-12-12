@@ -14,7 +14,7 @@ from ros_tools import page as rp
 
 def test_launch_script_is_valid_bash_and_sanitizes_env():
     s = rc.launch_script(distro="jazzy", workspace="~/ros2_ws", domain=42, rmw="rmw_cyclonedds_cpp", localhost_only=True)
-    if shutil.which("bash"):
+    if os.name != "nt" and shutil.which("bash"):          # на Windows «bash» — заглушка WSL без дистрибутива
         r = subprocess.run(["bash", "-n"], input=s, text=True, capture_output=True)
         assert r.returncode == 0, r.stderr
     assert "export ROS_DOMAIN_ID=42" in s and "RMW_IMPLEMENTATION=rmw_cyclonedds_cpp" in s

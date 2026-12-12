@@ -53,7 +53,7 @@ class TextLogger:
     """Текстовий журнал: кожен рядок з повною датою й часом прийому (і напрямком для TX)."""
 
     def __init__(self, path):
-        self.f = open(path, "a", encoding="utf-8")
+        self.f = open(path, "a", encoding="utf-8", newline="\n")
         self.path = path
         self.bytes = 0
 
@@ -215,6 +215,7 @@ class ReplayWorker(QThread):
         base = 0.0
         last_prog = 0
         burst = 0
+        last_wall = 0.0
         while not self._stop:
             if self._seek is not None:
                 target = self._seek * self.duration
@@ -248,7 +249,10 @@ class ReplayWorker(QThread):
                 chunk += recs[i][2]
                 i += 1
             if chunk:
-                now = time.time()
+                # строго зростаючі мітки порцій: на Windows time.time() має крок ~15 мс, і однакові мітки
+                # змішали б справжній час різних порцій
+                now = max(time.time(), last_wall + 1e-6)
+                last_wall = now
                 if abs0 is not None:
                     self.timebase.emit(now, abs0 + first)
                 self.data.emit(bytes(chunk), now)

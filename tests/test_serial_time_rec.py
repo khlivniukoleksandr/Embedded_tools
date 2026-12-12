@@ -45,15 +45,15 @@ def test_recorder_stores_absolute_start(tmp_path):
 
 def test_text_log_with_timestamps_replays_with_real_timing(tmp_path):
     p = tmp_path / "s.log"
-    p.write_text("[2026-12-12 10:00:00.000] boot\n[2026-12-12 10:00:00.250] TX: AT\n"
-                 "[2026-12-12 10:00:01.500] ok\ncontinuation\n", encoding="utf-8")
+    p.write_bytes(b"[2026-12-12 10:00:00.000] boot\n[2026-12-12 10:00:00.250] TX: AT\n"
+                  b"[2026-12-12 10:00:01.500] ok\ncontinuation\n")
     meta, recs = read_session(str(p))
     assert meta["t0"] == datetime.datetime(2026, 12, 12, 10).timestamp()
     assert recs[0] == (0.0, 0, b"boot\n") and recs[1] == (0.25, 1, b"AT\n") and recs[2] == (1.5, 0, b"ok\n")
     assert recs[3] == (1.5, 0, b"continuation\n")
     # старий формат без дати — день береться з дати файлу, північ не ламає порядок
     q = tmp_path / "old.log"
-    q.write_text("[23:59:59.900] a\n[00:00:00.100] b\n", encoding="utf-8")
+    q.write_bytes(b"[23:59:59.900] a\n[00:00:00.100] b\n")
     _m, r = read_session(str(q))
     assert abs(r[1][0] - 0.2) < 1e-6
 
@@ -150,3 +150,28 @@ def test_replay_worker_emits_timebase(qapp, tmp_path):
     _pump(qapp, 5, lambda: w.isFinished())
     _pump(qapp, 0.1)
     assert data == [b"ab", b"c"] and tb == [1000.0, 1003.0]
+
+
+def test_replay_coarse_clock_keeps_chunk_times(qapp, tmp_path, monkeypatch):
+    """Windows: time.time() крокує по ~15 мс — порції в одному «тіку» не повинні отримати однаковий час."""
+    import types
+    from serial_tools import session_rec
+    real_time = time.time
+    fake = types.SimpleNamespace(time=lambda: int(real_time() * 64) / 64, sleep=time.sleep,
+                                 strftime=time.strftime, localtime=time.localtime)
+    monkeypatch.setattr(session_rec, "time", fake)
+    p = tmp_path / "c.serrec"
+    rec = SessionRecorder(str(p), {})
+    for i in range(6):
+        rec.add("rx", b"x", 500.0 + i)
+    rec.close()
+    w = ReplayWorker(str(p), speed=0.0)
+    pairs = []
+    w.timebase.connect(lambda wall, orig: pairs.append((wall, orig)))
+    w.start()
+    _pump(qapp, 5, lambda: w.isFinished())
+    _pump(qapp, 0.1)
+    m = timefmt.TimeMap()
+    for wall, orig in pairs:
+        m.add(wall, orig)
+    assert [m(wall) for wall, _ in pairs] == [500.0 + i for i in range(6)]

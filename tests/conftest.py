@@ -1,6 +1,7 @@
 """Спільні налаштування тестів: корінь проєкту в sys.path, окрема тимчасова папка даних, Qt без дисплея."""
 import os
 import sys
+import tempfile
 
 import pytest
 
@@ -11,14 +12,21 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("EDT_LANG", "uk")
 # Без запитів до GitHub і діалогу «Вийшла нова версія» посеред тестів.
 os.environ["EDT_NO_UPDATE_CHECK"] = "1"
+# Окрема папка даних — ДО збору тестів: тестові модулі імпортують core.* на верхньому рівні, а core.app_settings
+# створює settings (і кешує папку даних) під час імпорту. Якщо задати її лише у фікстурі, тести читали б і змінювали
+# справжні налаштування користувача (~/.config/ssh-sftp-manager).
+_TEST_HOME = tempfile.mkdtemp(prefix="edt_test_home_")
+os.environ["SSHFM_HOME"] = _TEST_HOME
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _data_home(tmp_path_factory):
+def _data_home():
     """Профілі, налаштування й crash.log тестів не змішуються з даними користувача."""
-    home = tmp_path_factory.mktemp("app_home")
-    os.environ["SSHFM_HOME"] = str(home)
-    yield home
+    from core import app_paths
+    from core.app_settings import config_path
+    assert app_paths.data_dir() == _TEST_HOME, f"тести бачать не тестову папку даних: {app_paths.data_dir()}"
+    assert config_path().startswith(_TEST_HOME)
+    yield _TEST_HOME
 
 
 @pytest.fixture(scope="session")

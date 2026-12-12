@@ -30,6 +30,7 @@ class ProtocolPage(QWidget):
         super().__init__(parent)
         self.dec = None
         self.log = deque(maxlen=5000)
+        self.listeners = []          # функції(list[Msg]) — тригери Serial-монітора, міст у ROS 2
         self._log_shown = 0
         self._dirty_types = self._dirty_log = False
         self.paused = False
@@ -163,10 +164,23 @@ class ProtocolPage(QWidget):
         self.raw.setWordWrap(True)
         self.raw.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.raw.setStyleSheet("color: gray;")
+        self.raw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.raw.customContextMenuRequested.connect(self._raw_menu)
+        self.raw.setToolTip(_T("Права кнопка — скопіювати кадр (HEX, C-масив, Python…) або надіслати його знову"))
         rl.addWidget(self.raw)
         w.addWidget(right)
         w.setSizes([480, 520])
         return w
+
+    def _raw_menu(self, pos):
+        data = getattr(self, "_raw_bytes", b"")
+        if not data:
+            return
+        from PyQt6.QtWidgets import QMenu
+        from .. import bytefmt
+        m = QMenu(self)
+        bytefmt.fill_menu(m, [data], send=lambda f: self.send_bytes.emit(f, _T("кадр знову")))
+        m.exec(self.raw.mapToGlobal(pos))
 
     def _build_log(self):
         w = QWidget()
@@ -323,6 +337,8 @@ class ProtocolPage(QWidget):
             self.hint.setText(_TF('⚠️ Помилка декодера: {0}: {1}', type(e).__name__, e))
         if msgs:
             self.log.extend(msgs)
+            for cb in self.listeners:
+                cb(msgs)
             self._dirty_types = self._dirty_log = True
             if self.plot_keys:
                 self._push_plot(msgs)
@@ -462,6 +478,7 @@ class ProtocolPage(QWidget):
             self.fields.addTopLevelItem(it)
         self._filling = False
         raw = m.raw
+        self._raw_bytes = bytes(raw)
         self.raw.setText(_TF('Кадр {0} Б: ', len(raw)) + raw[:96].hex(" ").upper() + (" …" if len(raw) > 96 else ""))
 
     def _checkable(self, it, key, v):

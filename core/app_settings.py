@@ -155,9 +155,9 @@ class Settings(QObject):
             with open(config_path(), "r", encoding="utf-8") as f:
                 stored = json.load(f)
             if isinstance(stored, dict):
-                for k in DEFAULTS:
-                    if k in stored:
-                        self.data[k] = stored[k]
+                # усі збережені ключі, а не лише ті, що мають значення за замовчуванням: розділи зберігають власні
+                # стани (ROS 2, MQTT, налагоджувач, тригери, сесії…) без реєстрації в DEFAULTS
+                self.data.update(stored)
                 # міграція: старий розмір за замовчуванням (13) був замалим
                 if int(stored.get("config_version", 1)) < 2:
                     if int(self.data.get("console_font_size", 16)) == 13:
@@ -180,7 +180,7 @@ class Settings(QObject):
     def update(self, **kwargs):
         changed = False
         for k, v in kwargs.items():
-            if k in DEFAULTS and self.data.get(k) != v:
+            if self.data.get(k) != v:
                 self.data[k] = v
                 changed = True
         if changed:
@@ -189,9 +189,7 @@ class Settings(QObject):
 
     def put(self, **kwargs):
         """Зберегти без сигналу changed (для станів, що не потребують перемальовки теми)."""
-        for k, v in kwargs.items():
-            if k in DEFAULTS:
-                self.data[k] = v
+        self.data.update(kwargs)
         self.save()
 
     def apply_preset(self, name):

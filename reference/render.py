@@ -35,6 +35,7 @@ CATEGORY_ICONS = {
     "Живлення": "🔋", "Power": "🔋",
     "Датчики": "🌡", "Sensors": "🌡",
     "Embedded Linux": "🐧",
+    "ROS 2": "🐢",
     "Мої статті": "✍", "My articles": "✍",
 }
 

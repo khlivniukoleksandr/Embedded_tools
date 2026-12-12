@@ -127,6 +127,11 @@ class ShellWindow(QMainWindow):
         rl.addWidget(self.status_box)
         rl.addSpacing(4)
         from qfluentwidgets import FluentIcon as FIF
+        self.btn_sessions = NavButton("sessions", _T("Робочі сесії"), FIF.HISTORY)
+        self.btn_sessions.setCheckable(False)
+        self.btn_sessions.setToolTip(_T("Зберегти або відновити стан роботи: розділ, Serial-порт, ROS 2, SSH-профілі"))
+        self.btn_sessions.clicked.connect(self.open_sessions_menu)
+        rl.addWidget(self.btn_sessions)
         self.btn_settings = NavButton("settings", _T("Налаштування"), FIF.SETTING)
         self.btn_settings.setCheckable(False)
         self.btn_settings.clicked.connect(self.open_settings)
@@ -170,6 +175,7 @@ class ShellWindow(QMainWindow):
         self.ros2 = Ros2Page()
         self.ros2.t_bridge.attach_serial(self.serial)
         self.reference = ReferencePage()
+        self.ros2.t_uros.open_article.connect(lambda aid: (self.go("reference"), self.reference.open_article(aid)))
         self.reference.notify.connect(self.notifier.show_message)
         self.reference.send_to_terminal.connect(self._to_terminal)
         from core import hints
@@ -223,6 +229,9 @@ class ShellWindow(QMainWindow):
         start = settings.get("last_page") if settings.get("remember_last_page") else "home"
         self.go(start if start in self.pages else "home")
         self._update_rail()
+        from shell import work_sessions
+        self.sessions_menu = work_sessions.SessionsMenu(self)
+        work_sessions.restore_last_on_start(self)
         self._upd = None
         QTimer.singleShot(6000, self._auto_update_check)
 
@@ -452,6 +461,11 @@ class ShellWindow(QMainWindow):
         self._pending_restart = su.final_command(how, what)
         self.close()
 
+    def open_sessions_menu(self):
+        from PyQt6.QtCore import QPoint
+        b = self.btn_sessions
+        self.sessions_menu.exec(b.mapToGlobal(QPoint(b.width(), 0)))
+
     def open_settings(self):
         self.ssh.show_settings()
 
@@ -557,6 +571,8 @@ class ShellWindow(QMainWindow):
                 != QMessageBox.StandardButton.Yes:
             event.ignore()
             return
+        from shell import work_sessions
+        work_sessions.save_last(self)
         for p in (self.esp, self.stm32, self.serial, self.boards, self.sim, self.iot, self.mcu, self.debug, self.buses,
                   self.cameras, self.linux, self.reference, self.ros2):
             try:

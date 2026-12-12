@@ -55,6 +55,19 @@ def build_entries(win):
         entries.append(Entry(title, _T("розділ"), f"{desc} {key} section", lambda k=key: win.go(k),
                              icon=KEY_EMOJI.get(key, "▸")))
 
+    # ---- робочі сесії
+    try:
+        from shell import work_sessions as ws
+        entries.append(Entry(_T("Зберегти робочу сесію…"), _T("сесії"), "session save workspace сесія зберегти",
+                             lambda: win.sessions_menu.save_dialog(), icon="💾"))
+        for name, sess in ws.load_all().items():
+            label = _T("Як при останньому виході") if name == ws.LAST else name
+            entries.append(Entry(_TF("Відновити сесію: {0}", label), ws.describe(sess),
+                                 f"session restore сесія відновити {name}",
+                                 lambda n=name: win.sessions_menu.restore(n), icon="💼"))
+    except Exception:
+        pass
+
     # ---- загальні дії
     def report():
         from PyQt6.QtCore import QUrl

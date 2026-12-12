@@ -15,8 +15,9 @@ os.environ["EDT_NO_UPDATE_CHECK"] = "1"
 # Окрема папка даних — ДО збору тестів: тестові модулі імпортують core.* на верхньому рівні, а core.app_settings
 # створює settings (і кешує папку даних) під час імпорту. Якщо задати її лише у фікстурі, тести читали б і змінювали
 # справжні налаштування користувача (~/.config/ssh-sftp-manager).
-_TEST_HOME = tempfile.mkdtemp(prefix="edt_test_home_")
-os.environ["SSHFM_HOME"] = _TEST_HOME
+# (conftest можуть імпортувати вдруге як tests.conftest — тоді та сама папка)
+_TEST_HOME = os.environ.get("EDT_TEST_HOME") or tempfile.mkdtemp(prefix="edt_test_home_")
+os.environ["EDT_TEST_HOME"] = os.environ["SSHFM_HOME"] = _TEST_HOME
 
 
 @pytest.fixture(scope="session", autouse=True)

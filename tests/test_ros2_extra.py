@@ -115,6 +115,14 @@ def test_extra_tabs_offline(qapp):
     assert cmd[:4] == ["docker", "run", "--rm", "--net=host"] and cmd[-4:] == ["udp4", "--port", "8888", "-v4"]
     pg._on_event({"ev": "proc", "rid": "uros1", "line": "[1700000000.1] info | Root.cpp | create_client | session established"})
     assert "✓" in u.chip.text()
+    opened = []
+    u.open_article.connect(opened.append)
+    from qfluentwidgets import PushButton
+    next(b for b in u.findChildren(PushButton) if "ESP32" in b.text()).click()
+    assert opened == ["41-micro-ros-esp32"]
+    from reference import library as lib
+    assert {"40-micro-ros", "41-micro-ros-esp32", "42-micro-ros-integration"} <= {a.id for a in lib.load_articles("uk")}
+
     pg.deleteLater()
 
 

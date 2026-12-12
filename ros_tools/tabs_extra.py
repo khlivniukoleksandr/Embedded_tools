@@ -1164,6 +1164,7 @@ class BagViewTab(_Tab):
 # =============================== micro-ROS ===============================
 class MicroRosTab(_Tab):
     """Запуск micro-ROS агента — моста між мікроконтролером (XRCE-DDS) і графом ROS 2."""
+    open_article = pyqtSignal(str)
 
     def __init__(self, page):
         super().__init__(page)
@@ -1221,6 +1222,11 @@ class MicroRosTab(_Tab):
         self.pkg_info.setStyleSheet("color: gray;")
         self.pkg_info.setWordWrap(True)
         r.addWidget(self.pkg_info, 1)
+        for aid, title in (("40-micro-ros", _T("📖 Як працює")), ("41-micro-ros-esp32", _T("📖 ESP32")),
+                           ("42-micro-ros-integration", _T("📖 Поєднання з ROS 2"))):
+            ab = PushButton(title)
+            ab.clicked.connect(lambda _=False, a=aid: self.open_article.emit(a))
+            r.addWidget(ab)
         b = PushButton(_T("📋 Команда"))
         b.setToolTip(_T("Скопіювати команду запуску агента для терміналу"))
         b.clicked.connect(lambda: copy_text(" ".join(self.command())))

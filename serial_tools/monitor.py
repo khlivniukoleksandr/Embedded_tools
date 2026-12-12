@@ -363,6 +363,7 @@ class SerialMonitorPage(QWidget):
         self.stats_view = StatsView(self.stats)
         self.stats_view.reset_requested.connect(self._reset_stats)
         self.tabs.addTab(self.stats_view, _T("📊 Статистика"))
+        self.line_listeners = []      # f(ts, text) — кожен повний рядок (міст Serial → ROS 2 тощо)
         self.proto = ProtocolPage()
         self.proto.send_bytes.connect(self._proto_send)
         self.proto.apply_port.connect(self._proto_port)
@@ -1686,6 +1687,11 @@ class SerialMonitorPage(QWidget):
         if self.script_panel.runner.running:
             self.script_panel.feed_line(ts, clean_line)
         self.multi.feed_main(ts, clean_line)
+        for fn in self.line_listeners:
+            try:
+                fn(ts, clean_line)
+            except Exception:                  # noqa: BLE001 — слухач не має ламати монітор
+                pass
         self.stats.on_line(len(line), ts, classify(line))
         self.crash.feed_line(ts, strip_ansi(line))
         if self._tlog:

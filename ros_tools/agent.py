@@ -124,6 +124,12 @@ class Agent:
         self.tf = {}         # child → {...}
         self.tf_subs = []
         self.tf_last_emit = 0
+        self.tf_buffer = None
+        self.tf_listener = None
+        self.map_subs = []
+        self.map_cfg = None
+        self.goals = {}
+        self.bpubs = {}
         self.stopping = False
         if MultiThreadedExecutor is not None:
             self.exec = MultiThreadedExecutor(num_threads=4)
@@ -135,6 +141,17 @@ class Agent:
         self.spin_thread.start()
         self.stats_thread = threading.Thread(target=self._stats_loop, daemon=True)
         self.stats_thread.start()
+        self.map_thread = threading.Thread(target=self._map_loop, daemon=True)
+        self.map_thread.start()
+
+    def _map_loop(self):
+        while not self.stopping:
+            time.sleep(0.05)
+            try:
+                self._map_tick()
+            except Exception:                  # noqa: BLE001
+                emit({"ev": "warn", "text": traceback.format_exc(limit=2)})
+                time.sleep(1)
 
     def _spin(self):
         while rclpy.ok() and not self.stopping:
@@ -604,6 +621,389 @@ class Agent:
                         "bag": os.path.isdir(fp) and os.path.exists(os.path.join(fp, "metadata.yaml"))})
         return {"path": path, "items": out}
 
+    # ------------------------------ міст: публікація без окремого pid ------------------------------
+    def op_bpub(self, a):
+        """Опублікувати повідомлення в тему через закешованого видавця (міст Serial → ROS, часті виклики)."""
+        topic, mtype = a["topic"], a["type"]
+        key = (topic, mtype)
+        with self.lock:
+            e = self.bpubs.get(key)
+            if e is None:
+                cls = get_message(_msg_type_str(mtype))
+                e = self.bpubs[key] = {"cls": cls, "pub": self.node.create_publisher(cls, topic, QoSProfile(depth=10))}
+        msg = e["cls"]()
+        set_message_fields(msg, a.get("data") or {}, **_set_kw(a))
+        e["pub"].publish(msg)
+        return True
+
+    def op_bpub_clear(self, _a):
+        with self.lock:
+            for e in self.bpubs.values():
+                self.node.destroy_publisher(e["pub"])
+            self.bpubs.clear()
+        return True
+
+    # ------------------------------ карта (OccupancyGrid + TF + лідар + маршрут) ------------------------------
+    def _tf_buffer(self):
+        if self.tf_buffer is None:
+            import tf2_ros
+            self.tf_buffer = tf2_ros.Buffer()
+            self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self.node, spin_thread=False)
+        return self.tf_buffer
+
+    def _lookup2d(self, target, source):
+        """(x, y, yaw) кадру source у кадрі target або None."""
+        try:
+            from rclpy.time import Time
+            t = self._tf_buffer().lookup_transform(target, source, Time())
+        except Exception:                      # noqa: BLE001
+            return None
+        tr, q = t.transform.translation, t.transform.rotation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        return (tr.x, tr.y, yaw)
+
+    def op_mapview(self, a):
+        on = bool(a.get("on", True))
+        with self.lock:
+            for s in self.map_subs:
+                self.node.destroy_subscription(s)
+            self.map_subs = []
+            self.map_cfg = None
+            if not on:
+                return False
+        from nav_msgs.msg import OccupancyGrid, Path
+        from sensor_msgs.msg import LaserScan
+        cfg = {"fixed": a.get("fixed") or "map", "base": a.get("base") or "base_link", "scan": None, "plan": None,
+               "rate": float(a.get("rate") or 5), "next": 0.0, "max_px": int(a.get("max_px") or 1_500_000)}
+        self._tf_buffer()
+        map_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+        subs = []
+        if a.get("map_topic", "/map"):
+            subs.append(self.node.create_subscription(OccupancyGrid, a.get("map_topic") or "/map",
+                                                      lambda m: self._on_map(m, cfg), map_qos))
+        if a.get("scan_topic", "/scan"):
+            sq = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
+            subs.append(self.node.create_subscription(LaserScan, a.get("scan_topic") or "/scan",
+                                                      lambda m: cfg.__setitem__("scan", m), sq))
+        if a.get("plan_topic", "/plan"):
+            subs.append(self.node.create_subscription(Path, a.get("plan_topic") or "/plan",
+                                                      lambda m: cfg.__setitem__("plan", m), 5))
+        with self.lock:
+            self.map_subs = subs
+            self.map_cfg = cfg
+        return True
+
+    def _on_map(self, m, cfg):
+        import zlib
+        w, h = m.info.width, m.info.height
+        raw = m.data.tobytes() if hasattr(m.data, "tobytes") else bytes((v & 0xFF) for v in m.data)
+        # -1 (невідомо) → 205 (сірий, як у RViz), 0 → 254 (вільно), 100 → 0 (зайнято)
+        lut = bytearray(256)
+        for v in range(256):
+            sv = v - 256 if v > 127 else v
+            lut[v] = 205 if sv < 0 or sv > 100 else int(round(254 - sv * 2.54))
+        img = raw.translate(bytes(lut))
+        step = 1
+        while (w // step) * (h // step) > cfg["max_px"]:
+            step += 1
+        if step > 1:
+            rows = [img[y * w:(y + 1) * w:step] for y in range(0, h, step)]
+            w2 = len(rows[0]) if rows else 0
+            img = b"".join(r[:w2] for r in rows)
+            w, h = w2, len(rows)
+        o = m.info.origin
+        q = o.orientation
+        oyaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        emit({"ev": "map", "w": w, "h": h, "res": m.info.resolution * step, "origin": [o.position.x, o.position.y, oyaw],
+              "frame": m.header.frame_id, "data": base64.b64encode(zlib.compress(img, 6)).decode(), "step": step})
+
+    def _map_tick(self):
+        cfg = self.map_cfg
+        if not cfg:
+            return
+        now = time.monotonic()
+        if now < cfg["next"]:
+            return
+        cfg["next"] = now + 1.0 / max(0.5, cfg["rate"])
+        ev = {"ev": "mapstate", "pose": self._lookup2d(cfg["fixed"], cfg["base"])}
+        sc = cfg.get("scan")
+        if sc is not None:
+            tf = self._lookup2d(cfg["fixed"], sc.header.frame_id)
+            if tf:
+                x0, y0, th = tf
+                c, s_ = math.cos(th), math.sin(th)
+                n = len(sc.ranges)
+                stride = max(1, n // 720)
+                pts = []
+                for i in range(0, n, stride):
+                    r = sc.ranges[i]
+                    if not (sc.range_min <= r <= sc.range_max) or math.isinf(r) or math.isnan(r):
+                        continue
+                    ang = sc.angle_min + i * sc.angle_increment
+                    lx, ly = r * math.cos(ang), r * math.sin(ang)
+                    pts.append([round(x0 + c * lx - s_ * ly, 3), round(y0 + s_ * lx + c * ly, 3)])
+                ev["scan"] = pts
+        pl = cfg.get("plan")
+        if pl is not None and pl.poses:
+            tf = (0.0, 0.0, 0.0) if pl.header.frame_id in ("", cfg["fixed"]) else self._lookup2d(cfg["fixed"], pl.header.frame_id)
+            if tf:
+                x0, y0, th = tf
+                c, s_ = math.cos(th), math.sin(th)
+                stride = max(1, len(pl.poses) // 500)
+                ev["plan"] = [[round(x0 + c * p.pose.position.x - s_ * p.pose.position.y, 3),
+                               round(y0 + s_ * p.pose.position.x + c * p.pose.position.y, 3)] for p in pl.poses[::stride]]
+        emit(_clean(ev))
+
+    # ------------------------------ lifecycle ------------------------------
+    def op_lifecycle(self, a):
+        """Керовані вузли (є сервіс <вузол>/get_state типу lifecycle_msgs/srv/GetState) і їхній стан."""
+        from lifecycle_msgs.srv import GetAvailableTransitions, GetState
+        nodes = sorted(name[:-len("/get_state")] for name, types in self.node.get_service_names_and_types()
+                       if name.endswith("/get_state") and "lifecycle_msgs/srv/GetState" in types)
+        timeout = float(a.get("timeout") or 2)
+        out = []
+        for nd in nodes:
+            e = {"node": nd, "state": "?", "transitions": []}
+            cli = self.node.create_client(GetState, f"{nd}/get_state")
+            try:
+                if cli.wait_for_service(timeout_sec=timeout):
+                    st = self._wait_future(cli.call_async(GetState.Request()), timeout).current_state
+                    e["state"], e["state_id"] = st.label, st.id
+            except Exception as ex:            # noqa: BLE001
+                e["error"] = str(ex)
+            finally:
+                self.node.destroy_client(cli)
+            cli = self.node.create_client(GetAvailableTransitions, f"{nd}/get_available_transitions")
+            try:
+                if cli.wait_for_service(timeout_sec=timeout):
+                    r = self._wait_future(cli.call_async(GetAvailableTransitions.Request()), timeout)
+                    e["transitions"] = [{"id": t.transition.id, "label": t.transition.label} for t in r.available_transitions]
+            except Exception:                  # noqa: BLE001
+                pass
+            finally:
+                self.node.destroy_client(cli)
+            out.append(e)
+        return out
+
+    def op_lc_change(self, a):
+        from lifecycle_msgs.msg import Transition
+        from lifecycle_msgs.srv import ChangeState
+        nd = a["node"]
+        timeout = float(a.get("timeout") or 5)
+        cli = self.node.create_client(ChangeState, f"{nd}/change_state")
+        try:
+            if not cli.wait_for_service(timeout_sec=timeout):
+                raise TimeoutError(f"{nd}/change_state недоступний")
+            req = ChangeState.Request(transition=Transition(id=int(a.get("id") or 0), label=a.get("label") or ""))
+            ok = self._wait_future(cli.call_async(req), timeout).success
+        finally:
+            self.node.destroy_client(cli)
+        if not ok:
+            raise ValueError(f"перехід {a.get('label') or a.get('id')} відхилено")
+        return True
+
+    # ------------------------------ actions ------------------------------
+    def op_actions(self, _a):
+        from rclpy.action import get_action_names_and_types
+        return [{"name": n, "types": t} for n, t in sorted(get_action_names_and_types(self.node))]
+
+    def op_action_iface(self, a):
+        from rosidl_runtime_py.utilities import get_action
+        cls = get_action(a["type"])
+        return {"type": a["type"], "goal": to_dict(cls.Goal(), 16), "result": to_dict(cls.Result(), 16),
+                "feedback": to_dict(cls.Feedback(), 16)}
+
+    def op_action_goal(self, a):
+        from rclpy.action import ActionClient
+        from rosidl_runtime_py.utilities import get_action
+        gid = str(a.get("gid") or f"g{len(self.goals) + 1}")
+        name = a["action"]
+        atype = a.get("type")
+        if not atype:
+            from rclpy.action import get_action_names_and_types
+            atype = next((t[0] for n, t in get_action_names_and_types(self.node) if n == name and t), None)
+        if not atype:
+            raise ValueError(f"тип action {name} невідомий")
+        cls = get_action(atype)
+        timeout = float(a.get("timeout") or 5)
+        cli = ActionClient(self.node, cls, name)
+        if not cli.wait_for_server(timeout_sec=timeout):
+            cli.destroy()
+            raise TimeoutError(f"action-сервер {name} недоступний")
+        goal = cls.Goal()
+        set_message_fields(goal, a.get("goal") or {}, **_set_kw(a))
+        t0 = time.monotonic()
+        entry = {"client": cli, "handle": None, "t0": t0}
+        self.goals[gid] = entry
+
+        def fb(m, gid=gid):
+            emit({"ev": "action", "gid": gid, "stage": "feedback", "data": _clean(to_dict(m.feedback, 64)),
+                  "t": round(time.monotonic() - t0, 3)})
+        handle = self._wait_future(cli.send_goal_async(goal, feedback_callback=fb), timeout)
+        if not handle.accepted:
+            self.goals.pop(gid, None)
+            cli.destroy()
+            emit({"ev": "action", "gid": gid, "stage": "rejected"})
+            return {"gid": gid, "accepted": False, "type": atype}
+        entry["handle"] = handle
+
+        def done(fut, gid=gid):
+            try:
+                r = fut.result()
+                emit({"ev": "action", "gid": gid, "stage": "result", "status": _GOAL_STATUS.get(r.status, str(r.status)),
+                      "data": _clean(to_dict(r.result, 256)), "t": round(time.monotonic() - t0, 3)})
+            except Exception as ex:            # noqa: BLE001
+                emit({"ev": "action", "gid": gid, "stage": "result", "status": "error", "data": str(ex)})
+            e = self.goals.pop(gid, None)
+            if e:
+                try:
+                    e["client"].destroy()
+                except Exception:              # noqa: BLE001
+                    pass
+        handle.get_result_async().add_done_callback(done)
+        emit({"ev": "action", "gid": gid, "stage": "accepted"})
+        return {"gid": gid, "accepted": True, "type": atype}
+
+    def op_action_cancel(self, a):
+        e = self.goals.get(str(a["gid"]))
+        if not e or e.get("handle") is None:
+            return False
+        self._wait_future(e["handle"].cancel_goal_async(), float(a.get("timeout") or 5))
+        return True
+
+    # ------------------------------ rosbag (читання без відтворення) ------------------------------
+    def _bag_reader(self, path, topics=None):
+        import rosbag2_py
+        last = None
+        for sid in ("", "sqlite3", "mcap"):
+            try:
+                r = rosbag2_py.SequentialReader()
+                r.open(rosbag2_py.StorageOptions(uri=os.path.expanduser(path), storage_id=sid),
+                       rosbag2_py.ConverterOptions("", ""))
+                if topics:
+                    r.set_filter(rosbag2_py.StorageFilter(topics=list(topics)))
+                return r
+            except Exception as e:             # noqa: BLE001
+                last = e
+        raise RuntimeError(f"не вдалося відкрити bag: {last}")
+
+    def op_bag_info(self, a):
+        import rosbag2_py
+        path = os.path.expanduser(a["path"])
+        meta = None
+        for sid in ("", "sqlite3", "mcap"):
+            try:
+                meta = rosbag2_py.Info().read_metadata(path, sid)
+                break
+            except Exception:                  # noqa: BLE001
+                continue
+        if meta is None:
+            raise RuntimeError(f"не bag-каталог: {path}")
+        topics = [{"name": t.topic_metadata.name, "type": t.topic_metadata.type, "count": t.message_count}
+                  for t in meta.topics_with_message_count]
+        start = getattr(meta.starting_time, "nanoseconds", None)
+        if start is None:
+            try:
+                start = int(meta.starting_time.timestamp() * 1e9)
+            except Exception:                  # noqa: BLE001
+                start = 0
+        dur = getattr(meta.duration, "nanoseconds", None)
+        if dur is None:
+            try:
+                dur = int(meta.duration.total_seconds() * 1e9)
+            except Exception:                  # noqa: BLE001
+                dur = 0
+        return {"path": path, "topics": sorted(topics, key=lambda t: t["name"]), "start": start / 1e9,
+                "duration": dur / 1e9, "count": meta.message_count, "storage": meta.storage_identifier,
+                "size": getattr(meta, "bag_size", 0)}
+
+    def op_bag_series(self, a):
+        """Числові поля теми за весь запис: t (с від початку bag) і значення. fields=None → лише перелік полів."""
+        topic = a["topic"]
+        r = self._bag_reader(a["path"], [topic])
+        types = {t.name: t.type for t in r.get_all_topics_and_types()}
+        cls = get_message(_msg_type_str(types[topic]))
+        want = a.get("fields")
+        maxn = int(a.get("max_points") or 20000)
+        t0 = a.get("t0")
+        ts, series, names, n = [], {}, None, 0
+        while r.has_next():
+            _tp, data, tns = r.read_next()
+            n += 1
+            msg = deserialize_message(data, cls)
+            flat = _flat_numbers(to_dict(msg, 32))
+            if want is None:
+                return {"type": types[topic], "fields": [k for k, _ in flat]}
+            if t0 is None:
+                t0 = tns / 1e9
+            ts.append(round(tns / 1e9 - t0, 6))
+            d = dict(flat)
+            for f in want:
+                series.setdefault(f, []).append(d.get(f))
+            names = names or list(d)
+        stride = max(1, len(ts) // maxn)
+        return {"type": types[topic], "count": n, "t": ts[::stride],
+                "series": {k: v[::stride] for k, v in series.items()}, "stride": stride}
+
+    def op_bag_csv(self, a):
+        import csv
+        import io
+        import zlib
+        topic = a["topic"]
+        r = self._bag_reader(a["path"], [topic])
+        types = {t.name: t.type for t in r.get_all_topics_and_types()}
+        cls = get_message(_msg_type_str(types[topic]))
+        buf = io.StringIO()
+        w = None
+        rows = 0
+        limit = int(a.get("max_rows") or 500000)
+        while r.has_next() and rows < limit:
+            _tp, data, tns = r.read_next()
+            flat = _flat_all(to_dict(deserialize_message(data, cls), 64))
+            if w is None:
+                cols = [k for k, _ in flat]
+                w = csv.writer(buf)
+                w.writerow(["time_s"] + cols)
+            d = dict(flat)
+            w.writerow([f"{tns / 1e9:.9f}"] + [d.get(c, "") for c in cols])
+            rows += 1
+        return {"rows": rows, "csv": base64.b64encode(zlib.compress(buf.getvalue().encode("utf-8"), 6)).decode()}
+
+    # ------------------------------ пакети й launch-файли ------------------------------
+    def op_pkg_prefix(self, a):
+        try:
+            from ament_index_python.packages import get_package_prefix
+            return get_package_prefix(a["pkg"])
+        except Exception:                      # noqa: BLE001
+            return None
+
+    def op_launch_files(self, a):
+        """Launch-файли робочого простору (src/…) з назвою пакета — з найближчого package.xml."""
+        import re as _re
+        roots = [os.path.expanduser(x) for x in (a.get("roots") or []) if x]
+        out, seen = [], set()
+        for root in roots:
+            base = os.path.join(root, "src") if os.path.isdir(os.path.join(root, "src")) else root
+            for d, dirs, files in os.walk(base):
+                dirs[:] = [x for x in dirs if not x.startswith(".") and x not in ("build", "install", "log", "node_modules")]
+                for f in files:
+                    if not _re.search(r"\.launch\.(py|xml|yaml|yml)$|_launch\.py$", f):
+                        continue
+                    pkg, pd = None, d
+                    while pd.startswith(base) and pkg is None:
+                        px = os.path.join(pd, "package.xml")
+                        if os.path.exists(px):
+                            m = _re.search(r"<name>\s*([^<\s]+)\s*</name>", open(px, encoding="utf-8", errors="replace").read())
+                            pkg = m.group(1) if m else os.path.basename(pd)
+                        pd = os.path.dirname(pd)
+                    key = (pkg, f)
+                    if key not in seen:
+                        seen.add(key)
+                        out.append({"pkg": pkg or "", "file": f, "path": os.path.join(d, f)})
+                if len(out) > 500:
+                    break
+        return sorted(out, key=lambda x: (x["pkg"], x["file"]))
+
     # ------------------------------ цикл ------------------------------
     def handle(self, req):
         rid = req.get("id")
@@ -638,7 +1038,41 @@ class Agent:
 
 
 # ------------------------------ допоміжне ------------------------------
-SLOW_OPS = {"call", "params", "set_param", "hz_all", "pub", "stop"}
+SLOW_OPS = {"call", "params", "set_param", "hz_all", "pub", "stop", "lifecycle", "lc_change", "action_goal",
+            "action_cancel", "bag_info", "bag_series", "bag_csv", "launch_files", "mapview"}
+_GOAL_STATUS = {0: "unknown", 1: "accepted", 2: "executing", 3: "canceling", 4: "succeeded", 5: "canceled", 6: "aborted"}
+
+
+def _flat_numbers(d, prefix=""):
+    """Числові листки словника: [("pose.position.x", 1.0), …] (bool → 0/1)."""
+    out = []
+    if isinstance(d, dict):
+        for k, v in d.items():
+            out.extend(_flat_numbers(v, f"{prefix}.{k}" if prefix else str(k)))
+    elif isinstance(d, (list, tuple)):
+        if len(d) <= 32:
+            for i, v in enumerate(d):
+                out.extend(_flat_numbers(v, f"{prefix}[{i}]"))
+    elif isinstance(d, bool):
+        out.append((prefix, int(d)))
+    elif isinstance(d, (int, float)):
+        out.append((prefix, d))
+    return out
+
+
+def _flat_all(d, prefix=""):
+    out = []
+    if isinstance(d, dict):
+        for k, v in d.items():
+            out.extend(_flat_all(v, f"{prefix}.{k}" if prefix else str(k)))
+    elif isinstance(d, (list, tuple)) and len(d) <= 32 and all(isinstance(x, (dict, list)) for x in d):
+        for i, v in enumerate(d):
+            out.extend(_flat_all(v, f"{prefix}[{i}]"))
+    elif isinstance(d, (list, tuple)):
+        out.append((prefix, " ".join(str(x) for x in d)))
+    else:
+        out.append((prefix, d))
+    return out
 
 
 def _set_kw(a):

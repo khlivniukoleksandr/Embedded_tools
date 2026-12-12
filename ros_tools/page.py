@@ -1763,8 +1763,8 @@ class Ros2Page(QWidget):
         self.graph = {}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 12)
-        header = PageHeader("🐢", "ROS 2", _T("Граф вузлів і тем, перегляд і графіки, публікація й телекерування, сервіси, "
-                                              "параметри, /rosout, TF, камера, rosbag — локально або на роботі через SSH"))
+        header = PageHeader("🐢", "ROS 2", _T("Робот і карта, граф, теми й графіки, публікація, сервіси, actions, lifecycle, "
+                                              "launch, TF, камера, rosbag, micro-ROS, міст із Serial — локально або на роботі через SSH"))
         lay.addWidget(header)
         bar = QHBoxLayout()
         self.target = ComboBox()
@@ -1819,10 +1819,21 @@ class Ros2Page(QWidget):
         self.t_img = ImageTab(self)
         self.t_bag = BagTab(self)
         self.t_doc = DoctorTab(self)
-        self.all_tabs = [self.t_graph, self.t_echo, self.t_pub, self.t_srv, self.t_par, self.t_log, self.t_tf,
-                         self.t_img, self.t_bag, self.t_doc]
-        for w, t in zip(self.all_tabs, (_T("🗺 Граф"), _T("👁 Теми й графіки"), _T("📤 Публікація"), _T("🔧 Сервіси"),
-                                        _T("⚙ Параметри"), "📜 /rosout", "🌳 TF", _T("🖼 Камера"), "🎞 rosbag",
+        from .tabs_extra import ActionsTab, BagViewTab, BridgeTab, LifecycleTab, MapTab, MicroRosTab, RobotTab
+        self.t_robot = RobotTab(self)
+        self.t_map = MapTab(self)
+        self.t_lc = LifecycleTab(self)
+        self.t_act = ActionsTab(self)
+        self.t_bagv = BagViewTab(self)
+        self.t_uros = MicroRosTab(self)
+        self.t_bridge = BridgeTab(self)
+        self.all_tabs = [self.t_robot, self.t_graph, self.t_map, self.t_echo, self.t_pub, self.t_srv, self.t_act,
+                         self.t_par, self.t_lc, self.t_log, self.t_tf, self.t_img, self.t_bag, self.t_bagv, self.t_uros,
+                         self.t_bridge, self.t_doc]
+        for w, t in zip(self.all_tabs, (_T("🤖 Робот"), _T("🗺 Граф"), _T("🧭 Карта"), _T("👁 Теми й графіки"),
+                                        _T("📤 Публікація"), _T("🔧 Сервіси"), "🎯 Actions", _T("⚙ Параметри"),
+                                        _T("♻ Lifecycle і launch"), "📜 /rosout", "🌳 TF", _T("🖼 Камера"), "🎞 rosbag",
+                                        _T("📊 Перегляд bag"), "🔌 micro-ROS", _T("🔁 Міст Serial"),
                                         _T("🩺 Діагностика"))):
             self.tabs.addTab(w, t)
         lay.addWidget(self.tabs, 1)
@@ -1939,18 +1950,33 @@ class Ros2Page(QWidget):
             sid = ev.get("sid", "")
             if sid == "rosout":
                 self.t_log.on_msg(ev)
+            elif sid.startswith("robot:"):
+                self.t_robot.on_msg(ev)
+            elif sid.startswith("bridge:"):
+                self.t_bridge.on_msg(ev)
             else:
                 self.t_echo.on_msg(ev)
         elif k == "stats":
             for sid, st in (ev.get("subs") or {}).items():
-                self.t_echo.on_stats(sid, st)
+                if sid.startswith("robot:"):
+                    self.t_robot.on_stats(sid, st)
+                elif not sid.startswith("bridge:"):
+                    self.t_echo.on_stats(sid, st)
+        elif k == "map":
+            self.t_map.on_map(ev)
+        elif k == "mapstate":
+            self.t_map.on_state(ev)
+        elif k == "action":
+            self.t_act.on_action(ev)
         elif k == "tf":
             self.t_tf.on_tf(ev.get("frames") or [])
         elif k == "image":
             self.t_img.on_image(ev)
         elif k == "proc":
             rid = ev.get("rid", "")
-            (self.t_doc if rid.startswith("doc") else self.t_bag).on_proc(ev)
+            tab = (self.t_doc if rid.startswith("doc") else self.t_lc if rid.startswith("launch")
+                   else self.t_uros if rid.startswith("uros") else self.t_bag)
+            tab.on_proc(ev)
         elif k == "warn":
             self.status("⚠ " + str(ev.get("text", ""))[:300], "warn")
 

@@ -168,6 +168,7 @@ class ShellWindow(QMainWindow):
         self.linux.open_camera.connect(lambda name, url: (self.go("cameras"), self.cameras.add_stream(name, url)))
         self.iot.open_ssh_host.connect(self._ssh_to_host)
         self.ros2 = Ros2Page()
+        self.ros2.t_bridge.attach_serial(self.serial)
         self.reference = ReferencePage()
         self.reference.notify.connect(self.notifier.show_message)
         self.reference.send_to_terminal.connect(self._to_terminal)

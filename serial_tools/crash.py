@@ -37,6 +37,7 @@ START_PATTERNS = [
     (re.compile(r"\b(HardFault|MemManage|BusFault|UsageFault)\b"), None),
     (re.compile(r"Brownout detector was triggered"), "Brownout"),
 ]
+_START_ANY = re.compile("|".join(f"(?:{rx.pattern})" for rx, _ in START_PATTERNS), re.I)    # грубий фільтр
 END_PATTERNS = re.compile(r"Rebooting\.\.\.|^ets [A-Z][a-z]{2}|^rst:0x|ESP-ROM:|<<<stack<<<|ELF file SHA256|"
                           r"CPU halted|Entering gdb stub")
 
@@ -146,6 +147,8 @@ class CrashDetector:
 
     @staticmethod
     def _start(line):
+        if not _START_ANY.search(line):        # один пошук замість ~15 на кожен звичайний рядок логу
+            return None
         for rx, name in START_PATTERNS:
             m = rx.search(line)
             if m:

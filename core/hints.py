@@ -46,12 +46,16 @@ RULES = [
      _T("Майстер: I2C нічого не бачить"), _T("пристрій на шині I2C не відповідає")),
 ]
 _COMPILED = [(re.compile(rx), url, title, why) for rx, url, title, why in RULES]
+# Грубий фільтр: один пошук по всіх правилах; детальний перебір — лише якщо щось збіглося (рідко)
+_ANY = re.compile("|".join(f"(?:{rx})" for rx, *_ in RULES))
 
 
 def match(text):
     """→ (url, назва, причина) першого правила, що збіглося, або None."""
     if not text or len(text) > 4000:
         text = (text or "")[-4000:]
+    if not _ANY.search(text):
+        return None
     for rx, url, title, why in _COMPILED:
         if rx.search(text):
             return url, title, why

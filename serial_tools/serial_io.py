@@ -15,6 +15,9 @@ BAUD_RATES = [300, 1200, 2400, 4800, 9600, 14400, 19200, 28800, 38400, 57600, 74
               250000, 256000, 460800, 500000, 576000, 921600, 1000000, 1500000, 2000000, 3000000, 4000000]
 PARITIES = {"N": "None", "E": "Even", "O": "Odd", "M": "Mark", "S": "Space"}
 LINE_ENDINGS = {_T("Нічого"): b"", "LF (\\n)": b"\n", "CR (\\r)": b"\r", "CRLF (\\r\\n)": b"\r\n"}
+COALESCE_GAP = 0.0015      # с: пауза, після якої шматок вважається завершеним
+COALESCE_SPAN = 0.012      # с: максимальна тривалість одного шматка (затримка відображення)
+COALESCE_MAX = 65536       # байт
 LINE_ENDING_KEYS = {"none": _T("Нічого"), "LF": "LF (\\n)", "CR": "CR (\\r)", "CRLF": "CRLF (\\r\\n)"}
 
 
@@ -100,8 +103,10 @@ class SerialWorker(QThread):
                 n = self.ser.in_waiting
                 chunk = self.ser.read(n if n else 1)
                 if chunk:
-                    self.rx_bytes += len(chunk)
-                    self.data.emit(bytes(chunk), time.time())
+                    ts = time.time()
+                    buf = self._coalesce(chunk, ts)
+                    self.rx_bytes += len(buf)
+                    self.data.emit(bytes(buf), ts)
                 now = time.time()
                 if now - last_poll > 0.25:
                     last_poll = now
@@ -117,6 +122,24 @@ class SerialWorker(QThread):
         except Exception:
             pass
         self.closed.emit(reason)
+
+    def _coalesce(self, chunk, ts):
+        """Дочитати безперервний «сплеск» одним шматком: на 115200+ байти йдуть по одному, і раніше кожен байт був
+        окремим сигналом у GUI-потік (тисячі на секунду → затримки). Пауза в потоці > COALESCE_GAP завершує шматок,
+        тож межі пакетів за паузою (вкладка «Пакети») не губляться."""
+        buf = bytearray(chunk)
+        last = ts
+        while len(buf) < COALESCE_MAX and not self._stop:
+            n = self.ser.in_waiting
+            now = time.time()
+            if n:
+                buf += self.ser.read(n)
+                last = now
+            elif now - last > COALESCE_GAP or now - ts > COALESCE_SPAN:
+                break
+            else:
+                time.sleep(0.0003)
+        return buf
 
     def _poll_lines(self):
         try:

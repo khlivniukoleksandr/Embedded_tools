@@ -11,7 +11,8 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QShortcut, QTextCharFormat, QTextCursor, QTextFormat
 from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QHeaderView,
                              QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSplitter,
-                             QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
+                             QTableView, QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
+                             QWidgetAction)
 from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton, SpinBox,
                             ToolButton, TransparentPushButton, FluentIcon as FIF)
 
@@ -29,6 +30,9 @@ from .net_io import NetWorker
 from .ssh_serial import RemotePortLister, SshSerialWorker, describe_port, parse_ssh_url
 from .session_rec import ReplayWorker, SessionRecorder
 from .sim.engine import SimWorker
+from .packet_model import PacketModel, hex_text
+from .stats import StreamStats, fmt_dur, fmt_rate
+from .stats_view import StatsView
 from .serial_io import BAUD_RATES, LINE_ENDING_KEYS, LINE_ENDINGS, SerialWorker
 
 OWNER = _T("Serial-монітор")
@@ -41,6 +45,7 @@ ANSI_KIND = {"31": "err", "91": "err", "33": "warn", "93": "warn", "32": "ok", "
              "96": "debug", "34": "info", "94": "info", "35": "sys", "95": "sys"}
 ESP_KIND = {"E": "err", "W": "warn", "I": "ok", "D": "debug", "V": "debug"}
 RAW_CAP = 4 * 1024 * 1024
+BLOCK_STATE = {"err": 2, "warn": 1}       # QTextBlock.userState — для переходу до наступної помилки
 
 
 def classify(text):
@@ -133,10 +138,13 @@ class HexRows:
             out.append((self.row_ts, self.fmt(self.row), self.dir))
             self.row = bytearray()
         self.dir = direction
-        for b in data:
+        i, n = 0, len(data)
+        while i < n:                       # шматками до 16 байт, без циклу по кожному байту
             if not self.row:
                 self.row_ts = ts
-            self.row.append(b)
+            take = min(16 - len(self.row), n - i)
+            self.row += data[i:i + take]
+            i += take
             if len(self.row) == 16:
                 out.append((self.row_ts, self.fmt(self.row), direction))
                 self.row = bytearray()
@@ -162,13 +170,26 @@ class FrameSplitter:
         if self.buf and not self.delim and ts - self.last > self.gap:
             out.append((self.ts, bytes(self.buf)))
             self.buf = bytearray()
-        for b in data:
-            if not self.buf:
+        if not self.buf and data:
+            self.ts = ts
+        if not self.delim:
+            self.buf += data                # межі — лише за паузою між шматками
+        else:
+            start = len(self.buf)
+            self.buf += data
+            pos = max(0, start - len(self.delim) + 1)
+            while True:
+                i = self.buf.find(self.delim, pos)
+                if i < 0:
+                    break
+                end = i + len(self.delim)
+                out.append((self.ts, bytes(self.buf[:end])))
+                del self.buf[:end]
                 self.ts = ts
-            self.buf.append(b)
-            if self.delim and self.buf.endswith(self.delim):
-                out.append((self.ts, bytes(self.buf)))
-                self.buf = bytearray()
+                pos = 0
+        if len(self.buf) > 1 << 20:          # без роздільника в потоці — не тримати мегабайти
+            out.append((self.ts, bytes(self.buf)))
+            self.buf = bytearray()
         self.last = ts
         return out
 
@@ -263,6 +284,9 @@ class SerialMonitorPage(QWidget):
         self._lines_total = 0
         self.paused = False
         self._plot_dirty = False
+        self.stats = StreamStats()
+        self._lost_before = False
+        self._markers = 0
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 12)
@@ -278,6 +302,9 @@ class SerialMonitorPage(QWidget):
         self.tabs.addTab(self._build_terminal(), _T("🖥 Термінал"))
         self.tabs.addTab(self._build_plot(), _T("📈 Графік"))
         self.tabs.addTab(self._build_packets(), _T("📦 Пакети"))
+        self.stats_view = StatsView(self.stats)
+        self.stats_view.reset_requested.connect(self._reset_stats)
+        self.tabs.addTab(self.stats_view, _T("📊 Статистика"))
         self.proto = ProtocolPage()
         self.proto.send_bytes.connect(self._proto_send)
         self.proto.apply_port.connect(self._proto_port)
@@ -288,7 +315,9 @@ class SerialMonitorPage(QWidget):
                                                                         _TF('💥 Збої ({0})', n) if n else _T("💥 Збої")))
         self.tabs.addTab(self.crash, _T("💥 Збої"))
         self.proto.plot_samples.connect(self._proto_plot)
+        self.tabs.currentChanged.connect(self._on_tab)
         root.addWidget(self.tabs, 1)
+        root.addLayout(self._build_status_bar())
         root.addWidget(self._build_send_bar())
 
         self._flush_timer = QTimer(self)
@@ -310,8 +339,14 @@ class SerialMonitorPage(QWidget):
         self.registry.reclaim_allowed.connect(self._on_reclaim)
         self._on_ports(self.watcher.ports)
         self._set_connected_ui(False)
-        settings.changed.connect(self._rerender)
+        # Перемальовувати термінал лише коли змінилось те, що впливає на вигляд (тема, акцент, ліміт рядків) —
+        # раніше будь-яке налаштування будь-де в програмі перемальовувало весь буфер (до 4 МБ) → затримки.
+        self._render_key = self._render_settings()
+        settings.changed.connect(self._on_settings_changed)
         QShortcut(QKeySequence("Ctrl+L"), self, activated=self.clear_terminal)
+        QShortcut(QKeySequence("Ctrl+M"), self, activated=self.add_marker)
+        QShortcut(QKeySequence("F8"), self, activated=lambda: self.jump_to("err"))
+        QShortcut(QKeySequence("Shift+F8"), self, activated=lambda: self.jump_to("err", backward=True))
 
     # =============================== UI ===============================
     def _build_conn_bar(self):
@@ -567,7 +602,23 @@ class SerialMonitorPage(QWidget):
         self.chk_wrap.setChecked(True)
         self.chk_wrap.toggled.connect(lambda v: self.term.setLineWrapMode(
             QPlainTextEdit.LineWrapMode.WidgetWidth if v else QPlainTextEdit.LineWrapMode.NoWrap))
-        bar.addWidget(self.chk_wrap)
+        # Галочки вигляду — у спадному меню, щоб панель не була перевантажена
+        self.btn_view = PushButton(_T("👁 Вигляд"))
+        self.btn_view.setToolTip(_T("Час, підсвічування рівнів, відправлене, автопрокрутка, перенос рядків"))
+        vm = QMenu(self)
+        for chk in (self.chk_ts, self.chk_hl, self.chk_echo, self.chk_autoscroll, self.chk_wrap):
+            bar.removeWidget(chk)
+            wa = QWidgetAction(vm)
+            holder = QWidget()
+            hl = QHBoxLayout(holder)
+            hl.setContentsMargins(10, 4, 10, 4)
+            hl.addWidget(chk)
+            wa.setDefaultWidget(holder)
+            vm.addAction(wa)
+        vm.addSeparator()
+        vm.addAction(_T("📍 Додати мітку (Ctrl+M)"), self.add_marker)
+        self.btn_view.setMenu(vm)
+        bar.addWidget(self.btn_view)
         bar.addStretch(1)
         self.filter_edit = LineEdit()
         self.filter_edit.setPlaceholderText(_T("Фільтр рядків (re:… для regex)"))
@@ -725,8 +776,10 @@ class SerialMonitorPage(QWidget):
         self.pk_summary = QLabel(_T("Пакетів: 0"))
         self.pk_summary.setStyleSheet("color: gray;")
         lay.addWidget(self.pk_summary)
-        self.pk_table = QTableWidget(0, 7)
-        self.pk_table.setHorizontalHeaderLabels(["#", _T("Час"), _T("Δ мс"), _T("Довж."), "HEX", "ASCII", "CRC"])
+        self.pk_model = PacketModel(int(settings.get("serial_packets_max") or 20000), self)
+        self.pk_table = QTableView()
+        self.pk_table.setModel(self.pk_model)
+        self.pk_table.verticalHeader().setDefaultSectionSize(22)
         hh = self.pk_table.horizontalHeader()
         hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         for i, wdt in ((0, 60), (1, 110), (2, 70), (3, 60), (5, 200), (6, 150)):
@@ -735,14 +788,12 @@ class SerialMonitorPage(QWidget):
         self.pk_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.pk_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.pk_table.setFont(mono_font(10))
-        self.pk_table.cellDoubleClicked.connect(lambda r, c: copy_text(self.pk_table.item(r, 4).text()))
+        self.pk_table.doubleClicked.connect(self._copy_packet)
         self.pk_table.setToolTip(_T("Подвійний клік — скопіювати HEX пакета"))
         lay.addWidget(self.pk_table, 1)
-        self._packets = []
-        self._last_frame_ts = None
-        self._crc_ok = 0
-        self._crc_bad = 0
+        self._pk_tab = w
         self._apply_frame_cfg()
+        self._recheck_packets()
         return w
 
     def _build_send_bar(self):
@@ -1193,6 +1244,8 @@ class SerialMonitorPage(QWidget):
         self._reconnect_timer.stop()
         self._reconnect_timer.setInterval(800)
         self._want_reconnect = None
+        self.stats.on_connected(reconnect=self._lost_before)
+        self._lost_before = False
         self.status_changed.emit(w.describe(), "online")
 
     def _on_closed(self, reason):
@@ -1207,6 +1260,8 @@ class SerialMonitorPage(QWidget):
         net = isinstance(w, NetWorker) or "://" in port
         virt = isinstance(w, (SimWorker, ReplayWorker))
         self.worker = None
+        self.stats.on_disconnected()
+        self._lost_before = reason == "lost"
         if not net:
             self.registry.release(port, OWNER)
         self._set_connected_ui(False)
@@ -1273,6 +1328,7 @@ class SerialMonitorPage(QWidget):
                 return  # ще не готовий після перепідключення — спробуємо пізніше
             QMessageBox.warning(self, "Serial", text)
         else:
+            self.stats.port_errors += 1
             self._sys(text, "err")
 
     def _on_release_requested(self, device):
@@ -1335,6 +1391,7 @@ class SerialMonitorPage(QWidget):
             self._rec.add("rx", data, ts)
         self.pending.append(("rx", data, ts))
         self._rx_total += len(data)
+        self.stats.on_rx(data, ts)
 
     def _sys(self, text, kind="sys"):
         hints.check(text)
@@ -1354,6 +1411,7 @@ class SerialMonitorPage(QWidget):
         if fr:
             self._add_packet(*fr)
         if not self.pending:
+            self._commit_packets()
             return
         items, self.pending = self.pending, []
         lines_out = []
@@ -1383,6 +1441,7 @@ class SerialMonitorPage(QWidget):
                 lines_out.extend(self._render_item(it))
         if not self.paused:
             self._emit_lines(lines_out)
+        self._commit_packets()
         if self._plot_dirty and self.tabs.currentIndex() == 1:
             self._plot_dirty = False
             self.plot.update()
@@ -1390,6 +1449,7 @@ class SerialMonitorPage(QWidget):
     def _on_complete_line(self, ts, line):
         self._lines_total += 1
         hints.check(line)
+        self.stats.on_line(len(line), ts, classify(line))
         self.crash.feed_line(ts, strip_ansi(line))
         if self._log_file and not self._log_binary:
             self._log_file.write(f"[{ts_str(ts)}] {strip_ansi(line)}\n")
@@ -1502,6 +1562,9 @@ class SerialMonitorPage(QWidget):
         if col:
             f.setForeground(QColor(col))
         cur.insertText(text, f)
+        st = BLOCK_STATE.get(kind)
+        if st:
+            cur.block().setUserState(st)
 
     def _rerender(self):
         self.disp_text.reset()
@@ -1513,8 +1576,38 @@ class SerialMonitorPage(QWidget):
         lines = []
         for it in self.raw:
             lines.extend(self._render_item(it))
-        self._emit_lines(lines)
+        self._emit_lines(self._visible_tail(lines))
         self._highlight_search()
+
+    def _visible_tail(self, lines):
+        """Лише останні рядки, що влізуть у термінал (ліміт блоків) — решту QPlainTextEdit однаково викине,
+        а вставка — найдорожча частина перемальовки."""
+        cap = self.term.maximumBlockCount() or 0
+        if not cap or len(lines) <= cap:
+            return lines
+        hexmode = self.view_combo.currentData() == "hex"
+        if not self.filter_edit.text().strip() or hexmode:
+            return lines[-cap:]
+        out = []
+        for item in reversed(lines):
+            if item[2] != "rx" or self._filter_ok(strip_ansi(item[1])):
+                out.append(item)
+                if len(out) >= cap:
+                    break
+        out.reverse()
+        return out
+
+    def _render_settings(self):
+        return (settings.get("theme"), settings.get("accent"), settings.get("serial_max_lines"))
+
+    def _on_settings_changed(self):
+        key = self._render_settings()
+        if key != self._render_key:
+            self._render_key = key
+            mx = int(settings.get("serial_max_lines") or 20000)
+            if self.term.maximumBlockCount() != mx:
+                self.term.setMaximumBlockCount(mx)
+            self._rerender()
 
     def clear_terminal(self):
         self.raw.clear()
@@ -1593,6 +1686,7 @@ class SerialMonitorPage(QWidget):
             self._sys(_TF('Помилка відправки: {0}', e), "err")
             return False
         self._tx_total += len(payload)
+        self.stats.on_tx(len(payload), time.time())
         if self._rec:
             self._rec.add("tx", payload, time.time())
         item = ("tx", payload, time.time()) if shown is None else ("tx", payload, time.time(), shown)
@@ -1700,55 +1794,47 @@ class SerialMonitorPage(QWidget):
         return ok, ("✅ " if ok else "❌ ") + crcmod.fmt_value(calc, width) + ("" if ok else f" ≠ {crcmod.fmt_value(got, width)}")
 
     def _add_packet(self, ts, frame):
-        self._packets.append((ts, frame))
-        if len(self._packets) > 5000:
-            self._packets = self._packets[-4000:]
-            self._rebuild_packet_table()
-            return
-        self._append_packet_row(ts, frame)
+        """Пакет іде в модель пачкою; на екран — при наступному _flush (один раз на оновлення)."""
+        self.pk_model.add(ts, frame)
+        p = self.pk_model._pending[-1]
+        self.stats.on_frame(p.ok)
 
-    def _append_packet_row(self, ts, frame):
-        t = self.pk_table
-        dt = "" if self._last_frame_ts is None else f"{(ts - self._last_frame_ts) * 1000:.0f}"
-        self._last_frame_ts = ts
-        self.frame_count += 1
-        ok, crc_text = self._crc_check(frame)
-        if ok is True:
-            self._crc_ok += 1
-        elif ok is False:
-            self._crc_bad += 1
-        r = t.rowCount()
-        t.insertRow(r)
-        hx = " ".join(f"{b:02X}" for b in frame[:256]) + (" …" if len(frame) > 256 else "")
-        asc = "".join(chr(b) if 32 <= b < 127 else "·" for b in frame[:128])
-        vals = [str(self.frame_count), ts_str(ts), dt, str(len(frame)), hx, asc, crc_text]
-        for c, v in enumerate(vals):
-            it = QTableWidgetItem(v)
-            if c == 6 and ok is not None:
-                it.setForeground(QColor(kind_color("ok" if ok else "err")))
-            t.setItem(r, c, it)
-        if self.chk_autoscroll.isChecked():
-            t.scrollToBottom()
-        extra = f"   ·   CRC: ✅ {self._crc_ok}  ❌ {self._crc_bad}" if self.pk_crc.currentData() else ""
-        self.pk_summary.setText(_TF('Пакетів: {0}{1}', self.frame_count, extra))
+    def _commit_packets(self):
+        if self.pk_model.commit():
+            visible = self.tabs.currentIndex() == self.tabs.indexOf(self._pk_tab)
+            if visible and self.chk_autoscroll.isChecked():
+                self.pk_table.scrollToBottom()
+            self._pk_summary()
+
+    def _pk_summary(self):
+        m = self.pk_model
+        extra = f"   ·   CRC: ✅ {m.crc_ok}  ❌ {m.crc_bad}" if self.pk_crc.currentData() else ""
+        shown = len(m.rows)
+        tail = _TF("   ·   у таблиці останні {0}", shown) if shown < m.n else ""
+        self.pk_summary.setText(_TF('Пакетів: {0}{1}', m.n, extra) + tail)
+
+    def _copy_packet(self, index):
+        p = self.pk_model.packet(index.row())
+        if p:
+            copy_text(hex_text(p.frame, limit=1 << 20))
 
     def _rebuild_packet_table(self):
-        self.pk_table.setRowCount(0)
-        self._last_frame_ts = None
-        self.frame_count = 0
-        self._crc_ok = self._crc_bad = 0
-        self.pk_table.setUpdatesEnabled(False)
-        for ts, fr in self._packets:
-            self._append_packet_row(ts, fr)
-        self.pk_table.setUpdatesEnabled(True)
+        self._recheck_packets()
 
     def _recheck_packets(self, *_):
-        self._rebuild_packet_table()
+        self.pk_model.checker = self._crc_check if self.pk_crc.currentData() else None
+        self.pk_model.recheck()
+        self._pk_summary()
 
     def _clear_packets(self):
-        self._packets = []
-        self._rebuild_packet_table()
+        self.pk_model.clear()
+        self.frame_count = 0
         self.pk_summary.setText(_T("Пакетів: 0"))
+
+    @property
+    def _packets(self):
+        """Сумісність: [(ts, кадр)] пакетів у таблиці."""
+        return self.pk_model.frames()
 
     # ============================ файли/статистика ============================
     def _toggle_logging(self, on):
@@ -1802,19 +1888,104 @@ class SerialMonitorPage(QWidget):
         rate = self._rx_total - self._last_rx_total
         self._last_rx_total = self._rx_total
         self._rate_rx.append(rate)
-        avg = sum(self._rate_rx) / max(1, len(self._rate_rx))
-        if self.worker or self._rx_total:
-            self.lbl_lines.setText((self.lbl_lines.text().split("   ⇅")[0] if self.worker else "") +
-                                   _TF('   ⇅ RX {0} · TX {1} · {2}/с · рядків {3}', human_size(self._rx_total), human_size(self._tx_total), human_size(avg), self._lines_total))
+        st = self.stats
+        if self.proto.dec is not None:
+            st.proto_ok, st.proto_bad = self.proto.dec.ok, self.proto.dec.bad
+        snap = st.snapshot()
+        lv = snap["levels"]
+        self.sb_rx.setText(f"⬇ {human_size(snap['rx'])} · {fmt_rate(snap['rate'])}")
+        self.sb_tx.setText(f"⬆ {human_size(snap['tx'])}")
+        self.sb_lines.setText(_TF("≡ {0} рядків", snap["lines"]))
+        e, w = lv.get("err", 0), lv.get("warn", 0)
+        self.sb_err.setText(f"⛔ {e}")
+        self.sb_err.setStyleSheet(f"color: {kind_color('err')}; font-weight: 600;" if e else "color: gray;")
+        self.sb_warn.setText(f"⚠ {w}")
+        self.sb_warn.setStyleSheet(f"color: {kind_color('warn')}; font-weight: 600;" if w else "color: gray;")
+        self.sb_pk.setText(_TF("📦 {0}", snap["frames"]) + (f"  ❌{snap['crc_bad']}" if snap["crc_bad"] else ""))
+        cf = snap["connected_for"]
+        self.sb_time.setText(f"⏱ {fmt_dur(cf)}" if cf is not None else "⏱ —")
         if self.tabs.currentIndex() == 1:
             self.plot.update()
             rows = []
             for s in self.plot.series.values():
-                st = s.stats()
-                if st:
-                    rows.append(f"<span style='color:{s.color}'>■</span> <b>{s.name}</b>: {fmt_num(st['last'])}"
-                                f"<br>&nbsp;&nbsp;min {fmt_num(st['min'])} · max {fmt_num(st['max'])} · avg {fmt_num(st['avg'])}")
+                stt = s.stats()
+                if stt:
+                    rows.append(f"<span style='color:{s.color}'>■</span> <b>{s.name}</b>: {fmt_num(stt['last'])}"
+                                f"<br>&nbsp;&nbsp;min {fmt_num(stt['min'])} · max {fmt_num(stt['max'])} · avg {fmt_num(stt['avg'])}")
             self.stats_label.setText("<br>".join(rows))
+        elif self.tabs.currentWidget() is self.stats_view:
+            self.stats_view.refresh()
+
+    # ============================ рядок стану ============================
+    def _build_status_bar(self):
+        row = QHBoxLayout()
+        row.setContentsMargins(4, 0, 4, 0)
+        row.setSpacing(14)
+        mk = lambda tip: (lambda lb: (lb.setToolTip(tip), lb.setStyleSheet("color: gray;"), lb)[2])(QLabel(""))
+        self.sb_rx = mk(_T("Отримано всього · швидкість за останні 3 с"))
+        self.sb_tx = mk(_T("Надіслано всього"))
+        self.sb_lines = mk(_T("Завершених рядків"))
+        self.sb_pk = mk(_T("Пакетів (вкладка «Пакети») · з помилкою CRC"))
+        self.sb_time = mk(_T("Тривалість поточного з'єднання"))
+        self.sb_err = TransparentPushButton("⛔ 0")
+        self.sb_err.setToolTip(_T("Рядків з помилками. Клік / F8 — до наступної, Shift+F8 — до попередньої"))
+        self.sb_err.clicked.connect(lambda: self.jump_to("err"))
+        self.sb_warn = TransparentPushButton("⚠ 0")
+        self.sb_warn.setToolTip(_T("Рядків з попередженнями. Клік — до наступного"))
+        self.sb_warn.clicked.connect(lambda: self.jump_to("warn"))
+        for w in (self.sb_rx, self.sb_tx, self.sb_lines, self.sb_err, self.sb_warn, self.sb_pk):
+            row.addWidget(w)
+        row.addStretch(1)
+        row.addWidget(self.sb_time)
+        return row
+
+    def jump_to(self, kind, backward=False):
+        """Перейти в терміналі до наступного (попереднього) рядка з помилкою / попередженням."""
+        want = BLOCK_STATE[kind]
+        if self.tabs.currentIndex() != 0:
+            self.tabs.setCurrentIndex(0)
+        doc = self.term.document()
+        cur = self.term.textCursor()
+        b = cur.block()
+        b = b.previous() if backward else b.next()
+        wrapped = False
+        while True:
+            if not b.isValid():
+                if wrapped:
+                    return False
+                wrapped = True
+                b = doc.lastBlock() if backward else doc.firstBlock()
+                continue
+            if b.userState() == want:
+                break
+            b = b.previous() if backward else b.next()
+        self.chk_autoscroll.setChecked(False)
+        c = QTextCursor(b)
+        c.select(QTextCursor.SelectionType.LineUnderCursor)
+        self.term.setTextCursor(c)
+        self.term.centerCursor()
+        return True
+
+    def add_marker(self):
+        """Мітка в потоці (Ctrl+M): помітити момент («натиснув кнопку», «вмикаю мотор») і потім знайти його."""
+        self._markers += 1
+        self.stats.markers = self._markers
+        self._sys(_TF("📍 Мітка {0} · {1}", self._markers, time.strftime("%H:%M:%S")), "warn")
+
+    def _reset_stats(self):
+        connected = self.stats.connected_at
+        self.stats.reset()
+        if connected:
+            self.stats.connected_at = connected
+            self.stats.connections = 1
+        self.stats_view.refresh()
+
+    def _on_tab(self, i):
+        w = self.tabs.widget(i)
+        if w is self._pk_tab and self.chk_autoscroll.isChecked():
+            self.pk_table.scrollToBottom()
+        elif w is self.stats_view:
+            self.stats_view.refresh()
 
     def _on_crash_decoded(self, rep):
         n = self.notify

@@ -71,7 +71,12 @@ class Card(QFrame):
         else:
             self.head = None
         self.body = lay
-        settings.changed.connect(lambda: self.setStyleSheet(card_qss()))
+        # метод QObject, а не lambda: PyQt сам від'єднає його, коли картку знищать (lambda лишалась би
+        # підключеною і при зміні теми звертались би до видаленого віджета → аварійне завершення)
+        settings.changed.connect(self._restyle)
+
+    def _restyle(self):
+        self.setStyleSheet(card_qss())
 
 
 class PageHeader(QWidget):
@@ -86,9 +91,10 @@ class PageHeader(QWidget):
         if key:
             # векторна Fluent-іконка розділу в тонованому бейджі — однаково на всіх сторінках і в навігації
             self._badge_key = key
+            self._badge = ic
             ic.setPixmap(badge_pixmap(key, 44, is_dark()))
             ic.setFixedSize(44, 44)
-            settings.changed.connect(lambda: ic.setPixmap(badge_pixmap(key, 44, is_dark())))
+            settings.changed.connect(self._update_badge)
         else:
             ic.setText(icon)
             f = ic.font()
@@ -107,6 +113,10 @@ class PageHeader(QWidget):
         self.right = QHBoxLayout()
         self.right.setSpacing(8)
         lay.addLayout(self.right)
+
+    def _update_badge(self):
+        from .icons import badge_pixmap
+        self._badge.setPixmap(badge_pixmap(self._badge_key, 44, is_dark()))
 
 
 class Chip(QLabel):

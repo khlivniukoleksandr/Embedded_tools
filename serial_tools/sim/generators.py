@@ -306,6 +306,135 @@ class CrsfGen(Gen):
                 out += crsf_frame(0x21, str(self.p.get("mode") or "ACRO").encode()[:15] + b"\0")
         return out
 
+    def on_rx(self, data, t):
+        """Пульт/конфігуратор питає: PING → DEVICE_INFO від TX-модуля й приймача; PARAMETER_READ/WRITE."""
+        if not hasattr(self, "_devs"):
+            self._devs = {d.addr: d for d in (_elrs_tx(), _elrs_rx())}
+            self._rxb = bytearray()
+        self._rxb += data
+        out = b""
+        buf = self._rxb
+        while len(buf) >= 4:
+            if buf[0] not in (0xC8, 0xEA, 0xEC, 0xEE):
+                del buf[:1]
+                continue
+            ln = buf[1]
+            if ln < 2 or ln > 62:
+                del buf[:1]
+                continue
+            if len(buf) < ln + 2:
+                break
+            fr = bytes(buf[:ln + 2])
+            del buf[:ln + 2]
+            if crc8_dvb_s2(fr[2:-1]) != fr[-1] or len(fr) < 6:
+                continue
+            ftype, dest, origin, pl = fr[2], fr[3], fr[4], fr[5:-1]
+            if ftype == 0x28:
+                for d in self._devs.values():
+                    out += d.info(origin)
+            elif ftype == 0x2C and dest in self._devs and len(pl) >= 2:
+                out += self._devs[dest].entry(origin, pl[0], pl[1])
+            elif ftype == 0x2D and dest in self._devs and pl:
+                self._devs[dest].write(pl[0], pl[1:])
+        return out
+
+
+class _ElrsDevice:
+    """Пристрій ELRS для симулятора: дерево параметрів CRSF, відповіді шматками, команди з підтвердженням."""
+    CHUNK = 24
+
+    def __init__(self, addr, name, serial, sw, fields):
+        self.addr, self.name, self.serial, self.sw = addr, name, serial, sw
+        self.fields = fields                       # [dict(parent, type, name, …)] — індекс = позиція + 1
+
+    def info(self, origin):
+        pl = bytes([origin, self.addr]) + self.name.encode() + b"\0" + self.serial + (0x00010000).to_bytes(4, "big")
+        pl += bytes([0, *self.sw]) + bytes([len(self.fields), 0])
+        return crsf_frame(0x29, pl, addr=0xEA)
+
+    def _blob(self, f):
+        b = bytes([f["parent"], f["type"] | (0x80 if f.get("hidden") else 0)]) + f["name"].encode() + b"\0"
+        t = f["type"]
+        if t == 9:
+            b += ";".join(f["options"]).encode() + b"\0" + bytes([f["value"], 0, len(f["options"]) - 1, f.get("default", 0)])
+            b += f.get("unit", "").encode() + b"\0"
+        elif t == 0:
+            b += bytes([f["value"], f["min"], f["max"], f.get("default", f["min"])]) + f.get("unit", "").encode() + b"\0"
+        elif t == 11:
+            b += bytes(f.get("children", [])) + b"\xff"
+        elif t in (10, 12):
+            b += f["value"].encode() + b"\0"
+        elif t == 13:
+            b += bytes([f["status"], 200]) + f.get("info", "").encode() + b"\0"
+        return b
+
+    def entry(self, origin, idx, chunk):
+        if not 1 <= idx <= len(self.fields):
+            return b""
+        blob = self._blob(self.fields[idx - 1])
+        parts = [blob[k:k + self.CHUNK] for k in range(0, len(blob), self.CHUNK)] or [b""]
+        if chunk >= len(parts):
+            return b""
+        rem = len(parts) - chunk - 1
+        return crsf_frame(0x2B, bytes([origin, self.addr, idx, rem]) + parts[chunk], addr=0xEA)
+
+    def write(self, idx, data):
+        if not 1 <= idx <= len(self.fields) or not data:
+            return
+        f = self.fields[idx - 1]
+        if f["type"] in (0, 9):
+            f["value"] = data[0]
+        elif f["type"] == 13:
+            st = data[0]
+            if st == 1:                               # START
+                if f.get("confirm"):
+                    f["status"], f["info"] = 3, f["confirm"]
+                else:
+                    f["status"], f["info"], f["_t"] = 2, f.get("busy", "Working…"), 0
+            elif st == 4:                             # CONFIRM
+                f["status"], f["info"], f["_t"] = 2, f.get("busy", "Working…"), 0
+            elif st == 5:                             # CANCEL
+                f["status"], f["info"] = 0, ""
+            elif st == 6 and f["status"] == 2:        # POLL
+                f["_t"] = f.get("_t", 0) + 1
+                if f["_t"] >= 3:
+                    f["status"], f["info"] = 0, f.get("done", "")
+
+
+def _elrs_tx():
+    F = []
+
+    def add(**kw):
+        F.append(kw)
+        return len(F)
+    add(parent=0, type=9, name="Packet Rate", options=["50Hz(-115dBm)", "100Hz Full(-112dBm)", "150Hz(-112dBm)",
+                                                       "250Hz(-108dBm)", "333Hz Full(-105dBm)", "500Hz(-105dBm)"], value=3)
+    add(parent=0, type=9, name="Telem Ratio", options=["Std", "Off", "1:128", "1:64", "1:32", "1:16", "1:8", "1:4",
+                                                       "1:2", "Race"], value=0)
+    add(parent=0, type=9, name="Switch Mode", options=["Hybrid", "Wide"], value=1)
+    add(parent=0, type=9, name="Model Match", options=["Off", "On"], value=0)
+    pw = add(parent=0, type=11, name="TX Power (100mW)", children=[])
+    a = add(parent=pw, type=9, name="Max Power", options=["10", "25", "50", "100", "250"], value=3, unit="mW")
+    b = add(parent=pw, type=9, name="Dynamic", options=["Off", "Dyn", "AUX9", "AUX10", "AUX11", "AUX12"], value=1)
+    F[pw - 1]["children"] = [a, b]
+    wf = add(parent=0, type=11, name="WiFi Connectivity", children=[])
+    c = add(parent=wf, type=13, name="Enable WiFi", status=0, busy="WiFi Running…", done="")
+    F[wf - 1]["children"] = [c]
+    add(parent=0, type=13, name="Bind", status=0, busy="Binding…", done="")
+    add(parent=0, type=13, name="Reset to defaults", status=0, confirm="Reset all settings?", busy="Resetting…")
+    add(parent=0, type=12, name="Version", value="3.4.3 ISM2G4")
+    add(parent=0, type=0, name="Fan Threshold", value=30, min=10, max=100, unit="mW")
+    return _ElrsDevice(0xEE, "ELRS 2400 TX (sim)", b"ELRS", (3, 4, 3), F)
+
+
+def _elrs_rx():
+    F = [dict(parent=0, type=9, name="Protocol", options=["CRSF", "Inverted CRSF", "SBUS", "Inverted SBUS",
+                                                           "SUMD", "DJI RS Pro"], value=0),
+         dict(parent=0, type=9, name="Model Id", options=["Off"] + [str(i) for i in range(64)], value=0),
+         dict(parent=0, type=13, name="Enable WiFi", status=0, busy="WiFi Running…"),
+         dict(parent=0, type=12, name="Version", value="3.4.3 RX")]
+    return _ElrsDevice(0xEC, "ELRS RX (sim)", b"ELRS", (3, 4, 3), F)
+
 
 class SbusGen(Gen):
     key = "sbus"
@@ -364,6 +493,13 @@ class MavlinkGen(Gen):
         self.params = {n: [v, ty] for n, v, ty in self.PARAMS_LIST}
         self.queue = []
         self.rx = bytearray()
+        self.armed = self.p.get("armed", True) in (True, "true", 1, "1")
+        self.mode = None
+        lat0, lon0 = float(self.p["lat"]), float(self.p["lon"])
+        k = 111320 * math.cos(math.radians(lat0))
+        # місія: зліт, 4 точки квадратом, повернення
+        self.mission = [(22, lat0, lon0, 20.0)] + [(16, lat0 + dy / 111320, lon0 + dx / k, 30.0)
+                                                    for dx, dy in ((60, 0), (60, 60), (0, 60), (0, 0))] + [(20, 0.0, 0.0, 0.0)]
 
     def _pk(self, name, vals):
         from ..protocols.mavlink import defs, mav_pack
@@ -385,11 +521,22 @@ class MavlinkGen(Gen):
                 out += self._param(self.queue.pop(0))
         veh = self.p["vehicle"]
         mtype = {"copter": 2, "plane": 1, "rover": 10}[veh]
-        armed = self.p.get("armed", True) in (True, "true", 1, "1")
+        armed = self.armed
+        if self.mode is None:
+            self.mode = 5 if veh == "copter" else 10
         if self.i % 10 == 1:
-            out += self._pk("HEARTBEAT", {"type": mtype, "autopilot": 3, "base_mode": 0x81 | (0x80 if armed else 0) | 0x10,
-                                          "custom_mode": 5 if veh == "copter" else 10, "system_status": 4 if armed else 3,
+            out += self._pk("HEARTBEAT", {"type": mtype, "autopilot": 3, "base_mode": 0x01 | (0x80 if armed else 0) | 0x10,
+                                          "custom_mode": self.mode, "system_status": 4 if armed else 3,
                                           "mavlink_version": 3})
+            out += self._pk("HOME_POSITION", {"latitude": int(float(self.p["lat"]) * 1e7),
+                                              "longitude": int(float(self.p["lon"]) * 1e7), "altitude": 180000,
+                                              "q": [1, 0, 0, 0]})
+            vbc = self.v("vbat", t) / 4
+            out += self._pk("BATTERY_STATUS", {"voltages": [int(vbc * 1000 + d) for d in (0, 8, -5, 3)] + [65535] * 6,
+                                               "current_battery": int(1200 + 300 * math.sin(t)), "current_consumed": int(t * 2),
+                                               "energy_consumed": -1, "temperature": 3100, "battery_remaining": 70,
+                                               "id": 0, "battery_function": 0, "type": 1})
+            out += self._pk("EXTENDED_SYS_STATE", {"vtol_state": 0, "landed_state": 2 if armed else 1})
             vb = self.v("vbat", t)
             out += self._pk("SYS_STATUS", {"voltage_battery": int(vb * 1000), "current_battery": int(1200 + 300 * math.sin(t)),
                                            "battery_remaining": int(max(0, min(100, (vb - 14) / 2.6 * 100))),
@@ -451,15 +598,36 @@ class MavlinkGen(Gen):
                 self.queue = list(range(len(self.params)))
             elif nm == "PARAM_REQUEST_READ":
                 pid = str(f.get("param_id", "")).strip("\0")
+                idx = int(f.get("param_index", -1))
                 if pid in self.params:
                     out += self._param(list(self.params).index(pid))
+                elif 0 <= idx < len(self.params):
+                    out += self._param(idx)
+            elif nm == "MISSION_REQUEST_LIST":
+                out += self._pk("MISSION_COUNT", {"count": len(self.mission), "target_system": 255,
+                                                  "target_component": 190, "mission_type": 0})
+            elif nm in ("MISSION_REQUEST_INT", "MISSION_REQUEST"):
+                sq = int(f.get("seq", 0))
+                if 0 <= sq < len(self.mission):
+                    cmd, la, lo, al = self.mission[sq]
+                    out += self._pk("MISSION_ITEM_INT", {"seq": sq, "command": cmd, "frame": 3, "x": int(la * 1e7),
+                                                         "y": int(lo * 1e7), "z": al, "autocontinue": 1,
+                                                         "target_system": 255, "target_component": 190, "mission_type": 0})
             elif nm == "PARAM_SET":
                 pid = str(f.get("param_id", "")).strip("\0")
                 if pid in self.params:
                     self.params[pid][0] = float(f.get("param_value", 0))
                     out += self._param(list(self.params).index(pid))
             elif nm == "COMMAND_LONG":
-                out += self._pk("COMMAND_ACK", {"command": int(f.get("command", 0)), "result": 0})
+                cmd = int(f.get("command", 0))
+                res = 0
+                if cmd == 400:                      # ARM / DISARM
+                    self.armed = f.get("param1", 0) >= 0.5
+                elif cmd == 176:                    # DO_SET_MODE
+                    self.mode = int(f.get("param2", 0))
+                elif cmd == 512:                    # REQUEST_MESSAGE
+                    res = 0
+                out += self._pk("COMMAND_ACK", {"command": cmd, "result": res})
         return out
 
 
@@ -482,12 +650,51 @@ class MspGen(Gen):
               P("name", _T("Ім'я дрона"), "str", "SIM-QUAD"), P("vbat", _T("Батарея, В"), "str", "16.4 - (t % 300)/300*2"),
               P("armed", _T("Озброєний"), "bool", False)]
 
+    DIFF = ("# diff all\r\n\r\n# version\r\n# Betaflight / STM32F405 (S405) 4.5.1 Nov 15 2024 / 12:00:00 (sim) MSP API: 1.46"
+            "\r\n\r\n# start the command batch\r\nbatch start\r\n\r\nboard_name MATEKF405\r\n\r\n# feature\r\n"
+            "feature GPS\r\nfeature TELEMETRY\r\n\r\n# serial\r\nserial 1 64 115200 57600 0 115200\r\n\r\n"
+            "# aux\r\naux 0 0 0 1700 2100 0 0\r\naux 1 1 1 900 1300 0 0\r\n\r\n# master\r\nset motor_pwm_protocol = DSHOT600"
+            "\r\nset name = {name}\r\nset vbat_max_cell_voltage = 435\r\n\r\nprofile 0\r\n\r\n# profile 0\r\n"
+            "set p_roll = {p_roll}\r\nset d_roll = 38\r\n\r\nrateprofile 0\r\n\r\n# rateprofile 0\r\n"
+            "set roll_rc_rate = 100\r\n\r\n# end the command batch\r\nbatch end\r\n")
+
     def __init__(self, params=None):
         super().__init__(params)
         self.rx = bytearray()
+        self.cli = False
+        self.cli_vals = {"p_roll": "45", "name": str(self.p.get("name") or "SIM-QUAD")}
+        self.motors = [1000] * 8
+
+    def _cli_line(self, line):
+        c = line.strip()
+        low = c.lower()
+        if low in ("diff", "diff all", "dump", "dump all"):
+            out = self.DIFF.format(**self.cli_vals)
+        elif low == "version":
+            out = "# Betaflight / STM32F405 (S405) 4.5.1 Nov 15 2024 / 12:00:00 (sim) MSP API: 1.46\r\n"
+        elif low.startswith("get "):
+            k = c[4:].strip()
+            out = f"{k} = {self.cli_vals.get(k, '0')}\r\n" if k in self.cli_vals else f"Invalid name: {k}\r\n"
+        elif low.startswith("set "):
+            k, _, v = c[4:].partition("=")
+            k, v = k.strip(), v.strip()
+            self.cli_vals[k] = v
+            out = f"{k} set to {v}\r\n"
+        elif low in ("exit", "save"):
+            self.cli = False
+            return ("\r\nLeaving CLI mode, unsaved changes lost.\r\n" if low == "exit" else "\r\nSaving\r\n") + "Rebooting\r\n"
+        elif low == "status":
+            out = "MCU F405 Clock=168MHz, Vref=3.30V, Core temp=41degC\r\nCPU:6%, cycle time: 125\r\n"
+        elif not c:
+            out = ""
+        else:
+            out = f"Invalid command: {c}\r\n"
+        return c + "\r\n" + out + "\r\n# "
 
     def _answer(self, cmd, t):
         armed = self.p.get("armed") in (True, "true", 1, "1")
+        if cmd == 104:
+            return struct.pack("<8H", *self.motors)
         vb = self.v("vbat", t)
         if cmd == 1:
             return bytes([0, 1, 46])
@@ -524,6 +731,19 @@ class MspGen(Gen):
     def on_rx(self, data, t):
         self.rx += data
         out = b""
+        if self.cli:
+            while b"\n" in self.rx or b"\r" in self.rx:
+                s_ = bytes(self.rx).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                line, _, rest = s_.partition(b"\n")
+                self.rx = bytearray(rest)
+                out += self._cli_line(line.decode("utf-8", "replace")).encode()
+            return out
+        k = self.rx.find(b"#")
+        if k >= 0 and self.rx.find(b"$M<") in (-1,) + tuple(range(k + 1, len(self.rx))):
+            # «#» поза MSP-кадром → вхід у CLI (як у Betaflight)
+            self.cli = True
+            del self.rx[:k + 1]
+            return b"\r\nEntering CLI Mode, type 'exit' to return, or 'help'\r\n\r\n# " + self.on_rx(b"", t)
         while True:
             i = self.rx.find(b"$M<")
             if i < 0:
@@ -536,7 +756,12 @@ class MspGen(Gen):
             if len(self.rx) < 6 + n:
                 break
             cmd = self.rx[4]
+            body = bytes(self.rx[5:5 + n])
             del self.rx[:6 + n]
+            if cmd == 214 and len(body) >= 16:
+                self.motors = list(struct.unpack("<8H", body[:16]))
+                out += msp_resp(cmd, b"")
+                continue
             p = self._answer(cmd, t)
             out += msp_resp(cmd, p) if p is not None else b"$M!" + bytes([0, cmd, cmd])
         return out
@@ -749,6 +974,166 @@ class SlcanGen(Gen):
         return out
 
 
+class DroneCanGen(SlcanGen):
+    """DroneCAN-шина дрона: GPS, 4 ESC, батарея, компас (+ вузол без адреси, що просить динамічну)."""
+    key = "dronecan"
+    name = _T("🛰 DroneCAN-шина дрона (SLCAN)")
+    descr = _T("Вузли GPS, ESC ×4, батарея й компас шлють NodeStatus і дані; відповідають на GetNodeInfo, "
+               "param.GetSet, RestartNode. Ще один вузол без адреси просить динамічну (dynamic node ID allocation).")
+    rate = 100.0
+    PARAMS = [P("lat", _T("Широта"), "float", 50.4501), P("lon", _T("Довгота"), "float", 30.5234),
+              P("anon", _T("Вузол без адреси (потрібен allocator)"), "bool", True),
+              P("auto_open", _T("Слати без команди «O»"), "bool", True)]
+    NODES = {10: "org.ardupilot.sim_gps", 20: "com.sim.esc4in1", 30: "com.sim.battery_mon", 40: "org.ardupilot.sim_mag"}
+
+    def __init__(self, params=None):
+        super().__init__(params)
+        self.ts_on = False
+        self.tid = {}
+        self.uptime0 = None
+        self.params = {nid: [["CAN_NODE", nid, 0, 127], ["RATE_HZ", 10, 1, 100], ["GAIN", 1.5, 0.0, 10.0],
+                             ["NAME", self.NODES[nid].split(".")[-1]]] for nid in self.NODES}
+        self.anon_uid = bytes(range(0xA0, 0xB0))
+        self.anon_id = None
+        self.anon_stage = 0
+        self.rxt = {}
+
+    def _t(self, key):
+        v = self.tid.get(key, 0)
+        self.tid[key] = (v + 1) & 31
+        return v
+
+    def _frames(self, cid, payload, sig=None):
+        from drones.dronecan import split_transfer
+        out = b""
+        for fr in split_transfer(payload, self._t(cid), sig or 0x1234):
+            out += f"T{cid:08X}{len(fr)}{fr.hex().upper()}\r".encode()
+        return out
+
+    def tick(self, t):
+        from drones import dronecan as dc
+        if not self.open:
+            return b""
+        if self.uptime0 is None:
+            self.uptime0 = t
+        self.i += 1
+        up = int(t - self.uptime0)
+        out = b""
+        k = self.i % 10
+        if self.i % 100 == 1:                       # 1 Гц: NodeStatus усіх вузлів
+            for nid in self.NODES:
+                out += self._frames(dc.msg_id(341, nid), dc.enc_node_status(up, 0 if nid != 40 else 1, 0, 0, nid))
+            if self.anon_id:
+                out += self._frames(dc.msg_id(341, self.anon_id), dc.enc_node_status(up))
+        if k == 2:                                  # 10 Гц: ESC
+            for e in range(4):
+                rpm = int(9000 + 800 * math.sin(t + e))
+                out += self._frames(dc.msg_id(1034, 20), dc.enc_esc_status(e, 16.2 - 0.1 * e, 4 + math.sin(t), 41 + e, rpm,
+                                                                         38 + e), dc.SIGNATURE["esc.Status"])
+        if k == 5:                                  # 10 Гц: GPS
+            out += self._frames(dc.msg_id(1063, 10), dc.enc_fix2(float(self.p["lat"]) + 1e-5 * math.sin(t / 10),
+                                                                 float(self.p["lon"]) + 1e-5 * math.cos(t / 10), 182.5),
+                                dc.SIGNATURE["Fix2"])
+        if k == 7 and self.i % 50 == 7:             # 2 Гц: батарея і компас
+            out += self._frames(dc.msg_id(1092, 30), dc.enc_battery(16.4 - t / 600, 12.5 + math.sin(t), 74),
+                                dc.SIGNATURE["BatteryInfo"])
+            out += self._frames(dc.msg_id(1002, 40), dc.BitWriter().u(8, 0).f16(0.21).f16(-0.05).f16(0.42).bytes())
+        if self.i % 700 == 3:
+            out += self._frames(dc.msg_id(16383, 10), dc.enc_log(1, "gps", "u-blox M10 detected, 10 Hz"),
+                                dc.SIGNATURE["LogMessage"])
+        if self.p.get("anon") in (True, "true", 1, "1") and not self.anon_id and self.i % 100 == 50:
+            self.anon_stage = 0                     # щосекунди починати запит адреси з першої частини
+            out += self._anon(0)
+        return out
+
+    def _anon(self, stage):
+        from drones import dronecan as dc
+        part = (self.anon_uid[:6], self.anon_uid[6:12], self.anon_uid[12:])[stage]
+        payload = dc.enc_allocation(0, part, first=stage == 0)
+        cid = (16 << 24) | (0x1234 << 10) | (1 << 8)      # анонімний кадр: дискримінатор + 2 біти типу
+        return f"T{cid:08X}{len(payload) + 1}{(payload + bytes([0xC0 | self._t(cid)])).hex().upper()}\r".encode()
+
+    def on_rx(self, data, t):
+        from drones import dronecan as dc
+        out = b""
+        self.rx += data
+        while b"\r" in self.rx:
+            ln, _, rest = bytes(self.rx).partition(b"\r")
+            self.rx = bytearray(rest)
+            c = ln.decode("ascii", "replace").strip()
+            if not c:
+                continue
+            if c[0] != "T":
+                keep, self.rx = self.rx, bytearray()      # SlcanGen.on_rx користується тим самим буфером
+                out += SlcanGen.on_rx(self, c.encode() + b"\r", t)
+                self.rx = keep
+                continue
+            out += b"z\r"
+            cid, n = int(c[1:9], 16), int(c[9], 16)
+            fr = bytes.fromhex(c[10:10 + 2 * n])
+            tail = fr[-1]
+            key = cid
+            if tail & 0x80 and tail & 0x40:
+                payload = fr[:-1]
+            elif tail & 0x80:
+                self.rxt[key] = bytearray(fr[:-1])
+                continue
+            else:
+                self.rxt.setdefault(key, bytearray()).extend(fr[:-1])
+                if not tail & 0x40:
+                    continue
+                payload = bytes(self.rxt.pop(key)[2:])
+            info = dc.parse_id(cid)
+            out += self._serve(info, payload, t)
+        return out
+
+    def _serve(self, info, payload, t):
+        from drones import dronecan as dc
+        if not info["service"]:
+            if info["type_id"] == 1 and not info["anonymous"]:          # відповідь allocator-а
+                a = dc.dec_allocation(dc.BitReader(payload))
+                uid = bytes.fromhex(a["unique_id"])
+                if a["node_id"] and uid == self.anon_uid:
+                    self.anon_id = a["node_id"]
+                    self.NODES = dict(self.NODES, **{a["node_id"]: "com.sim.rangefinder"})
+                    self.params[a["node_id"]] = [["CAN_NODE", a["node_id"], 0, 127]]
+                elif not a["node_id"] and self.anon_uid.startswith(uid) and len(uid) in (6, 12):
+                    return self._anon(len(uid) // 6)
+            return b""
+        if not info["request"] or info["dst"] not in self.NODES:
+            return b""
+        nid, tid, src = info["dst"], info["type_id"], info["src"]
+        rid = dc.srv_id(tid, False, src, nid)
+        if tid == 1:
+            up = int(t - (self.uptime0 or t))
+            return self._frames(rid, dc.enc_node_info(up, self.NODES[nid], (1, 4), (2, 0), bytes([nid]) * 16, 0x8178AB40),
+                                dc.SIGNATURE["GetNodeInfo"])
+        if tid == 5:
+            self.uptime0 = t
+            return self._frames(rid, b"\x01")
+        if tid == 10:
+            return self._frames(rid, dc.BitWriter().i(48, 0).u(1, 1).bytes())
+        if tid == 11:
+            req = dc.dec_getset_req(payload)
+            plist = self.params.get(nid, [])
+            row = None
+            if req["name"]:
+                row = next((r for r in plist if r[0] == req["name"]), None)
+            elif req["index"] < len(plist):
+                row = plist[req["index"]]
+            if row is None:
+                return self._frames(rid, dc.enc_getset_resp(None), dc.SIGNATURE["GetSet"])
+            if req["value"] is not None:
+                row[1] = req["value"] if not isinstance(row[1], int) or isinstance(req["value"], bool) else int(req["value"])
+            if len(row) == 4:
+                val = row[1]
+                mn, mx = row[2], row[3]
+                return self._frames(rid, dc.enc_getset_resp(val, val if not req["value"] else None, mx, mn, row[0]),
+                                    dc.SIGNATURE["GetSet"])
+            return self._frames(rid, dc.enc_getset_resp(row[1], None, None, None, row[0]), dc.SIGNATURE["GetSet"])
+        return b""
+
+
 # ------------------------------ сирі дані ------------------------------
 class RawGen(Gen):
     key = "raw"
@@ -874,7 +1259,7 @@ def _split_top(s):
 
 
 GENERATORS = [KvGen, LogGen, NmeaGen, CrsfGen, MavlinkGen, MspGen, SbusGen, IbusGen, SportGen, ModbusGen, SlcanGen,
-              CustomGen, RawGen]
+              DroneCanGen, CustomGen, RawGen]
 from .extra_gens import EXTRA_GENS  # noqa: E402  (після Gen/P/ev — extra_gens їх імпортує)
 GENERATORS[-2:-2] = EXTRA_GENS
 BY_KEY = {g.key: g for g in GENERATORS}

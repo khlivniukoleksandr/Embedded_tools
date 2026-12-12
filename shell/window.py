@@ -14,24 +14,9 @@ from core.icons import SECTIONS
 from core.ui import kind_color
 from core.notifier import Notifier
 from core.styles import apply_theme
-from board_designer.page import BoardDesignerPage
-from devices.page import UsbPage
-from cameras.page import CamerasPage
-from linux_boards.page import LinuxBoardsPage
-from reference.page import ReferencePage
-from projects.page import BuildPage
-from iot.page import IotPage
-from flashers.page import FlashersPage
-from debug.page import DebugPage
-from buses.page import BusesPage
-from firmware.esp32 import Esp32Page
-from firmware.stm32 import Stm32Page
 from serial_tools.monitor import SerialMonitorPage
 from serial_tools.ports import FAMILY_ICON, PortWatcher
-from serial_tools.sim.page import SimulatorPage
-from serial_tools.tools_page import ToolsPage
 from ssh.workspace import SshWorkspace
-from ros_tools.page import Ros2Page
 from .home import HomePage
 
 NAV = [(k, ic, t) for _g, items in SECTIONS for k, ic, t, _d, _c in items]
@@ -147,51 +132,29 @@ class ShellWindow(QMainWindow):
         self.setCentralWidget(central)
 
         # ---- сторінки ----
+        # SSH (моніторинг груп працює у фоні) і Serial (статус у боковій панелі, відкриття порту з будь-якого розділу)
+        # створюються одразу; решта — при першому відкритті або першому зверненні (self.ros2, self.tools…).
         self.ssh = SshWorkspace(notifier=self.notifier)
         self.ssh.activate_requested.connect(lambda: self.go("ssh"))
         self.ssh.serial_requested.connect(lambda prof: (self.go("serial"), self.serial.show_ssh_board(prof)))
         self.serial = SerialMonitorPage()
-        self.esp = Esp32Page()
-        self.stm32 = Stm32Page()
-        self.tools = ToolsPage()
-        self.boards = BoardDesignerPage()
-        self.sim = SimulatorPage()
-        self.usb = UsbPage()
-        self.build = BuildPage()
-        self.iot = IotPage()
-        self.mcu = FlashersPage()
-        self.debug = DebugPage()
-        self.buses = BusesPage()
-        self.cameras = CamerasPage()
-        self.cameras.notify.connect(self.notifier.show_message)
-        self.cameras.open_build_project.connect(lambda folder: (self.go("build"), self.build.add_project(folder)))
-        self.linux = LinuxBoardsPage()
-        self.linux.notify.connect(self.notifier.show_message)
-        self.linux.open_ssh.connect(self._linux_ssh)
-        self.linux.open_serial.connect(lambda prof: (self.ssh.reload_sessions(), self.go("serial"),
-                                                     self.serial.show_ssh_board(prof)))
-        self.linux.open_camera.connect(lambda name, url: (self.go("cameras"), self.cameras.add_stream(name, url)))
-        self.iot.open_ssh_host.connect(self._ssh_to_host)
-        self.ros2 = Ros2Page()
-        self.ros2.t_bridge.attach_serial(self.serial)
-        self.reference = ReferencePage()
-        self.ros2.t_uros.open_article.connect(lambda aid: (self.go("reference"), self.reference.open_article(aid)))
-        self.reference.notify.connect(self.notifier.show_message)
-        self.reference.send_to_terminal.connect(self._to_terminal)
         from core import hints
         hints.hub().suggest.connect(self._reference_hint)
         self.ssh.global_palette = self.open_palette
         for seq in ("Ctrl+K", "Ctrl+Shift+K"):
             QShortcut(QKeySequence(seq), self, activated=self.open_palette)
         self.home = HomePage(self._status)
-        self.pages = {"home": self.home, "ssh": self.ssh, "serial": self.serial, "esp32": self.esp,
-                      "stm32": self.stm32, "mcu": self.mcu, "debug": self.debug, "buses": self.buses, "boards": self.boards, "sim": self.sim,
-                      "tools": self.tools, "build": self.build, "iot": self.iot, "usb": self.usb,
-                      "cameras": self.cameras, "linux": self.linux, "ros2": self.ros2,
-                      "reference": self.reference}
+        self.pages = LazyPages(self, {"home": self.home, "ssh": self.ssh, "serial": self.serial})
         self._holders = {}
-        for key, w in self.pages.items():
-            holder = self._scroll_wrap(w) if key != "home" else w
+        for key in PAGE_ATTR:
+            if key == "home":
+                holder = self.home
+            else:
+                holder = QWidget()
+                hl = QVBoxLayout(holder)
+                hl.setContentsMargins(0, 0, 0, 0)
+                if key in self.pages.built_keys():
+                    hl.addWidget(self._scroll_wrap(self.pages[key]))
             self._holders[key] = holder
             self.stack.addWidget(holder)
 
@@ -199,23 +162,15 @@ class ShellWindow(QMainWindow):
         self.home.open_serial.connect(self.open_serial)
         self.home.open_esp.connect(self.open_esp)
         self.home.open_stm32.connect(self.open_stm32)
-        for page, fam in ((self.esp, "esp"), (self.stm32, "stm32")):
-            page.open_monitor.connect(self.open_serial)
-            page.open_designer.connect(lambda f=fam: (self.go("boards"), self.boards.start_for_family(f)))
-            page.notify.connect(self.notifier.show_message)
-        self.boards.open_monitor.connect(self._designer_monitor)
-        self.boards.request_flash.connect(self._designer_flash)
-        self.build.request_flash.connect(self._designer_flash)
-        self.build.open_monitor.connect(self._designer_monitor)
         self.serial.notify.connect(self.notifier.show_message)
         self.serial.open_simulator.connect(lambda: self.go("sim"))
-        self.sim.run_in_monitor.connect(lambda sid: (self.go("serial"), self.serial.start_simulation(sid)))
         self.serial.status_changed.connect(lambda *_: self._update_rail())
 
         self.watcher.added.connect(self._usb_added)
         self.watcher.removed.connect(self._usb_removed)
-        self.watcher.changed.connect(lambda _: self._update_rail())
-        self.watcher.usb_changed.connect(lambda _: self._update_rail())
+        # метод, а не lambda: PyQt від'єднає його, коли об'єкт знищать (PortWatcher — глобальний)
+        self.watcher.changed.connect(self._on_ports_changed)
+        self.watcher.usb_changed.connect(self._on_ports_changed)
         settings.changed.connect(self._restyle)
 
         self._collapsed = bool(settings.get("nav_collapsed"))
@@ -234,6 +189,14 @@ class ShellWindow(QMainWindow):
         work_sessions.restore_last_on_start(self)
         self._upd = None
         QTimer.singleShot(6000, self._auto_update_check)
+
+    def __getattr__(self, name):
+        # self.ros2, self.tools… — сторінка створюється при першому зверненні
+        key = ATTR_PAGE.get(name)
+        pages = self.__dict__.get("pages")
+        if key is None or pages is None:
+            raise AttributeError(name)
+        return pages.ensure(key)
 
     @staticmethod
     def _scroll_wrap(widget):
@@ -277,6 +240,7 @@ class ShellWindow(QMainWindow):
     def go(self, key):
         if key not in self.pages:
             return
+        self.pages.ensure(key)
         self.stack.setCurrentWidget(self._holders[key])
         for k, b in self.nav.items():
             b.setChecked(k == key)
@@ -500,7 +464,12 @@ class ShellWindow(QMainWindow):
         if self.serial.is_connected():
             w = self.serial.worker
             ser = _TF('Підключено: {0}', w.describe())
-        return {"ssh": ssh, "serial": ser, "esp32_busy": self.esp.busy(), "stm32_busy": self.stm32.busy()}
+        built = self.pages.built_keys() if hasattr(self, "pages") else ()
+        return {"ssh": ssh, "serial": ser, "esp32_busy": "esp32" in built and self.esp.busy(),
+                "stm32_busy": "stm32" in built and self.stm32.busy()}
+
+    def _on_ports_changed(self, *_):
+        self._update_rail()
 
     def _update_rail(self):
         st = self._status()
@@ -563,9 +532,11 @@ class ShellWindow(QMainWindow):
             pass
 
     def closeEvent(self, event):
-        busy = [n for n, p in (("ESP32", self.esp), ("STM32", self.stm32), (_T("Інші МК"), self.mcu), (_T("Шини"), self.buses),
-                                         (_T("Збірка"), self.build), ("Luckfox", self.linux)) if p.busy()]
-        if self.cameras.recording():
+        built = self.pages.built_keys()
+        busy = [n for n, k in (("ESP32", "esp32"), ("STM32", "stm32"), (_T("Інші МК"), "mcu"), (_T("Шини"), "buses"),
+                               (_T("Збірка"), "build"), ("Luckfox", "linux"), (_T("Дрони"), "drones"))
+                if k in built and self.pages[k].busy()]
+        if "cameras" in built and self.cameras.recording():
             busy.append(_T("запис з камери"))
         if busy and QMessageBox.question(self, _T("Вихід"), _TF('Зараз іде операція ({0}). Перервати й вийти? Прошивка може залишитись неповною.', ', '.join(busy))) \
                 != QMessageBox.StandardButton.Yes:
@@ -573,8 +544,10 @@ class ShellWindow(QMainWindow):
             return
         from shell import work_sessions
         work_sessions.save_last(self)
-        for p in (self.esp, self.stm32, self.serial, self.boards, self.sim, self.iot, self.mcu, self.debug, self.buses,
-                  self.cameras, self.linux, self.reference, self.ros2):
+        for key in self.pages.built_keys():
+            p = self.pages[key]
+            if key in ("home", "ssh") or not hasattr(p, "shutdown"):
+                continue
             try:
                 p.shutdown()
             except Exception:
@@ -597,3 +570,152 @@ class ShellWindow(QMainWindow):
             except Exception as e:
                 sys.stderr.write(f"update restart failed: {e}\n")
         event.accept()
+
+
+# ключ розділу → атрибут вікна
+PAGE_ATTR = {"home": "home", "ssh": "ssh", "serial": "serial", "ros2": "ros2", "iot": "iot", "esp32": "esp",
+             "stm32": "stm32", "mcu": "mcu", "linux": "linux", "debug": "debug", "buses": "buses", "usb": "usb",
+             "cameras": "cameras", "drones": "drones", "build": "build", "boards": "boards", "sim": "sim",
+             "tools": "tools", "reference": "reference"}
+ATTR_PAGE = {v: k for k, v in PAGE_ATTR.items()}
+
+
+def _make_page(win, key):
+    """Створити сторінку й під'єднати її сигнали. Викликається один раз — при першому відкритті розділу."""
+    n = win.notifier.show_message
+    if key == "esp32" or key == "stm32":
+        if key == "esp32":
+            from firmware.esp32 import Esp32Page
+            page, fam = Esp32Page(), "esp"
+        else:
+            from firmware.stm32 import Stm32Page
+            page, fam = Stm32Page(), "stm32"
+        page.open_monitor.connect(win.open_serial)
+        page.open_designer.connect(lambda f=fam: (win.go("boards"), win.boards.start_for_family(f)))
+        page.notify.connect(n)
+        return page
+    if key == "tools":
+        from serial_tools.tools_page import ToolsPage
+        return ToolsPage()
+    if key == "boards":
+        from board_designer.page import BoardDesignerPage
+        page = BoardDesignerPage()
+        page.open_monitor.connect(win._designer_monitor)
+        page.request_flash.connect(win._designer_flash)
+        return page
+    if key == "sim":
+        from serial_tools.sim.page import SimulatorPage
+        page = SimulatorPage()
+        page.run_in_monitor.connect(lambda sid: (win.go("serial"), win.serial.start_simulation(sid)))
+        return page
+    if key == "usb":
+        from devices.page import UsbPage
+        return UsbPage()
+    if key == "build":
+        from projects.page import BuildPage
+        page = BuildPage()
+        page.request_flash.connect(win._designer_flash)
+        page.open_monitor.connect(win._designer_monitor)
+        return page
+    if key == "iot":
+        from iot.page import IotPage
+        page = IotPage()
+        page.open_ssh_host.connect(win._ssh_to_host)
+        return page
+    if key == "mcu":
+        from flashers.page import FlashersPage
+        return FlashersPage()
+    if key == "debug":
+        from debug.page import DebugPage
+        return DebugPage()
+    if key == "buses":
+        from buses.page import BusesPage
+        return BusesPage()
+    if key == "cameras":
+        from cameras.page import CamerasPage
+        page = CamerasPage()
+        page.notify.connect(n)
+        page.open_build_project.connect(lambda folder: (win.go("build"), win.build.add_project(folder)))
+        return page
+    if key == "linux":
+        from linux_boards.page import LinuxBoardsPage
+        page = LinuxBoardsPage()
+        page.notify.connect(n)
+        page.open_ssh.connect(win._linux_ssh)
+        page.open_serial.connect(lambda prof: (win.ssh.reload_sessions(), win.go("serial"), win.serial.show_ssh_board(prof)))
+        page.open_camera.connect(lambda name, url: (win.go("cameras"), win.cameras.add_stream(name, url)))
+        return page
+    if key == "ros2":
+        from ros_tools.page import Ros2Page
+        page = Ros2Page()
+        page.t_bridge.attach_serial(win.serial)
+        page.t_uros.open_article.connect(lambda aid: (win.go("reference"), win.reference.open_article(aid)))
+        return page
+    if key == "reference":
+        from reference.page import ReferencePage
+        page = ReferencePage()
+        page.notify.connect(n)
+        page.send_to_terminal.connect(win._to_terminal)
+        return page
+    if key == "drones":
+        from drones.page import DronesPage
+        page = DronesPage()
+        page.notify.connect(n)
+        page.open_article.connect(lambda aid: (win.go("reference"), win.reference.open_article(aid)))
+        page.open_ros2.connect(lambda prof: _open_ros2_profile(win, prof))
+        return page
+    raise KeyError(key)
+
+
+def _open_ros2_profile(win, profile):
+    """«Дрони» → ROS 2 → вкладка micro-ROS з профілем PX4 / ArduPilot."""
+    win.go("ros2")
+    page = win.ros2
+    page.t_uros.set_profile(profile)
+    page.tabs.setCurrentWidget(page.t_uros)
+
+
+class LazyPages(dict):
+    """Словник сторінок: ключі — усі розділи, значення створюються при першому зверненні."""
+
+    def __init__(self, win, ready):
+        super().__init__(ready)
+        self._win = win
+
+    def __contains__(self, key):
+        return key in PAGE_ATTR
+
+    def __iter__(self):
+        return iter(PAGE_ATTR)
+
+    def keys(self):
+        return list(PAGE_ATTR)
+
+    def built_keys(self):
+        return [k for k in PAGE_ATTR if dict.__contains__(self, k)]
+
+    def is_built(self, key):
+        return dict.__contains__(self, key)
+
+    def __getitem__(self, key):
+        return self.ensure(key)
+
+    def get(self, key, default=None):
+        return self.ensure(key) if key in PAGE_ATTR else default
+
+    def ensure(self, key):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        win = self._win
+        page = _make_page(win, key)
+        dict.__setitem__(self, key, page)
+        setattr(win, PAGE_ATTR[key], page)
+        holder = getattr(win, "_holders", {}).get(key)
+        if holder is not None and holder.layout() is not None and holder.layout().count() == 0:
+            holder.layout().addWidget(win._scroll_wrap(page))
+        try:
+            from shell import command_palette
+            command_palette.remember_tabs(key, page)
+        except Exception:
+            pass
+        return page

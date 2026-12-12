@@ -55,8 +55,14 @@ def current_page(win):
 
 
 def capture(win, name):
+    # ROS 2 ще не відкривали в цьому запуску → не створювати сторінку, а взяти стан із попереднього знімка
+    pages = getattr(win, "pages", None)
+    if pages is not None and hasattr(pages, "is_built") and not pages.is_built("ros2"):
+        ros = dict((load_all().get(name) or load_all().get(LAST) or {}).get("ros2") or {}, connected=False)
+    else:
+        ros = _ros_state(win)
     return {"name": name, "saved": time.time(), "page": current_page(win), "serial": _serial_state(win),
-            "ros2": _ros_state(win), "ssh": _ssh_state(win)}
+            "ros2": ros, "ssh": _ssh_state(win)}
 
 
 def load_all():
@@ -111,7 +117,10 @@ def apply(win, sess):
         ser.tabs.setCurrentIndex(s["tab"])
 
     r = sess.get("ros2") or {}
-    rp = win.ros2
+    if r and (r.get("connected") or sess.get("page") == "ros2" or win.pages.is_built("ros2")):
+        rp = win.ros2
+    else:
+        r = {}
     if r:
         if not rp.is_connected():
             rp._fill_targets()

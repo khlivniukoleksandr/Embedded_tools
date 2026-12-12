@@ -1173,9 +1173,25 @@ class MicroRosTab(_Tab):
         self.has_pkg = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
-        c = Card(_T("🔌 micro-ROS агент"),
-                 _T("Плата з micro-ROS (ESP32, STM32, RP2040, Teensy…) говорить з агентом по UART / USB-CDC, UDP або TCP; "
-                    "агент публікує її вузли й теми в звичайний ROS 2. Детально — у довіднику: «micro-ROS»."))
+        c = Card(_T("🔌 micro-ROS агент / XRCE-DDS"),
+                 _T("Плата з micro-ROS (ESP32, STM32, RP2040, Teensy…) або польотник PX4 / ArduPilot говорить з агентом "
+                    "по UART / USB-CDC, UDP або TCP; агент публікує його вузли й теми в звичайний ROS 2."))
+        pr = QHBoxLayout()
+        pr.addWidget(QLabel(_T("Профіль")))
+        self.profile = ComboBox()
+        for k, t in PROFILES:
+            self.profile.addItem(t, userData=k)
+        self.profile.setMinimumWidth(300)
+        pr.addWidget(self.profile)
+        pr.addStretch(1)
+        c.body.addLayout(pr)
+        self.prof_hint = QLabel("")
+        self.prof_hint.setWordWrap(True)
+        self.prof_hint.setTextFormat(Qt.TextFormat.RichText)
+        self.prof_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.prof_hint.setStyleSheet("QLabel { background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.3);"
+                                     " border-radius: 8px; padding: 8px 10px; }")
+        c.body.addWidget(self.prof_hint)
         g = QGridLayout()
         g.addWidget(QLabel(_T("Транспорт")), 0, 0)
         self.transport = ComboBox()
@@ -1209,6 +1225,7 @@ class MicroRosTab(_Tab):
         self.how = ComboBox()
         self.how.addItem(_T("ros2 run (встановлений пакет)"), userData="run")
         self.how.addItem(_T("Docker microros/micro-ros-agent"), userData="docker")
+        self.how.addItem(_T("MicroXRCEAgent (eProsima, окремо від ROS)"), userData="xrce")
         g.addWidget(self.how, 1, 5)
         c.body.addLayout(g)
         r = QHBoxLayout()
@@ -1222,11 +1239,13 @@ class MicroRosTab(_Tab):
         self.pkg_info.setStyleSheet("color: gray;")
         self.pkg_info.setWordWrap(True)
         r.addWidget(self.pkg_info, 1)
+        self.art_btns = []
         for aid, title in (("40-micro-ros", _T("📖 Як працює")), ("41-micro-ros-esp32", _T("📖 ESP32")),
-                           ("42-micro-ros-integration", _T("📖 Поєднання з ROS 2"))):
+                           ("42-micro-ros-integration", _T("📖 Поєднання з ROS 2")), ("53-px4-ros2", _T("📖 PX4 + ROS 2"))):
             ab = PushButton(title)
             ab.clicked.connect(lambda _=False, a=aid: self.open_article.emit(a))
             r.addWidget(ab)
+            self.art_btns.append((aid, ab))
         b = PushButton(_T("📋 Команда"))
         b.setToolTip(_T("Скопіювати команду запуску агента для терміналу"))
         b.clicked.connect(lambda: copy_text(" ".join(self.command())))
@@ -1238,7 +1257,28 @@ class MicroRosTab(_Tab):
         lay.addWidget(self.new_nodes)
         self.out = LogView(5000)
         lay.addWidget(self.out, 1)
+        self.profile.currentIndexChanged.connect(self._profile_changed)
+        i = self.profile.findData(settings.get("uros_profile") or "uros")
+        self.profile.setCurrentIndex(max(0, i))
+        self._profile_changed(apply_defaults=False)
         self._sync()
+
+    def set_profile(self, key):
+        """Вибрати профіль ззовні (кнопка «PX4 → ROS 2» у розділі «Дрони»)."""
+        i = self.profile.findData(key)
+        if i >= 0:
+            self.profile.setCurrentIndex(i)
+
+    def _profile_changed(self, *_a, apply_defaults=True):
+        k = self.profile.currentData()
+        self.prof_hint.setText(PROFILE_HINTS[k]())
+        for aid, ab in self.art_btns:
+            ab.setVisible(aid != "53-px4-ros2" or k != "uros")
+        if apply_defaults and k in PROFILE_PORT:
+            self.transport.setCurrentIndex(max(0, self.transport.findData("udp4")))
+            self.port.setValue(PROFILE_PORT[k])
+            self.baud.setText("921600" if k == "px4" else "115200")
+        settings.put(uros_profile=k)
 
     def _sync(self):
         ser = self.transport.currentData() == "serial"
@@ -1269,6 +1309,8 @@ class MicroRosTab(_Tab):
         else:
             args += ["--port", str(self.port.value())]
         args += [f"-v{self.verb.currentData()}"]
+        if self.how.currentData() == "xrce":
+            return ["MicroXRCEAgent"] + args
         if self.how.currentData() == "docker":
             distro = (self.page.link.info or {}).get("distro") or "jazzy"
             dev = ["-v", "/dev:/dev", "--privileged"] if tr == "serial" else []
@@ -1290,9 +1332,10 @@ class MicroRosTab(_Tab):
         self.out.log("$ " + " ".join(cmd), "dim")
         if self.transport.currentData() == "serial" and (self.page.link.info or {}).get("target", "local") == "local":
             self._release_serial(self.dev.text().strip())
+        self.topics_before = {t["name"] for t in self.page.graph.get("topics", [])}
         self.link.request("run", lambda ok, r: None if ok else (self.out.log("✗ " + str(r), "err"),
                                                               self.btn.setChecked(False)),
-                          rid=self.rid, cmd=cmd, any=cmd[0] == "docker")
+                          rid=self.rid, cmd=cmd, any=cmd[0] in ("docker", "MicroXRCEAgent"))
 
     def _release_serial(self, dev):
         try:
@@ -1329,7 +1372,36 @@ class MicroRosTab(_Tab):
     def on_graph(self, g):
         if self.rid and self.nodes_before is not None:
             new = sorted(set(g.get("nodes", [])) - self.nodes_before)
-            self.new_nodes.setText(_TF("🆕 Нові вузли від плати: {0}", ", ".join(new)) if new else "")
+            topics = sorted({t["name"] for t in g.get("topics", [])} - getattr(self, "topics_before", set()))
+            fc = [t for t in topics if t.startswith(("/fmu/", "/ap/"))]
+            parts = []
+            if new:
+                parts.append(_TF("🆕 Нові вузли від плати: {0}", ", ".join(new)))
+            if fc:
+                self.chip.set(_TF("польотник підключено ✓ ({0} тем)", len(fc)), "ok")
+                parts.append(_TF("🛩 Теми польотника ({0}): {1}", len(fc), ", ".join(fc[:12]) + (" …" if len(fc) > 12 else "")))
+            self.new_nodes.setText("\n".join(parts))
+
+
+PROFILES = [("uros", _T("micro-ROS (мікроконтролер)")), ("px4", _T("PX4 → ROS 2 (uXRCE-DDS)")),
+            ("ardupilot", _T("ArduPilot → ROS 2 (AP_DDS)"))]
+PROFILE_PORT = {"px4": 8888, "ardupilot": 2019}
+PROFILE_HINTS = {
+    "uros": lambda: _T("Плата з прошивкою micro-ROS. Транспорт і швидкість мають збігатися з налаштуваннями в прошивці "
+                       "(rmw_uros_set_custom_transport / set_microros_wifi_transports)."),
+    "px4": lambda: _T("<b>PX4 v1.14+</b> має вбудований клієнт uXRCE-DDS. <b>SITL</b>: <code>make px4_sitl gz_x500</code> — клієнт сам "
+                      "підключається до агента на localhost:8888 (UDP). <b>Залізо</b>: параметри <code>UXRCE_DDS_CFG</code> "
+                      "(порт TELEM2 або Ethernet), <code>SER_TL2_BAUD</code> = 921600, <code>UXRCE_DDS_AG_IP</code> / "
+                      "<code>UXRCE_DDS_PRT</code> для мережі. Теми: <code>/fmu/out/…</code> (стан, одометрія), "
+                      "<code>/fmu/in/…</code> (offboard-команди); QoS — best effort, тож у "
+                      "<code>ros2 topic echo</code> додайте <code>--qos-reliability best_effort</code>. Щоб бачити типи — "
+                      "зберіть пакет <code>px4_msgs</code> тієї ж версії, що й прошивка, у свій workspace."),
+    "ardupilot": lambda: _T("<b>ArduPilot 4.5+</b> (AP_DDS). <b>SITL</b>: <code>sim_vehicle.py -v ArduCopter --enable-dds</code> — "
+                            "клієнт іде на UDP 2019. <b>Залізо</b>: <code>DDS_ENABLE</code> = 1, <code>SERIALn_PROTOCOL</code> = 45, "
+                            "<code>SERIALn_BAUD</code> = 115 (115200). Теми: <code>/ap/navsat</code>, <code>/ap/battery</code>, "
+                            "<code>/ap/geopose/filtered</code>, <code>/ap/tf_static</code>; сервіси <code>/ap/arm_motors</code>, "
+                            "<code>/ap/mode_switch</code>. Типи — з пакета <code>ardupilot_msgs</code>."),
+}
 
 
 # =============================== міст Serial ↔ ROS 2 ===============================

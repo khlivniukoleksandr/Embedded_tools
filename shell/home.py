@@ -154,8 +154,9 @@ class HomePage(QWidget):
         lay.addWidget(self.dev_card)
         lay.addStretch(1)
 
-        self.watcher.changed.connect(lambda _: self._rebuild_devices())
-        self.watcher.usb_changed.connect(lambda _: self._rebuild_devices())
+        # метод, а не lambda: PyQt від'єднає його, коли об'єкт знищать (PortWatcher — глобальний)
+        self.watcher.changed.connect(self._on_ports_changed)
+        self.watcher.usb_changed.connect(self._on_ports_changed)
         settings.changed.connect(self._restyle)
         self._rebuild_devices()
         self._timer = QTimer(self)
@@ -167,6 +168,9 @@ class HomePage(QWidget):
     def _restyle(self):
         for t in self.tiles.values():
             t.restyle()
+
+    def _on_ports_changed(self, *_):
+        self._rebuild_devices()
 
     def _rebuild_devices(self):
         while self.dev_box.count():

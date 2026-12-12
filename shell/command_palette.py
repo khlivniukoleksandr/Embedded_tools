@@ -12,13 +12,34 @@ KEY_EMOJI = {v: k for k, v in EMOJI_TO_KEY.items()}
 KEY_EMOJI["home"] = "🏠"
 
 
-def _section_tabs(win, key):
-    """Вкладки сторінки (якщо вона має .tabs: QTabWidget) → [(індекс, назва)]."""
-    page = win.pages.get(key)
+def _tab_titles(page):
     tabs = getattr(page, "tabs", None)
     if not isinstance(tabs, QTabWidget):
         return []
-    return [(i, tabs.tabText(i)) for i in range(tabs.count())]
+    return [tabs.tabText(i) for i in range(tabs.count())]
+
+
+def remember_tabs(key, page):
+    """Сторінку створено → запам'ятати назви її вкладок, щоб палітра знаходила їх, не створюючи сторінку."""
+    from core import i18n
+    titles = _tab_titles(page)
+    cache = dict(settings.get("palette_tabs_cache") or {})
+    ck = f"{i18n.LANG}:{key}"
+    if cache.get(ck) != titles:
+        cache[ck] = titles
+        settings.put(palette_tabs_cache=cache)
+
+
+def _section_tabs(win, key):
+    """Вкладки сторінки (якщо вона має .tabs: QTabWidget) → [(індекс, назва)]. Сторінка, якої ще не відкривали,
+    не створюється — назви беруться з кешу."""
+    pages = win.pages
+    if hasattr(pages, "is_built") and not pages.is_built(key):
+        from core import i18n
+        titles = (settings.get("palette_tabs_cache") or {}).get(f"{i18n.LANG}:{key}") or []
+    else:
+        titles = _tab_titles(pages.get(key))
+    return list(enumerate(titles))
 
 
 def _go_tab(win, key, idx):

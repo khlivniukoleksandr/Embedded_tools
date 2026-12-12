@@ -18,6 +18,9 @@ SECTIONS = [
         ("ros2", F.GAME, "ROS 2",
          _T("Робот і карта з цілями Nav2, граф, теми й графіки, actions, lifecycle, launch, rosbag, micro-ROS, міст із Serial"),
          "#22d3ee"),
+        ("drones", F.AIRPLANE, _T("Дрони"),
+         _T("MAVLink-станція (ArduPilot/PX4), Betaflight/INAV CLI, ELRS, DroneCAN, логи польотів, SITL, PX4 ↔ ROS 2"),
+         "#e11d48"),
         ("iot", F.IOT, _T("IoT і мережа"),
          _T("MQTT і брокер, BLE, mDNS; пристрої в мережі, сканер портів, ping із графіком, трасування, Wake-on-LAN"),
          "#8b5cf6"),
@@ -65,7 +68,7 @@ BY_KEY = {k: (icon, title, desc, color) for _g, items in SECTIONS for k, icon, t
 EMOJI_TO_KEY = {"🖥": "ssh", "📟": "serial", "⚡": "esp32", "🔷": "stm32", "🧷": "mcu", "🛠": "build", "🐞": "debug",
                 "🧵": "buses", "🔌": "usb", "🧩": "boards", "🧪": "sim", "🧮": "tools", "📡": "iot",
                 "📷": "cameras", "🐧": "linux", "📚": "reference",
-                "🐢": "ros2"}
+                "🐢": "ros2", "🚁": "drones"}
 
 
 def icon(key, color=None):

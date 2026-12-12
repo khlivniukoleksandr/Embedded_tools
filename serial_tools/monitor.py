@@ -1431,6 +1431,7 @@ class SerialMonitorPage(QWidget):
                     self._on_complete_line(ts, line)
                 for fr in self.frames.feed(it[1], it[2]):
                     self._add_packet(*fr)
+                self.proto.capture(it[1])
                 if self.proto.dec is not None:
                     self.proto.feed(it[1], it[2])
                 if self._log_file and self._log_binary:

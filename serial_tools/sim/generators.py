@@ -832,98 +832,45 @@ class CustomGen(Gen):
         return out
 
     def tick(self, t):
-        from ..protocols.custom import FIELD_TYPES, NO_CRC, TYPE_SIZE, checksum, parse_type_names
+        from ..protocols.custom import encode_frame, parse_type_names
         sp = self._spec()
         if not sp:
             return b""
         self.i += 1
-        vals = self._values(t)
-        if sp.get("kind") == "text":
-            names = re.findall(r"\(\?P<(\w+)>", sp.get("regex") or "")
-            # рядок з regex: замінюємо групи значеннями (найпростіший випадок — літерали між групами)
-            rx = sp.get("regex") or ""
-            s = re.sub(r"\(\?P<(\w+)>[^)]*\)", lambda m: f"{ev(vals.get(m.group(1), '0'), t):.2f}", rx)
-            s = s.strip("^$").replace("\\s+", " ").replace("\\s*", "").replace("\\", "")
-            _ = names
-            return (s + "\r\n").encode()
-        endian = sp.get("endian") or "<"
+        vals = {}
+        for k, e in self._values(t).items():
+            if e.startswith(("[", "(")) and e.endswith(("]", ")")):
+                vals[k] = [ev(x, t, self.i) for x in _split_top(e[1:-1])]
+            elif e.startswith(('"', "'")):
+                vals[k] = e.strip("\"'")
+            else:
+                try:
+                    vals[k] = ev(e, t, self.i)
+                except Exception:
+                    vals[k] = e
+        if (sp.get("kind") or "binary") != "binary":
+            return encode_frame(sp, None, vals)
         types = [x.strip() for x in str(self.p.get("types") or "").split(",") if x.strip()]
         if not types:
             types = [str(k) for k in parse_type_names(sp.get("type_names"))] or [""]
         mtype = types[self.i % len(types)]
-        fields = [f for f in sp.get("fields", []) if not str(f.get("for") or "").strip() or not mtype or
-                  str(f.get("for")).strip() == mtype or _int(f.get("for")) == _int(mtype)]
-        sync = bytes.fromhex(sp.get("sync") or "")
-        crc_name = sp.get("crc") or ""
-        _, cw = checksum(crc_name, b"") if crc_name not in NO_CRC else (None, 0)
-        # довжина кадру
-        need = len(sync)
-        for o, s_ in ((sp.get("len_off"), sp.get("len_size")), (sp.get("type_off"), sp.get("type_size"))):
-            if s_:
-                need = max(need, int(o or 0) + int(s_))
-        for f in fields:
-            off = int(f.get("off", 0))
-            size = TYPE_SIZE.get(f["type"]) or int(f.get("n") or 1)
-            if off >= 0:
-                need = max(need, off + size)
-        total = int(sp.get("fixed_len") or need + cw) if sp.get("len_mode") == "fixed" else need + cw
-        fr = bytearray(total)
-        fr[:len(sync)] = sync
-        if sp.get("len_mode") != "fixed" and sp.get("len_size"):
-            v = total - int(sp.get("len_add") or 0)
-            o, s_ = int(sp.get("len_off") or 0), int(sp["len_size"])
-            fr[o:o + s_] = max(0, v).to_bytes(s_, "little" if endian == "<" else "big")
-        if sp.get("type_size") and mtype:
-            o, s_ = int(sp.get("type_off") or 0), int(sp["type_size"])
-            fr[o:o + s_] = (_int(mtype) or 0).to_bytes(s_, "little" if endian == "<" else "big")
-        for f in fields:
-            off = int(f.get("off", 0))
-            if off < 0:
-                off = total + off
-            t_ = f["type"]
-            raw = ev(vals.get(f["name"], "0"), t, self.i)
-            e = f.get("endian") or endian
-            if t_ in ("char", "bytes"):
-                n = int(f.get("n") or 1)
-                b = str(vals.get(f["name"], "")).encode()[:n] if t_ == "char" else bytes(n)
-                fr[off:off + len(b)] = b
-                continue
-            sc = float(f.get("scale") or 1)
-            ad = float(f.get("add") or 0)
-            v = (raw - ad) / sc if sc else raw
-            if t_ == "bits":
-                bit = int(f.get("n") or 0)
-                if raw:
-                    fr[off] |= 1 << bit
-                continue
-            if t_ == "u24":
-                fr[off:off + 3] = (int(v) & 0xFFFFFF).to_bytes(3, "little" if e == "<" else "big")
-                continue
-            code = FIELD_TYPES[t_]
-            try:
-                fr[off:off + TYPE_SIZE[t_]] = struct.pack(e + code, v if code in "fd" else bool(v) if code == "?" else
-                                                          max(_lim(code)[0], min(_lim(code)[1], int(round(v)))))
-            except struct.error:
-                pass
-        if cw:
-            start = int(sp.get("crc_from") or 0)
-            val, _ = checksum(crc_name, bytes(fr[start:total - cw]))
-            if random.random() * 100 < float(self.p.get("bad_crc_pct") or 0):
-                val ^= 0x5A
-            fr[total - cw:] = (val & ((1 << (8 * cw)) - 1)).to_bytes(cw, "little" if (sp.get("crc_endian") or "<") == "<" else "big")
-        return bytes(fr)
+        bad = random.random() * 100 < float(self.p.get("bad_crc_pct") or 0)
+        return encode_frame(sp, mtype or None, vals, bad_crc=bad)
 
 
-def _int(x):
-    try:
-        return int(str(x).strip(), 0)
-    except (TypeError, ValueError):
-        return None
-
-
-def _lim(code):
-    return {"B": (0, 255), "b": (-128, 127), "H": (0, 65535), "h": (-32768, 32767), "I": (0, 2 ** 32 - 1),
-            "i": (-2 ** 31, 2 ** 31 - 1), "Q": (0, 2 ** 64 - 1), "q": (-2 ** 63, 2 ** 63 - 1)}.get(code, (-2 ** 63, 2 ** 64))
+def _split_top(s):
+    """«1, sin(t), 3» → частини за комами верхнього рівня (коми в дужках не ділять)."""
+    out, depth, cur = [], 0, ""
+    for ch in s:
+        if ch == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+            continue
+        depth += ch in "([" and 1 or ch in ")]" and -1 or 0
+        cur += ch
+    if cur.strip():
+        out.append(cur)
+    return out
 
 
 GENERATORS = [KvGen, LogGen, NmeaGen, CrsfGen, MavlinkGen, MspGen, SbusGen, IbusGen, SportGen, ModbusGen, SlcanGen,

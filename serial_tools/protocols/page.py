@@ -32,6 +32,7 @@ class ProtocolPage(QWidget):
         self._log_shown = 0
         self._dirty_types = self._dirty_log = False
         self.paused = False
+        self._capture = bytearray()
         self._file_mode = False
         self._filling = False
         self.plot_keys = set()               # {(тип, поле, індекс|None)}
@@ -259,7 +260,9 @@ class ProtocolPage(QWidget):
     def _edit_custom(self):
         from .custom_editor import CustomProtocolsDialog
         cur = self.combo.currentData()
-        dlg = CustomProtocolsDialog(self, current=cur[7:] if cur and cur.startswith("custom:") else None)
+        dlg = CustomProtocolsDialog(self, current=cur[7:] if cur and cur.startswith("custom:") else None,
+                                    send=lambda data: self.send_bytes.emit(data, _T("кадр з конструктора")),
+                                    capture=self.captured)
         dlg.exec()
         sel = ("custom:" + dlg.chosen) if dlg.chosen else cur
         self._fill_combo(sel)
@@ -293,6 +296,18 @@ class ProtocolPage(QWidget):
 
     def active(self):
         return self.dec is not None
+
+    CAPTURE_MAX = 65536
+
+    def capture(self, data):
+        """Кільце останніх прийнятих байтів — для автопідбору формату у «🛠 Власні протоколи»."""
+        cap = self._capture
+        cap += data
+        if len(cap) > self.CAPTURE_MAX * 2:
+            del cap[:len(cap) - self.CAPTURE_MAX]
+
+    def captured(self):
+        return bytes(self._capture[-self.CAPTURE_MAX:])
 
     def feed(self, data, ts):
         if not self.dec or self.paused:

@@ -3,6 +3,7 @@ from core.i18n import _T, _TF
 import os
 import threading
 import time
+from . import timefmt
 
 from PyQt6.QtCore import QObject, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices
@@ -208,7 +209,7 @@ class CrashPanel(QWidget):
 
     def _add(self, rep):
         self.reports.append(rep)
-        it = QListWidgetItem(f"{time.strftime('%H:%M:%S', time.localtime(rep.ts))}  💥 {rep.reason}")
+        it = QListWidgetItem(f"{timefmt.hms(rep.ts, ms=False)}  💥 {rep.reason}")
         it.setForeground(QColor(kind_color("err")))
         self.list.addItem(it)
         self.count_changed.emit(len(self.reports))
@@ -251,7 +252,7 @@ class CrashPanel(QWidget):
         if not 0 <= row < len(self.reports):
             return
         rep = self.reports[row]
-        self.title.setText(f"💥 {rep.reason}   ·   {time.strftime('%H:%M:%S', time.localtime(rep.ts))}")
+        self.title.setText(f"💥 {rep.reason}   ·   {timefmt.hms(rep.ts, ms=False)}")
         ex = rep.explanation()
         if rep.note:
             ex = (ex + "\n" if ex else "") + "⚠ " + rep.note

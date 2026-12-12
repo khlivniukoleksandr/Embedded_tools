@@ -2,6 +2,7 @@
 from core.i18n import _T, _TF
 import csv
 import time
+from .. import timefmt
 from collections import deque
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
@@ -43,7 +44,7 @@ class ProtocolPage(QWidget):
         top = QHBoxLayout()
         top.addWidget(QLabel(_T("Протокол:")))
         self.combo = ComboBox()
-        self.combo.setMinimumWidth(320)
+        self.combo.setMinimumWidth(240)
         self._fill_combo()
         self.combo.currentIndexChanged.connect(self._on_proto)
         top.addWidget(self.combo)
@@ -56,8 +57,8 @@ class ProtocolPage(QWidget):
         self.chk_poll.toggled.connect(self._toggle_poll)
         self.chk_poll.setVisible(False)
         top.addWidget(self.chk_poll)
-        self.btn_port = PushButton(_T("⚙ Налаштувати порт"))
-        self.btn_port.setToolTip(_T("Виставити рекомендовану швидкість/парність/стоп-біти й перепідключитись"))
+        self.btn_port = PushButton(_T("⚙ Порт"))
+        self.btn_port.setToolTip(_T("Виставити рекомендовану для протоколу швидкість/парність/стоп-біти й перепідключитись"))
         self.btn_port.clicked.connect(self._apply_port)
         top.addWidget(self.btn_port)
         self.btn_pause = PushButton(_T("⏸ Пауза"))
@@ -67,8 +68,8 @@ class ProtocolPage(QWidget):
         b = PushButton(_T("🧹 Скинути"))
         b.clicked.connect(self.reset)
         top.addWidget(b)
-        b = PushButton(_T("📂 Декодувати файл…"))
-        b.setToolTip(_T("Розібрати збережений бінарний запис (лог Serial-монітора в режимі «сирі байти», .bin, .ubx, .tlog…)"))
+        b = PushButton(_T("📂 Файл…"))
+        b.setToolTip(_T("Декодувати файл: розібрати збережений бінарний запис (.bin з Serial-монітора, .ubx, .tlog…)"))
         b.clicked.connect(self._open_file)
         top.addWidget(b)
         b = PushButton("💾 CSV")
@@ -422,7 +423,7 @@ class ProtocolPage(QWidget):
         if not st or not st.last:
             return
         m = st.last
-        self.fields_title.setText(f"{n}   ·   {time.strftime('%H:%M:%S', time.localtime(m.ts))}" + (_TF('   ·   від {0}', m.src) if m.src else ""))
+        self.fields_title.setText(f"{n}   ·   {timefmt.hms(m.ts)}" + (_TF('   ·   від {0}', m.src) if m.src else ""))
         expanded = {self.fields.topLevelItem(i).text(0) for i in range(self.fields.topLevelItemCount())
                     if self.fields.topLevelItem(i).isExpanded()}
         self._filling = True
@@ -471,7 +472,7 @@ class ProtocolPage(QWidget):
 
     # ------------------------------ журнал ------------------------------
     def _fmt(self, m):
-        t = time.strftime("%H:%M:%S", time.localtime(m.ts)) + f".{int(m.ts * 1000) % 1000:03d}"
+        t = timefmt.smart(m.ts)
         s = f"{t}  {m.type:<26} {m.summary}"
         if self.chk_hex.isChecked():
             s += "\n" + " " * 14 + m.raw[:64].hex(" ").upper()
@@ -548,7 +549,7 @@ class ProtocolPage(QWidget):
             w = csv.writer(f, delimiter=";")
             w.writerow(["time", "type", "source", "ok", "summary", "fields", "hex"])
             for m in self.log:
-                w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m.ts)) + f".{int(m.ts * 1000) % 1000:03d}",
+                w.writerow([timefmt.full(m.ts),
                             m.type, m.src, int(m.ok), m.summary,
                             "; ".join(f"{k}={v}" for k, v in m.fields.items()), m.raw.hex()])
         QMessageBox.information(self, "CSV", _TF('Збережено {0} повідомлень.', len(self.log)))

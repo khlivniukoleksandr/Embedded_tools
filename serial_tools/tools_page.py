@@ -227,7 +227,9 @@ class CrcTab(QWidget):
                     crcmod.value_bytes(value, width, False).hex(" ").upper(), note]
             for c, v in enumerate(vals):
                 self.table.setItem(r, c, QTableWidgetItem(v))
-        self.hashes.setText("<br>".join(f"<b>{h.upper()}</b>: {v}" for h, v in hashes))
+        # довгі хеші — рядками по 64 символи, щоб не розпирали сторінку по ширині
+        self.hashes.setText("<br>".join(f"<b>{h.upper()}</b>: " + "<br>&nbsp;&nbsp;".join(v[i:i + 64] for i in range(0, len(v), 64))
+                                        for h, v in hashes))
         self.info.setText(self.info.text().replace(_T("  ·  рахую…"), ""))
 
     def _custom(self, data):

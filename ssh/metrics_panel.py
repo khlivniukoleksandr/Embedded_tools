@@ -131,8 +131,8 @@ class MetricsPanel(QWidget):
         for j in (self._ov_job, self._dev_job):
             j.busy_changed.connect(self._on_busy)
         top.addStretch()
-        self.btn_report = PrimaryPushButton(_T("📄 Звіт PDF / Excel…"))
-        self.btn_report.setToolTip(_T("Зведений документ по кількох пристроях: статистика, оцінка, графіки, події"))
+        self.btn_report = PrimaryPushButton(_T("📄 Звіт…"))
+        self.btn_report.setToolTip(_T("PDF / Excel: зведений документ по кількох пристроях: статистика, оцінка, графіки, події"))
         self.btn_report.clicked.connect(self.open_report)
         top.addWidget(self.btn_report)
         top.addWidget(BodyLabel(_T("Зберігати:")))
@@ -143,7 +143,7 @@ class MetricsPanel(QWidget):
         self.retention.setToolTip(_T("Скільки днів зберігати історію вимірювань (довше — більше даних для звітів)"))
         self.retention.currentIndexChanged.connect(self._on_retention)
         top.addWidget(self.retention)
-        self.btn_clear_all = PushButton(_T("🗑 Очистити всі метрики"))
+        self.btn_clear_all = PushButton(_T("🗑 Очистити все"))
         self.btn_clear_all.setToolTip(_T("Видалити всю історію вимірювань і подій усіх пристроїв і стиснути файл бази"))
         self.btn_clear_all.clicked.connect(self.clear_all)
         top.addWidget(self.btn_clear_all)
@@ -209,6 +209,7 @@ class MetricsPanel(QWidget):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
         self.ov_summary = BodyLabel("")
+        self.ov_summary.setWordWrap(True)
         lay.addWidget(self.ov_summary)
         self.ov = QTableWidget(0, 13)
         self.ov.setHorizontalHeaderLabels([_T("Пристрій"), _T("Група"), _T("Оцінка"), _T("Доступність"), _T("Простій"), _T("Темп. макс"),
@@ -230,6 +231,7 @@ class MetricsPanel(QWidget):
         hint = CaptionLabel(_T("Оцінка: зелений — норма, жовтий — увага, червоний — проблема. Наведіть на оцінку, щоб "
                             "побачити причини."))
         hint.setStyleSheet("color: gray;")
+        hint.setWordWrap(True)
         r.addWidget(hint, 1)
         lay.addLayout(r)
         return w

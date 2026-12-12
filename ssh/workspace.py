@@ -11,7 +11,7 @@ import re
 from datetime import datetime
 
 from PyQt6.QtWidgets import (
-    QGridLayout,
+    QGridLayout, QSizePolicy,
     QPushButton,
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QSplitter, QFileDialog, QHeaderView, QButtonGroup,
@@ -526,8 +526,11 @@ class SSHFileManager(QMainWindow):
 
         # --- НОВИЙ БЛОК: Шлях та кнопки ---
         path_layout = QHBoxLayout()
-        self.path_label = SubtitleLabel("📂 Remote Path: /")
+        self.path_label = SubtitleLabel("📂 /")
         self.path_label.setStyleSheet("color: #38bdf8; font-weight: bold;")
+        # довгий шлях не повинен розпирати сторінку: обрізається, повний — у підказці
+        self.path_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.path_label.setMinimumWidth(80)
 
         self.btn_path_home = PushButton("🏠 Home")
         self.btn_path_home.clicked.connect(self.go_to_working_dir)
@@ -538,7 +541,7 @@ class SSHFileManager(QMainWindow):
         self.path_edit = LineEdit()
         self.path_edit.setPlaceholderText(_T("Перейти до шляху… (Enter)"))
         self.path_edit.setClearButtonEnabled(True)
-        self.path_edit.setMinimumWidth(220)
+        self.path_edit.setMinimumWidth(140)
         self.path_edit.returnPressed.connect(lambda: self.load_remote_files(
             self.path_edit.text().strip() or "/", sync_terminal=True))
         self.btn_path_up = PushButton("⬆")
@@ -1371,7 +1374,8 @@ class SSHFileManager(QMainWindow):
 
         self.connected_user = None
         self.remote_tree.clear()
-        self.path_label.setText("📂 Remote Path: /")
+        self.path_label.setText("📂 /")
+        self.path_label.setToolTip("/")
         self.log(_T("[СИСТЕМА] Відключено від сервера."))
 
         self.active_conn_panel.hide()
@@ -1494,7 +1498,8 @@ class SSHFileManager(QMainWindow):
         if gen != self._list_gen:
             return                                         # застаріла відповідь (користувач уже пішов далі)
         if entries is None:
-            self.path_label.setText(f"📂 Remote Path: {self.current_remote_dir}")
+            self.path_label.setText(f"📂 {self.current_remote_dir}")
+            self.path_label.setToolTip(self.current_remote_dir)
             self.log(_TF('[ПОМИЛКА читання папки] {0}: {1}', path, err))
             if "ermission" in (err or ""):
                 QMessageBox.warning(self, _T("Немає доступу"), _TF('Не вдалося відкрити «{0}»:\n{1}', path, err))
@@ -1526,7 +1531,8 @@ class SSHFileManager(QMainWindow):
         tree.setSortingEnabled(False)
         tree.clear()
         self.current_remote_dir = path
-        self.path_label.setText(f"📂 Remote Path: {path}")
+        self.path_label.setText(f"📂 {path}")
+        self.path_label.setToolTip(path)
         if hasattr(self, "path_edit") and not self.path_edit.hasFocus():
             self.path_edit.setText(path)
 

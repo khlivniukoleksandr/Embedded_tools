@@ -700,7 +700,8 @@ class ReferencePage(QWidget):
             b = PushButton(name)
             b.setCheckable(True)
             b.setToolTip(_T("Підсвітити піни з цією функцією"))
-            b.setStyleSheet(f"PushButton:checked {{ background: {col}; color: white; border-color: {col}; }}")
+            b.setStyleSheet(f"PushButton {{ min-width: 0px; padding: 5px 9px; }}"
+                            f"PushButton:checked {{ background: {col}; color: white; border-color: {col}; }}")
             b.toggled.connect(self._pin_filter_changed)
             self.pin_filters[key] = b
             top.addWidget(b)

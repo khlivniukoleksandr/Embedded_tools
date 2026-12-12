@@ -3,6 +3,7 @@ from core.i18n import _T, _TF
 import math
 import re
 import time
+from .. import timefmt
 
 from PyQt6.QtCore import QUrl, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices
@@ -418,6 +419,7 @@ class MavlinkView(_View):
         hint = QLabel(_T("Подвійний клік — змінити значення (PARAM_SET). Польотник підтвердить новим PARAM_VALUE; "
                       "у ArduPilot значення одразу зберігається в EEPROM."))
         hint.setStyleSheet("color: gray;")
+        hint.setWordWrap(True)
         l.addWidget(hint)
         return w
 
@@ -537,7 +539,7 @@ class MavlinkView(_View):
         texts = list(st["texts"])
         if len(texts) != self._n_texts:
             for ts, src, sev, txt in texts[self._n_texts:] if len(texts) > self._n_texts else texts:
-                it = QListWidgetItem(f"{time.strftime('%H:%M:%S', time.localtime(ts))}  [{src}]  "
+                it = QListWidgetItem(f"{timefmt.hms(ts)}  [{src}]  "
                                      f"{enum_name('MAV_SEVERITY', sev) or sev}: {txt}")
                 col = kind_color(SEVERITY_KIND.get(sev, "info"))
                 if col:
@@ -655,7 +657,7 @@ class ModbusView(_View):
         for ts, slave, func, addr, cnt, data in new:
             r = self.tx.rowCount()
             self.tx.insertRow(r)
-            for c, val in enumerate((time.strftime("%H:%M:%S", time.localtime(ts)) + f".{int(ts * 1000) % 1000:03d}",
+            for c, val in enumerate((timefmt.smart(ts),
                                      slave, func, addr, cnt, data)):
                 it = QTableWidgetItem(str(val))
                 if str(data).startswith("❌"):
@@ -935,7 +937,7 @@ class CanView(_View):
         if len(frames) == st["frames"].maxlen:
             new = new[-200:]
         for ts, idt, dlc, data, rem in new[-300:]:
-            self.log.addItem(f"{time.strftime('%H:%M:%S', time.localtime(ts))}.{int(ts * 1000) % 1000:03d}  {idt:>8}  [{dlc}]  "
+            self.log.addItem(f"{timefmt.smart(ts)}  {idt:>8}  [{dlc}]  "
                              + ("REMOTE" if rem else data.hex(" ").upper()))
         while self.log.count() > 1000:
             self.log.takeItem(0)

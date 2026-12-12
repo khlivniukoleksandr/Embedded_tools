@@ -3,20 +3,20 @@
 Раніше кожен пакет одразу вставлявся в QTableWidget (7 комірок, HEX/ASCII-рядки, прокрутка) — на швидкому потоці
 це з'їдало більшу частину часу GUI-потоку. Тепер пакети додаються пачками (один beginInsertRows на оновлення
 екрана), а текст HEX/ASCII формується лише для рядків, які реально видно."""
-import time
 from collections import deque
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PyQt6.QtGui import QColor
 
-from core.i18n import _T
+from core.i18n import _T, _TF
 from core.ui import kind_color
 
 HEADERS = ["#", _T("Час"), _T("Δ мс"), _T("Довж."), "HEX", "ASCII", "CRC"]
 
 
 def ts_str(ts):
-    return time.strftime("%H:%M:%S", time.localtime(ts)) + f".{int((ts % 1) * 1000):03d}"
+    from .timefmt import smart
+    return smart(ts)
 
 
 def hex_text(frame, limit=256):
@@ -143,8 +143,11 @@ class PacketModel(QAbstractTableModel):
                 return ascii_text(p.frame)
             if c == 6:
                 return p.crc
+        elif role == Qt.ItemDataRole.ToolTipRole and c in (1, 2):
+            from .timefmt import full
+            return _TF("Прийнято {0}", full(p.ts)) + ("" if p.dt is None else "\n" + _TF("після попереднього: {0:.1f} мс", p.dt))
         elif role == Qt.ItemDataRole.ForegroundRole and c == 6 and p.ok is not None:
             return self._ok_col if p.ok else self._bad_col
         elif role == Qt.ItemDataRole.TextAlignmentRole and c in (0, 2, 3):
-            return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            return int((Qt.AlignmentFlag.AlignCenter if c == 3 else Qt.AlignmentFlag.AlignRight) | Qt.AlignmentFlag.AlignVCenter)
         return None

@@ -299,7 +299,8 @@ class GroupStatusPanel(QWidget):
         mon.addSpacing(10)
         self.chk_online = QCheckBox(_T("з'явився"))
         self.chk_offline = QCheckBox(_T("зник"))
-        self.chk_alerts = QCheckBox(_T("тривоги (перегрів, диск, сервіс, живлення)"))
+        self.chk_alerts = QCheckBox(_T("тривоги"))
+        self.chk_alerts.setToolTip(_T("тривоги (перегрів, диск, сервіс, живлення)"))
         for c in (self.chk_online, self.chk_offline, self.chk_alerts):
             mon.addWidget(c)
         mon.addStretch()

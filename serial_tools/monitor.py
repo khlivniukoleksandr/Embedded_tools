@@ -28,7 +28,9 @@ from .plotter import LivePlot, PALETTE, fmt_num, parse_line
 from .ports import FAMILY_ICON, PortRegistry, PortWatcher
 from .net_io import NetWorker
 from .ssh_serial import RemotePortLister, SshSerialWorker, describe_port, parse_ssh_url
-from .session_rec import ReplayWorker, SessionRecorder
+from .session_rec import BinLogger, ReplayWorker, SessionRecorder, TextLogger
+from . import timefmt
+from .timefmt import REPLAY, TS_MODES, ts_mode_title
 from .sim.engine import SimWorker
 from .packet_model import PacketModel, hex_text
 from .stats import StreamStats, fmt_dur, fmt_rate
@@ -68,7 +70,23 @@ def strip_ansi(text):
 
 
 def ts_str(ts):
-    return time.strftime("%H:%M:%S", time.localtime(ts)) + f".{int((ts % 1) * 1000):03d}"
+    return timefmt.hms(ts)
+
+
+REC_FORMATS = [("serrec+log", ".serrec + .log"), ("serrec", ".serrec"), ("log", ".log"), ("bin", ".bin")]
+
+
+def rec_dir():
+    d = settings.get("serial_rec_dir") or ""
+    if not d:
+        from PyQt6.QtCore import QStandardPaths
+        docs = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation) or os.path.expanduser("~")
+        d = os.path.join(docs, "dev-toolkit", "serial")
+    return d
+
+
+def _safe_name(port):
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(port or ""))[-40:].strip("_")
 
 
 class TextLines:
@@ -260,7 +278,14 @@ class SerialMonitorPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.worker = None
-        self._rec = None
+        self._rec = None            # .serrec — для відтворення з тими самими паузами
+        self._tlog = None           # .log — рядки з датою й часом прийому
+        self._blog = None           # .bin — сирі байти
+        self._rec_started = None
+        self._rec_paths = []
+        self._session_t0 = None     # перший байт поточного з'єднання — для режиму «від підключення»
+        self._prev_line_ts = None
+        self._rec_auto = False
         self.watcher = PortWatcher.instance()
         self.registry = PortRegistry.instance()
         self.raw = deque()
@@ -273,8 +298,6 @@ class SerialMonitorPage(QWidget):
         self.frame_count = 0
         self._need_block = False
         self._tail_active = False
-        self._log_file = None
-        self._log_binary = False
         self._suspended_for = None
         self._want_reconnect = None
         self._rate_rx = deque(maxlen=5)
@@ -293,7 +316,8 @@ class SerialMonitorPage(QWidget):
         root.setSpacing(10)
         header = PageHeader("📟", _T("Serial-монітор"), _T("Читання/запис UART, графіки, пакети з CRC, макроси"))
         self.chip_state = Chip(_T("● Відключено"), "dim")
-        header.right.addWidget(self.chip_state)
+        header.right.addWidget(self._build_rec_control(), 0, Qt.AlignmentFlag.AlignVCenter)
+        header.right.addWidget(self.chip_state, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addWidget(header)
         root.addWidget(self._build_conn_bar())
 
@@ -379,7 +403,7 @@ class SerialMonitorPage(QWidget):
         self._w_mode = fw(_T("Підключення"), self.mode_combo)
         self.port_combo = EditableComboBox()
         self.port_combo.setPlaceholderText(_T("/dev/ttyUSB0 або COM3"))
-        self.port_combo.setMinimumWidth(300)
+        self.port_combo.setMinimumWidth(220)
         self._w_port = fw(_T("Порт"), self.port_combo, 3)
         self.btn_refresh = ToolButton(FIF.SYNC)
         self.btn_refresh.setToolTip(_T("Оновити список портів"))
@@ -560,7 +584,7 @@ class SerialMonitorPage(QWidget):
                            "Працюють графіки, пакети, протоколи, Reset і DTR/RTS."),
                  "rfc2217": _T("Віддалений COM-порт з керуванням швидкістю, DTR/RTS (ser2net у режимі telnet, ESP-Link)."),
                  "sim": _T("Віртуальний пристрій: дані генеруються програмою, протокол вмикається сам. Ваші команди йдуть «пристрою»."),
-                 "replay": _T("Програвання запису з тими самими паузами. Записати сесію: «⏺ Запис у файл» → формат .serrec.")}
+                 "replay": _T("Програвання запису з тими самими паузами. Записати сесію: кнопка «⏺ Записувати» вгорі (формат .serrec).")}
         if net or m in ("sim", "replay", "ssh"):
             self.lbl_port_info.setText("ℹ️ " + hints[m])
         else:
@@ -581,10 +605,17 @@ class SerialMonitorPage(QWidget):
         self.view_combo.currentIndexChanged.connect(lambda: (settings.put(serial_view=self.view_combo.currentData()),
                                                              self._rerender()))
         bar.addWidget(self.view_combo)
-        self.chk_ts = CheckBox(_T("Час"))
-        self.chk_ts.setChecked(bool(settings.get("serial_timestamps")))
-        self.chk_ts.toggled.connect(lambda v: (settings.put(serial_timestamps=v), self._rerender()))
-        bar.addWidget(self.chk_ts)
+        self.ts_combo = ComboBox()
+        for k, ex in TS_MODES:
+            self.ts_combo.addItem(f"🕒 {ts_mode_title(k)}", userData=k)
+        mode = settings.get("serial_ts_mode") or ("time" if settings.get("serial_timestamps") else "off")
+        self.ts_combo.setCurrentIndex(max(0, self.ts_combo.findData(mode)))
+        self.ts_combo.setToolTip(_T("Мітка часу кожного рядка — коли його прийнято.\n"
+                                    "При відтворенні запису показується справжній час прийому, а не час програвання.") + "\n\n"
+                                 + "\n".join(f"{ts_mode_title(k)}: {ex}" for k, ex in TS_MODES if k != "off"))
+        self.ts_combo.currentIndexChanged.connect(lambda: (settings.put(serial_ts_mode=self.ts_combo.currentData()),
+                                                           self._rerender()))
+        bar.addWidget(self.ts_combo)
         self.chk_hl = CheckBox(_T("Підсвічування"))
         self.chk_hl.setToolTip(_T("Кольори рівнів логів ESP-IDF (E/W/I/D), ANSI-кольори, слова error/warning"))
         self.chk_hl.setChecked(bool(settings.get("serial_highlight")))
@@ -604,9 +635,9 @@ class SerialMonitorPage(QWidget):
             QPlainTextEdit.LineWrapMode.WidgetWidth if v else QPlainTextEdit.LineWrapMode.NoWrap))
         # Галочки вигляду — у спадному меню, щоб панель не була перевантажена
         self.btn_view = PushButton(_T("👁 Вигляд"))
-        self.btn_view.setToolTip(_T("Час, підсвічування рівнів, відправлене, автопрокрутка, перенос рядків"))
+        self.btn_view.setToolTip(_T("Підсвічування рівнів, відправлене, автопрокрутка, перенос рядків"))
         vm = QMenu(self)
-        for chk in (self.chk_ts, self.chk_hl, self.chk_echo, self.chk_autoscroll, self.chk_wrap):
+        for chk in (self.chk_hl, self.chk_echo, self.chk_autoscroll, self.chk_wrap):
             bar.removeWidget(chk)
             wa = QWidgetAction(vm)
             holder = QWidget()
@@ -623,7 +654,8 @@ class SerialMonitorPage(QWidget):
         self.filter_edit = LineEdit()
         self.filter_edit.setPlaceholderText(_T("Фільтр рядків (re:… для regex)"))
         self.filter_edit.setClearButtonEnabled(True)
-        self.filter_edit.setFixedWidth(220)
+        self.filter_edit.setMinimumWidth(140)
+        self.filter_edit.setMaximumWidth(240)
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
         self._filter_timer.setInterval(250)
@@ -633,7 +665,8 @@ class SerialMonitorPage(QWidget):
         self.search_edit = LineEdit()
         self.search_edit.setPlaceholderText(_T("Пошук… (Enter)"))
         self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.setFixedWidth(170)
+        self.search_edit.setMinimumWidth(110)
+        self.search_edit.setMaximumWidth(190)
         self.search_edit.textChanged.connect(self._highlight_search)
         self.search_edit.returnPressed.connect(lambda: self._find(False))
         bar.addWidget(self.search_edit)
@@ -651,13 +684,8 @@ class SerialMonitorPage(QWidget):
         b_clear.setToolTip("Ctrl+L")
         b_clear.clicked.connect(self.clear_terminal)
         bar.addWidget(b_clear)
-        self.btn_log = PushButton(_T("⏺ Запис у файл"))
-        self.btn_log.setCheckable(True)
-        self.btn_log.setToolTip(_T("*.bin — сирі байти RX; інше розширення — текст з часом і напрямком"))
-        self.btn_log.toggled.connect(self._toggle_logging)
-        bar.addWidget(self.btn_log)
         b_save = PushButton("💾")
-        b_save.setToolTip(_T("Зберегти вміст термінала / сирі дані"))
+        b_save.setToolTip(_T("Зберегти вміст термінала (з часом прийому кожного рядка) / сирі дані"))
         b_save.clicked.connect(self._save_buffer)
         bar.addWidget(b_save)
         lay.addLayout(bar)
@@ -738,31 +766,36 @@ class SerialMonitorPage(QWidget):
         self.gap_spin.setRange(1, 5000)
         self.gap_spin.setValue(int(settings.get("serial_frame_gap_ms") or 20))
         self.gap_spin.valueChanged.connect(self._apply_frame_cfg)
-        bar.addLayout(field(_T("Пауза між пакетами, мс"), self.gap_spin))
+        self.gap_spin.setToolTip(_T("Пауза між пакетами, мс: тиша довша за неї закінчує пакет"))
+        bar.addLayout(field(_T("Пауза, мс"), self.gap_spin))
         self.delim_edit = LineEdit()
-        self.delim_edit.setPlaceholderText(_T("напр. 0A або 7E (порожньо — за паузою)"))
-        self.delim_edit.setFixedWidth(240)
+        self.delim_edit.setPlaceholderText(_T("0A, 7E… або за паузою"))
+        self.delim_edit.setToolTip(_T("Байт(и) кінця пакета в HEX, напр. 0A або 7E. Порожньо — пакет закінчує пауза"))
+        self.delim_edit.setMinimumWidth(120)
+        self.delim_edit.setMaximumWidth(200)
         self.delim_edit.editingFinished.connect(self._apply_frame_cfg)
-        bar.addLayout(field(_T("Кінець пакета (HEX)"), self.delim_edit))
+        bar.addLayout(field(_T("Кінець (HEX)"), self.delim_edit))
         self.pk_crc = ComboBox()
         self.pk_crc.addItem(_T("— без перевірки —"), userData=None)
         for s in crcmod.CATALOG:
             self.pk_crc.addItem(s.name, userData=("crc", s.name))
         for n, wbits, _f, _note in crcmod.CHECKSUMS[:3]:
             self.pk_crc.addItem(n, userData=("sum", n))
-        self.pk_crc.setMinimumWidth(240)
+        self.pk_crc.setMinimumWidth(170)
         self.pk_crc.currentIndexChanged.connect(self._recheck_packets)
-        bar.addLayout(field(_T("CRC в кінці пакета"), self.pk_crc))
+        self.pk_crc.setToolTip(_T("CRC в кінці пакета"))
+        bar.addLayout(field(_T("CRC в кінці"), self.pk_crc))
         self.pk_order = ComboBox()
-        self.pk_order.addItem(_T("LE (молодший першим)"), userData="little")
-        self.pk_order.addItem(_T("BE (старший першим)"), userData="big")
+        self.pk_order.addItem("LE", userData="little")
+        self.pk_order.addItem("BE", userData="big")
+        self.pk_order.setToolTip(_T("LE — молодший байт першим, BE — старший першим"))
         self.pk_order.currentIndexChanged.connect(self._recheck_packets)
-        bar.addLayout(field(_T("Порядок байтів CRC"), self.pk_order))
+        bar.addLayout(field(_T("Порядок"), self.pk_order))
         self.pk_skip = SpinBox()
         self.pk_skip.setRange(0, 64)
         self.pk_skip.setToolTip(_T("Скільки байтів на початку пакета (заголовок / sync) не входить у CRC"))
         self.pk_skip.valueChanged.connect(self._recheck_packets)
-        bar.addLayout(field(_T("Пропустити на початку"), self.pk_skip))
+        bar.addLayout(field(_T("Пропуск"), self.pk_skip))
         self.pk_tail = SpinBox()
         self.pk_tail.setRange(0, 64)
         self.pk_tail.setToolTip(_T("Байти після CRC (напр. роздільник \\n), які не входять у CRC"))
@@ -1197,8 +1230,10 @@ class SerialMonitorPage(QWidget):
             self.worker = ReplayWorker(path, self.replay_speed.currentData(), self.chk_replay_loop.isChecked(),
                                        self.chk_replay_tx.isChecked())
             self.worker.progress.connect(self._replay_progress)
+            self.worker.timebase.connect(REPLAY.add)
             self.btn_replay_pause.setChecked(False)
         self.proto.reset()
+        self._session_t0 = None
         self.worker.data.connect(self._on_data)
         self.worker.error.connect(self._on_error)
         self.worker.opened.connect(self._on_opened)
@@ -1234,6 +1269,9 @@ class SerialMonitorPage(QWidget):
                          serial_databits=int(w.params["bytesize"]), serial_parity=w.params["parity"],
                          serial_stopbits=w.params["stopbits"], serial_flow=w.params["flow"])
         self._set_connected_ui(True)
+        if settings.get("serial_rec_auto") and not self.is_recording() and not isinstance(w, ReplayWorker):
+            self.start_recording()
+            self._rec_auto = True
         if virt and isinstance(w, ReplayWorker) and w.meta.get("protocol"):
             self.proto.select_protocol(w.meta["protocol"])
         if net:
@@ -1259,6 +1297,11 @@ class SerialMonitorPage(QWidget):
                 pass
         net = isinstance(w, NetWorker) or "://" in port
         virt = isinstance(w, (SimWorker, ReplayWorker))
+        if isinstance(w, ReplayWorker):
+            REPLAY.end()
+        if getattr(self, "_rec_auto", False) and reason != "lost":     # автозапис — до кінця сесії (обрив не рахується)
+            self._rec_auto = False
+            self.stop_recording()
         self.worker = None
         self.stats.on_disconnected()
         self._lost_before = reason == "lost"
@@ -1387,6 +1430,8 @@ class SerialMonitorPage(QWidget):
 
     # =========================== дані ===========================
     def _on_data(self, data, ts):
+        if self._session_t0 is None:
+            self._session_t0 = ts
         if self._rec:
             self._rec.add("rx", data, ts)
         self.pending.append(("rx", data, ts))
@@ -1434,10 +1479,10 @@ class SerialMonitorPage(QWidget):
                 self.proto.capture(it[1])
                 if self.proto.dec is not None:
                     self.proto.feed(it[1], it[2])
-                if self._log_file and self._log_binary:
-                    self._log_file.write(it[1])
-            elif kind == "tx" and self._log_file and not self._log_binary:
-                self._log_file.write(f"[{ts_str(it[2])}] TX: {it[1].decode('utf-8', 'replace').rstrip()}\n")
+                if self._blog:
+                    self._blog.write(it[1])
+            elif kind == "tx" and self._tlog:
+                self._tlog.line(it[2], it[1].decode('utf-8', 'replace').rstrip(), tx=True)
             if not self.paused:
                 lines_out.extend(self._render_item(it))
         if not self.paused:
@@ -1452,8 +1497,8 @@ class SerialMonitorPage(QWidget):
         hints.check(line)
         self.stats.on_line(len(line), ts, classify(line))
         self.crash.feed_line(ts, strip_ansi(line))
-        if self._log_file and not self._log_binary:
-            self._log_file.write(f"[{ts_str(ts)}] {strip_ansi(line)}\n")
+        if self._tlog:
+            self._tlog.line(ts, strip_ansi(line))
         if self.crash.detector.cur is not None:
             return          # дамп регістрів падіння — не дані для графіка
         if self.proto.dec is not None and not self.proto.dec.text_based:
@@ -1526,7 +1571,9 @@ class SerialMonitorPage(QWidget):
             cur.removeSelectedText()
             self._tail_active = False
             self._need_block = False
-        show_ts = self.chk_ts.isChecked()
+        show_ts = self.ts_combo.currentData() or "off"
+        if show_ts == "off":
+            show_ts = None
         hl = self.chk_hl.isChecked()
         for item in lines:
             ts, text, kind = item[0], item[1], item[2]
@@ -1557,7 +1604,8 @@ class SerialMonitorPage(QWidget):
         if show_ts and ts:
             f = QTextCharFormat()
             f.setForeground(QColor(kind_color("dim")))
-            cur.insertText(ts_str(ts) + "  ", f)
+            cur.insertText(timefmt.fmt(ts, show_ts, self._prev_line_ts, self._session_t0) + "  ", f)
+            self._prev_line_ts = ts
         f = QTextCharFormat()
         col = kind_color(kind)
         if col:
@@ -1574,6 +1622,7 @@ class SerialMonitorPage(QWidget):
         self.term.clear()
         self._need_block = False
         self._tail_active = False
+        self._prev_line_ts = None
         lines = []
         for it in self.raw:
             lines.extend(self._render_item(it))
@@ -1838,43 +1887,199 @@ class SerialMonitorPage(QWidget):
         return self.pk_model.frames()
 
     # ============================ файли/статистика ============================
-    def _toggle_logging(self, on):
-        if on:
-            path, flt = QFileDialog.getSaveFileName(self, _T("Записувати потік у файл"),
-                                                    time.strftime("serial_%Y%m%d_%H%M%S.serrec"),
-                                                    _T("Сесія для відтворення (*.serrec);;Текст з часом (*.log *.txt);;Сирі байти (*.bin)"))
-            if not path:
-                self.btn_log.blockSignals(True)
-                self.btn_log.setChecked(False)
-                self.btn_log.blockSignals(False)
-                return
-            if path.lower().endswith(".serrec") or ("serrec" in flt and "." not in os.path.basename(path)):
-                if not path.lower().endswith(".serrec"):
-                    path += ".serrec"
-                w = self.worker
-                self._rec = SessionRecorder(path, {"port": w.port if w else "", "baud": (w.params or {}).get("baud") if w else None,
-                                                   "protocol": self.proto.combo.currentData() or ""})
-                self.btn_log.setText(_T("⏹ Зупинити запис"))
-                self._sys(_TF('Запис сесії в {0} (відтворення: режим «▶ Відтворення запису»)', path))
-                return
-            self._log_binary = path.lower().endswith(".bin")
-            self._log_file = open(path, "ab" if self._log_binary else "a", **({} if self._log_binary else {"encoding": "utf-8"}))
-            self.btn_log.setText(_T("⏹ Зупинити запис"))
-            self._sys(_TF('Запис у {0}', path))
+    # ---------------------------- запис у файл ----------------------------
+    def _build_rec_control(self):
+        box = QWidget()
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        self.btn_rec = PushButton(_T("⏺ Записувати"))
+        self.btn_rec.setCheckable(True)
+        self.btn_rec.setMinimumWidth(150)
+        self.btn_rec.setToolTip(_T("Увімкнути / вимкнути запис у файл у будь-який момент — і до, і під час підключення.\n"
+                                   "Кожен рядок записується з датою й часом прийому. Формат і папка — у меню ⋯"))
+        self.btn_rec.toggled.connect(self._on_rec_toggled)
+        lay.addWidget(self.btn_rec)
+        self.btn_rec_menu = ToolButton(FIF.MORE)
+        self.btn_rec_menu.setToolTip(_T("Формат, папка, автозапис"))
+        self.btn_rec_menu.clicked.connect(self._rec_menu)
+        lay.addWidget(self.btn_rec_menu)
+        QShortcut(QKeySequence("Ctrl+R"), self, activated=self.btn_rec.toggle)
+        return box
+
+    def _rec_menu(self):
+        m = QMenu(self)
+        cur = settings.get("serial_rec_fmt") or "serrec+log"
+        hdr = m.addAction(_T("Формат запису"))
+        hdr.setEnabled(False)
+        tips = {"serrec+log": _T("сесія для відтворення + текстовий журнал з часом"),
+                "serrec": _T("сесія для відтворення (усі байти з точним часом)"),
+                "log": _T("текстовий журнал: [дата час] рядок"), "bin": _T("лише сирі прийняті байти")}
+        for k, title in REC_FORMATS:
+            a = m.addAction(f"{title}  —  {tips[k]}", lambda k=k: settings.put(serial_rec_fmt=k))
+            a.setCheckable(True)
+            a.setChecked(k == cur)
+            a.setEnabled(not self.is_recording())
+        m.addSeparator()
+        a = m.addAction(_T("Записувати кожне підключення автоматично"),
+                        lambda: settings.put(serial_rec_auto=not settings.get("serial_rec_auto")))
+        a.setCheckable(True)
+        a.setChecked(bool(settings.get("serial_rec_auto")))
+        m.addSeparator()
+        m.addAction(_T("💾 Записувати у вибраний файл…"), self._rec_pick_file).setEnabled(not self.is_recording())
+        m.addAction(_TF("📁 Папка: {0}…", rec_dir()), self._rec_pick_dir)
+        m.addAction(_T("📂 Відкрити папку із записами"), lambda: self._open_path(rec_dir()))
+        m.addAction(_T("🕘 Переглянути запис (з часом прийому)…"), self._view_record).setEnabled(self.worker is None)
+        last = [p for p in self._rec_paths if os.path.exists(p)]
+        if last:
+            m.addSeparator()
+            serrec = next((p for p in last if p.endswith(".serrec")), None)
+            if serrec:
+                m.addAction(_T("▶ Відтворити останній запис"), lambda: self.replay_file(serrec))
+            for pth in last:
+                m.addAction(f"📄 {os.path.basename(pth)}", lambda pth=pth: self._open_path(pth))
+        m.exec(self.btn_rec_menu.mapToGlobal(self.btn_rec_menu.rect().bottomLeft()))
+
+    def _open_path(self, path):
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        os.makedirs(path, exist_ok=True) if not os.path.splitext(path)[1] else None
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _rec_pick_dir(self):
+        d = QFileDialog.getExistingDirectory(self, _T("Папка для записів"), rec_dir())
+        if d:
+            settings.put(serial_rec_dir=d)
+
+    def _rec_pick_file(self):
+        path, flt = QFileDialog.getSaveFileName(self, _T("Записувати потік у файл"),
+                                                os.path.join(rec_dir(), time.strftime("serial_%Y%m%d_%H%M%S.serrec")),
+                                                _T("Сесія для відтворення (*.serrec);;Текст з часом (*.log *.txt);;Сирі байти (*.bin)"))
+        if not path:
+            return
+        ext = os.path.splitext(path)[1].lower()
+        if not ext:
+            ext = ".serrec" if "serrec" in flt else ".bin" if "bin" in flt else ".log"
+            path += ext
+        self.start_recording({".serrec": "serrec", ".bin": "bin"}.get(ext, "log"), path)
+
+    def is_recording(self):
+        return bool(self._rec or self._tlog or self._blog)
+
+    def _on_rec_toggled(self, on):
+        if on and not self.is_recording():
+            self.start_recording()
+        elif not on and self.is_recording():
+            self.stop_recording()
+
+    def start_recording(self, fmt=None, path=None):
+        """Почати запис. fmt: serrec | log | bin | serrec+log; path — явний файл (інакше — авто-ім'я в папці записів)."""
+        if self.is_recording():
+            return
+        fmt = fmt or settings.get("serial_rec_fmt") or "serrec+log"
+        w = self.worker
+        if path:
+            base = os.path.splitext(path)[0]
         else:
-            if self._rec:
-                self._sys(_TF('Запис збережено: {0} ({1})', self._rec.path, human_size(self._rec.bytes)))
-                self._rec.close()
-                self._rec = None
-            if self._log_file:
-                self._log_file.close()
-                self._log_file = None
-            self.btn_log.setText(_T("⏺ Запис у файл"))
+            d = rec_dir()
+            try:
+                os.makedirs(d, exist_ok=True)
+            except OSError as e:
+                self._sys(_TF("Не вдалося створити папку {0}: {1}", d, e), "err")
+                self._set_rec_button(False)
+                return
+            tag = _safe_name(w.port) if w else ""
+            base = os.path.join(d, time.strftime("serial_%Y%m%d_%H%M%S") + (f"_{tag}" if tag else ""))
+        paths = []
+        try:
+            if "serrec" in fmt:
+                p = path if path and path.lower().endswith(".serrec") else base + ".serrec"
+                self._rec = SessionRecorder(p, {"port": w.port if w else "", "baud": (w.params or {}).get("baud") if w else None,
+                                                "protocol": self.proto.combo.currentData() or ""})
+                paths.append(p)
+            if "log" in fmt:
+                p = path if path and fmt == "log" else base + ".log"
+                self._tlog = TextLogger(p)
+                paths.append(p)
+            if fmt == "bin":
+                p = path or base + ".bin"
+                self._blog = BinLogger(p)
+                paths.append(p)
+        except OSError as e:
+            self._close_loggers()
+            self._sys(_TF("Не вдалося почати запис: {0}", e), "err")
+            self._set_rec_button(False)
+            return
+        self._rec_paths = paths
+        self._rec_started = time.time()
+        self._set_rec_button(True)
+        self._sys(_TF("⏺ Запис: {0}", " + ".join(paths)))
+
+    def _close_loggers(self):
+        for lg in (self._rec, self._tlog, self._blog):
+            if lg:
+                lg.close()
+        self._rec = self._tlog = self._blog = None
+
+    def rec_bytes(self):
+        return sum(lg.bytes for lg in (self._rec, self._tlog, self._blog) if lg)
+
+    def stop_recording(self):
+        if not self.is_recording():
+            return
+        size = self.rec_bytes()
+        dur = time.time() - (self._rec_started or time.time())
+        self._close_loggers()
+        self._rec_started = None
+        self._set_rec_button(False)
+        self._sys(_TF("⏹ Запис збережено ({0}, {1}): {2}", fmt_dur(dur), human_size(size), " + ".join(self._rec_paths)))
+        self.notify.emit(_T("Запис збережено"), "\n".join(self._rec_paths), "success")
+
+    def _set_rec_button(self, on):
+        self.btn_rec.blockSignals(True)
+        self.btn_rec.setChecked(on)
+        self.btn_rec.blockSignals(False)
+        self._update_rec_button()
+
+    def _update_rec_button(self):
+        if self.is_recording():
+            dur = time.time() - (self._rec_started or time.time())
+            self.btn_rec.setText(f"⏹ REC {fmt_dur(dur)} · {human_size(self.rec_bytes())}")
+            self.btn_rec.setStyleSheet("PushButton { color: white; background: #dc2626; border: 1px solid #b91c1c;"
+                                       " border-radius: 6px; font-weight: 600; padding: 5px 12px; }"
+                                       "PushButton:hover { background: #ef4444; }")
+            self.btn_rec.setToolTip(_T("Йде запис — натисніть, щоб зупинити (Ctrl+R)") + "\n" + "\n".join(self._rec_paths))
+        else:
+            self.btn_rec.setText(_T("⏺ Записувати"))
+            self.btn_rec.setStyleSheet("")
+            self.btn_rec.setToolTip(_T("Увімкнути запис у файл (Ctrl+R). Кожен рядок — з датою й часом прийому.\n"
+                                       "Формат і папка — у меню ⋯"))
+
+    def _view_record(self):
+        path, _ = QFileDialog.getOpenFileName(self, _T("Переглянути запис"), rec_dir(),
+                                              _T("Записи (*.serrec *.log *.txt *.bin);;Усі (*)"))
+        if path:
+            self.replay_file(path, fast=True)
+
+    def replay_file(self, path, fast=False):
+        """Програти запис; fast — одразу весь (для перегляду історії: час кожного рядка — справжній)."""
+        if self.worker:
+            return
+        if fast:
+            self.replay_speed.setCurrentIndex(max(0, self.replay_speed.findData(0.0)))
+            if self.ts_combo.currentData() == "off":
+                self.ts_combo.setCurrentIndex(self.ts_combo.findData("time"))
+        self.mode_combo.setCurrentIndex(max(0, self.mode_combo.findData("replay")))
+        self.replay_edit.setText(path)
+        self.toggle_connection()
 
     def _save_buffer(self):
-        path, flt = QFileDialog.getSaveFileName(self, _T("Зберегти"), time.strftime("serial_%H%M%S.txt"),
-                                                _T("Видимий текст (*.txt);;Сирі RX-байти (*.bin)"))
+        path, flt = QFileDialog.getSaveFileName(self, _T("Зберегти"), time.strftime("serial_%Y%m%d_%H%M%S.log"),
+                                                _T("Усі рядки з датою й часом прийому (*.log);;Видимий текст (*.txt);;Сирі RX-байти (*.bin)"))
         if not path:
+            return
+        if path.lower().endswith(".log") or (".log" in flt and not path.lower().endswith((".txt", ".bin"))):
+            self._save_timed_log(path)
             return
         if path.lower().endswith(".bin") or "bin" in flt:
             with open(path, "wb") as f:
@@ -1885,6 +2090,24 @@ class SerialMonitorPage(QWidget):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(self.term.toPlainText())
 
+    def _save_timed_log(self, path):
+        """Увесь буфер (не лише видимий) — рядок за рядком з повною датою й часом прийому."""
+        lines = TextLines()
+        with open(path, "w", encoding="utf-8") as f:
+            for it in self.raw:
+                if it[0] == "rx":
+                    for ts, ln in lines.feed(it[1], it[2]):
+                        f.write(f"[{timefmt.full(ts)}] {strip_ansi(ln)}\n")
+                elif it[0] == "tx":
+                    f.write(f"[{timefmt.full(it[2])}] TX: {it[1].decode('utf-8', 'replace').rstrip()}\n")
+                elif it[0] in ("sys", "dec"):
+                    for ln in it[1].decode("utf-8", "replace").splitlines():
+                        f.write(f"[{timefmt.full(it[2])}] -- {ln}\n")
+            t = lines.flush()
+            if t:
+                f.write(f"[{timefmt.full(t[0])}] {strip_ansi(t[1])}\n")
+        self._sys(_TF("Збережено: {0}", path))
+
     def _update_stats(self):
         rate = self._rx_total - self._last_rx_total
         self._last_rx_total = self._rx_total
@@ -1894,6 +2117,8 @@ class SerialMonitorPage(QWidget):
             st.proto_ok, st.proto_bad = self.proto.dec.ok, self.proto.dec.bad
         snap = st.snapshot()
         lv = snap["levels"]
+        if self.is_recording():
+            self._update_rec_button()
         self.sb_rx.setText(f"⬇ {human_size(snap['rx'])} · {fmt_rate(snap['rate'])}")
         self.sb_tx.setText(f"⬆ {human_size(snap['tx'])}")
         self.sb_lines.setText(_TF("≡ {0} рядків", snap["lines"]))
@@ -2055,6 +2280,4 @@ class SerialMonitorPage(QWidget):
         if self.worker:
             self.worker.stop()
             self.worker.wait(1500)
-        if self._log_file:
-            self._log_file.close()
-            self._log_file = None
+        self._close_loggers()

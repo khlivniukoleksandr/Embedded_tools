@@ -125,6 +125,9 @@ class GeoMap(QWidget):
     """Карта WGS-84 у проєкції Web Mercator: трек, апарат зі стрілкою курсу, дім, точки місії, маркер курсора.
     Колесо — масштаб, ліва кнопка — зсув, подвійний клік — центр на апараті."""
     hovered = pyqtSignal(float, float)
+    clicked = pyqtSignal(float, float)           # клік без перетягування (lat, lon)
+    point_moved = pyqtSignal(int, float, float)  # перетягнуто точку плану (індекс у self.mission, lat, lon)
+    point_picked = pyqtSignal(int)
 
     def __init__(self):
         super().__init__()
@@ -137,6 +140,12 @@ class GeoMap(QWidget):
         self.home = None
         self.mission = []               # [(lat, lon, label)]
         self.marker = None              # (lat, lon) — синхронно з курсором графіка
+        self.fence = []                 # [(lat, lon)] — полігон геозони
+        self.rally = []                 # [(lat, lon)] — точки збору
+        self.editable = False           # точки місії можна перетягувати
+        self.selected = None
+        self._press = None
+        self._grab = None
         self.follow = True
         self.tiles_on = False
         self._tiles = {}
@@ -173,11 +182,11 @@ class GeoMap(QWidget):
 
     def clear(self):
         self.vehicle = self.home = self.marker = None
-        self.track, self.mission = [], []
+        self.track, self.mission, self.fence, self.rally = [], [], [], []
         self.update()
 
     def fit(self):
-        pts = list(self.track) + [(a, b) for a, b, *_ in self.mission if a and b]
+        pts = list(self.track) + [(a, b) for a, b, *_ in self.mission if a and b] + list(self.fence) + list(self.rally)
         if self.home:
             pts.append(self.home[:2])
         if not pts:
@@ -282,6 +291,23 @@ class GeoMap(QWidget):
                                      QRectF(pm.rect()))
         else:
             self._grid(p, dark)
+        # геозона й точки збору
+        if len(self.fence) > 1:
+            poly = QPolygonF([self._xy(a, b) for a, b in self.fence])
+            p.setPen(QPen(QColor("#ef4444"), 2))
+            p.setBrush(QColor(239, 68, 68, 40))
+            p.drawPolygon(poly)
+        for a, b in self.fence:
+            p.setPen(QPen(QColor("white"), 1))
+            p.setBrush(QColor("#ef4444"))
+            p.drawRect(QRectF(self._xy(a, b) - QPointF(4, 4), self._xy(a, b) + QPointF(4, 4)))
+        for k, (a, b) in enumerate(self.rally):
+            pt = self._xy(a, b)
+            p.setPen(QPen(QColor("white"), 1.5))
+            p.setBrush(QColor("#a855f7"))
+            p.drawPolygon(QPolygonF([pt + QPointF(0, -10), pt + QPointF(9, 6), pt + QPointF(-9, 6)]))
+            p.setPen(QColor("white"))
+            p.drawText(QRectF(pt.x() - 8, pt.y() - 6, 16, 14), Qt.AlignmentFlag.AlignCenter, "R")
         # місія
         if self.mission:
             pts = [self._xy(a, b) for a, b, *_ in self.mission if a and b]
@@ -293,7 +319,8 @@ class GeoMap(QWidget):
             p.setFont(f)
             for k, (it, pt) in enumerate(zip([m for m in self.mission if m[0] and m[1]], pts)):
                 p.setBrush(QColor("#fbbf24"))
-                p.setPen(QPen(QColor("#78350f"), 1))
+                sel = self.selected is not None and len(it) > 2 and it[2] == self.selected
+                p.setPen(QPen(QColor("#2563eb") if sel else QColor("#78350f"), 3 if sel else 1))
                 p.drawEllipse(pt, 9, 9)
                 p.setPen(QColor("#111827"))
                 lbl = str(it[2]) if len(it) > 2 else str(k + 1)
@@ -397,11 +424,34 @@ class GeoMap(QWidget):
         self.center = (self.center[0] + before[0] - after[0], self.center[1] + before[1] - after[1])
         self.update()
 
+    def _hit(self, pos):
+        """Індекс точки місії під курсором (або None)."""
+        best, bd = None, 12.0
+        for k, m in enumerate(self.mission):
+            if not (m[0] and m[1]):
+                continue
+            q = self._xy(m[0], m[1])
+            d = math.hypot(q.x() - pos.x(), q.y() - pos.y())
+            if d <= bd:
+                best, bd = k, d
+        return best
+
     def mousePressEvent(self, e):
         self._drag = e.position()
+        self._press = e.position()
+        self._grab = self._hit(e.position()) if self.editable and self.center is not None else None
+        if self._grab is not None:
+            self.point_picked.emit(self._grab)
 
     def mouseMoveEvent(self, e):
         if self.center is None:
+            return
+        if self._grab is not None and e.buttons():
+            ll = self._ll(e.position())
+            m = self.mission[self._grab]
+            self.mission[self._grab] = (ll[0], ll[1], *m[2:])
+            self._hover_ll = ll
+            self.update()
             return
         if self._drag is not None and e.buttons():
             d = e.position() - self._drag
@@ -413,8 +463,17 @@ class GeoMap(QWidget):
         self.hovered.emit(*self._hover_ll)
         self.update()
 
-    def mouseReleaseEvent(self, _e):
+    def mouseReleaseEvent(self, e):
         self._drag = None
+        moved = self._press is not None and math.hypot(e.position().x() - self._press.x(),
+                                                       e.position().y() - self._press.y()) > 4
+        if self._grab is not None:
+            if moved:
+                m = self.mission[self._grab]
+                self.point_moved.emit(self._grab, m[0], m[1])
+        elif not moved and self.center is not None and e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(*self._ll(e.position()))
+        self._grab = self._press = None
 
     def mouseDoubleClickEvent(self, _e):
         if self.vehicle:
@@ -647,3 +706,103 @@ class Gauge(QWidget):
             p.drawRoundedRect(QRectF(10, self.height() - 7, w, 3), 1.5, 1.5)
             p.setBrush(QBrush(col))
             p.drawRoundedRect(QRectF(10, self.height() - 7, w * max(0.0, min(1.0, self.frac)), 3), 1.5, 1.5)
+
+
+# ====================================== спектр (FFT) ======================================
+class SpectrumPlot(QWidget):
+    """Амплітудний спектр одного чи кількох рядів: вісь X — Гц, Y — амплітуда; піки підписані."""
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(420, 240)
+        self.setMouseTracking(True)
+        self.curves = []          # [(назва, freqs, amp, peaks)]
+        self.hover = None
+
+    def set_curves(self, curves):
+        self.curves = list(curves)
+        self.update()
+
+    def _rect(self):
+        return QRectF(56, 10, max(10, self.width() - 70), max(10, self.height() - 52))
+
+    def _fmax(self):
+        return max((c[1][-1] for c in self.curves if c[1]), default=1.0) or 1.0
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fg = _fg(self)
+        r = self._rect()
+        if not self.curves:
+            p.setPen(fg)
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, _T("Немає даних для спектра"))
+            return
+        fmax = self._fmax()
+        amax = max((max(c[2][1:] or [0]) for c in self.curves), default=1.0) or 1.0
+        amax *= 1.08
+
+        def X(f):
+            return r.left() + f / fmax * r.width()
+
+        def Y(a):
+            return r.bottom() - a / amax * r.height()
+        grid = QColor(fg)
+        grid.setAlpha(35)
+        txt = QColor(fg)
+        txt.setAlpha(170)
+        f = QFont(self.font())
+        f.setPointSize(max(7, f.pointSize() - 1))
+        p.setFont(f)
+        for i in range(5):
+            a = amax * i / 4
+            p.setPen(QPen(grid, 1))
+            p.drawLine(QPointF(r.left(), Y(a)), QPointF(r.right(), Y(a)))
+            p.setPen(txt)
+            p.drawText(QRectF(0, Y(a) - 8, r.left() - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       f"{a:.3g}")
+        step = next(s for s in (10, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000) if fmax / s <= 10) if fmax <= 50000 else fmax / 10
+        k = 0.0
+        while k <= fmax + 1e-9:
+            p.setPen(QPen(grid, 1))
+            p.drawLine(QPointF(X(k), r.top()), QPointF(X(k), r.bottom()))
+            p.setPen(txt)
+            p.drawText(QRectF(X(k) - 30, r.bottom() + 2, 60, 16), Qt.AlignmentFlag.AlignCenter, f"{k:g}")
+            k += step
+        p.drawText(QRectF(r.right() - 60, r.bottom() + 16, 60, 16), Qt.AlignmentFlag.AlignRight, _T("Гц"))
+        for n, (name, fr, am, peaks) in enumerate(self.curves):
+            col = QColor(PLOT_COLORS[n % len(PLOT_COLORS)])
+            if len(fr) < 2:
+                continue
+            path = QPainterPath(QPointF(X(fr[0]), Y(am[0])))
+            for a, b in zip(fr[1:], am[1:]):
+                path.lineTo(QPointF(X(a), Y(min(b, amax))))
+            p.setPen(QPen(col, 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(path)
+            for pf, pa in peaks:
+                p.setPen(QPen(col, 1))
+                p.setBrush(col)
+                p.drawEllipse(QPointF(X(pf), Y(pa)), 3.5, 3.5)
+                p.setPen(fg)
+                p.drawText(QPointF(X(pf) + 6, Y(pa) + 4), _TF("{0:.0f} Гц", pf))
+        lx, ly = r.left(), r.bottom() + 30
+        for n, (name, *_rest) in enumerate(self.curves):
+            col = QColor(PLOT_COLORS[n % len(PLOT_COLORS)])
+            p.fillRect(QRectF(lx, ly + 4, 12, 4), col)
+            p.setPen(txt)
+            p.drawText(QPointF(lx + 16, ly + 10), name)
+            lx += p.fontMetrics().horizontalAdvance(name) + 30
+        if self.hover is not None and r.left() <= self.hover <= r.right():
+            fq = (self.hover - r.left()) / r.width() * fmax
+            p.setPen(QPen(fg, 1, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(self.hover, r.top()), QPointF(self.hover, r.bottom()))
+            p.drawText(QPointF(self.hover + 4, r.top() + 12), _TF("{0:.1f} Гц", fq))
+
+    def mouseMoveEvent(self, e):
+        self.hover = e.position().x()
+        self.update()
+
+    def leaveEvent(self, _e):
+        self.hover = None
+        self.update()

@@ -30,7 +30,7 @@ ArduPilot на USB/радіо шле мало, поки GCS не попроси�
 |---|---|
 | Параметри | `PARAM_REQUEST_LIST` → потік `PARAM_VALUE` (з індексом і загальною кількістю). Пропущені індекси дозапитують `PARAM_REQUEST_READ`. Запис: `PARAM_SET` → апарат відповідає `PARAM_VALUE` з фактичним значенням |
 | Команди | `COMMAND_LONG` / `COMMAND_INT` → `COMMAND_ACK` (ACCEPTED, DENIED, UNSUPPORTED, IN_PROGRESS…) |
-| Місії | `MISSION_REQUEST_LIST` → `MISSION_COUNT` → для кожного `MISSION_REQUEST_INT` → `MISSION_ITEM_INT` → `MISSION_ACK` |
+| Місії | Читання: `MISSION_REQUEST_LIST` → `MISSION_COUNT` → для кожного `MISSION_REQUEST_INT` → `MISSION_ITEM_INT` → `MISSION_ACK`. Запис — навпаки: GCS шле `MISSION_COUNT`, апарат просить кожен елемент. Поле `mission_type`: 0 — місія, 1 — геозона, 2 — точки збору. В ArduPilot елемент 0 місії — точка дому |
 | Текст | `STATUSTEXT`: повідомлення автопілота (PreArm, EKF, failsafe) із рівнем важливості |
 | Логи | `LOG_REQUEST_LIST` / `LOG_REQUEST_DATA` — завантаження `.bin` з SD без витягання картки |
 
@@ -40,7 +40,7 @@ ArduPilot на USB/радіо шле мало, поки GCS не попроси�
 ## Часті проблеми
 - **Немає даних по USB, хоча порт відкрито**: на ArduPilot протокол MAVLink за замовчуванням є на USB (`SERIAL0`). Якщо телеметрійний порт має іншу функцію (`SERIALn_PROTOCOL`), MAVLink там не буде.
 - **Сміття замість кадрів на радіо**: швидкості радіомодему й порту FC (`SERIALn_BAUD`, 57 = 57600) не збігаються.
-- **Дві GCS одночасно**: обидві працюють, якщо мають різні sysid. MAVProxy або mavlink-router розгалужує потік (`--out udp:...`).
+- **Дві GCS одночасно**: обидві працюють, якщо мають різні sysid. MAVProxy або mavlink-router розгалужує потік (`--out udp:...`). У розділі «Дрони» це робить прапорець «↗ GCS»: потік з апарата йде в QGroundControl / Mission Planner на `127.0.0.1:14550`, а їхні команди — назад в апарат.
 - **Команда без відповіді**: перевірте target_system / target_component і чи підтримує прошивка цю `MAV_CMD`.
 
 Дивіться також: [режими польоту](article:45-flight-modes), [аналіз логів](article:55-flight-logs), [SITL](article:56-sitl).

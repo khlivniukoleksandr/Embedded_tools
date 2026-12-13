@@ -497,9 +497,18 @@ class MavlinkGen(Gen):
         self.mode = None
         lat0, lon0 = float(self.p["lat"]), float(self.p["lon"])
         k = 111320 * math.cos(math.radians(lat0))
-        # місія: зліт, 4 точки квадратом, повернення
-        self.mission = [(22, lat0, lon0, 20.0)] + [(16, lat0 + dy / 111320, lon0 + dx / k, 30.0)
-                                                    for dx, dy in ((60, 0), (60, 60), (0, 60), (0, 0))] + [(20, 0.0, 0.0, 0.0)]
+        # плани за mission_type: 0 — місія (як в ArduPilot, елемент 0 — дім), 1 — геозона, 2 — точки збору
+        def it(cmd, la=0.0, lo=0.0, al=0.0, p1=0.0):
+            return {"command": cmd, "frame": 0 if cmd == 16 and not al else 3, "x": int(la * 1e7), "y": int(lo * 1e7),
+                    "z": al, "param1": p1}
+        self.plans = {0: [it(16, lat0, lon0, 0.0), it(22, lat0, lon0, 20.0)]
+                      + [it(16, lat0 + dy / 111320, lon0 + dx / k, 30.0) for dx, dy in ((60, 0), (60, 60), (0, 60), (0, 0))]
+                      + [it(20)], 1: [], 2: []}
+        self._up = None              # прийом плану від GCS
+        # логи на «SD-картці»: короткий і основний політ (DataFlash), створюються за першим запитом
+        self._logs = None
+        self._log_tx = None
+        self._dropped = False
 
     def _pk(self, name, vals):
         from ..protocols.mavlink import defs, mav_pack
@@ -513,12 +522,50 @@ class MavlinkGen(Gen):
         return self._pk("PARAM_VALUE", {"param_id": name, "param_value": float(v), "param_type": ty,
                                         "param_count": len(self.params), "param_index": idx})
 
+    def _log_files(self):
+        if self._logs is None:
+            from .df_sample import build
+            lat0, lon0 = float(self.p["lat"]), float(self.p["lon"])
+            self._logs = {1: (1765000000, build(lat0, lon0, short=True, seed=3)),
+                          2: (1765003600, build(lat0, lon0, seed=7))}
+        return self._logs
+
+    def _log_chunks(self):
+        """LOG_DATA для поточного запиту — до 120 кадрів за такт (≈ 100 КБ/с). Один кадр губиться навмисно,
+        як на справжньому радіоканалі — GCS має дозапитати пропущене."""
+        tx = self._log_tx
+        out = b""
+        _ts, data = self._log_files().get(tx["id"], (0, b""))
+        for _k in range(120):
+            if tx["ofs"] >= tx["end"] or tx["ofs"] >= len(data):
+                self._log_tx = None
+                break
+            chunk = data[tx["ofs"]:min(tx["ofs"] + 90, tx["end"])]
+            drop = not self._dropped and tx["ofs"] == 90 * 7
+            if drop:
+                self._dropped = True
+            else:
+                out += self._pk("LOG_DATA", {"ofs": tx["ofs"], "id": tx["id"], "count": len(chunk),
+                                             "data": list(chunk) + [0] * (90 - len(chunk))})
+            tx["ofs"] += len(chunk)
+        return out
+
+    def _item(self, mt, sq):
+        it = self.plans[mt][sq]
+        vals = {"seq": sq, "command": it["command"], "frame": it["frame"], "x": it["x"], "y": it["y"], "z": it["z"],
+                "autocontinue": 1, "target_system": 255, "target_component": 190, "mission_type": mt}
+        for n in range(1, 5):
+            vals[f"param{n}"] = it.get(f"param{n}", 0.0)
+        return self._pk("MISSION_ITEM_INT", vals)
+
     def tick(self, t):
         self.i += 1
         out = b""
         if self.queue:
             for _ in range(min(5, len(self.queue))):
                 out += self._param(self.queue.pop(0))
+        if self._log_tx:
+            out += self._log_chunks()
         veh = self.p["vehicle"]
         mtype = {"copter": 2, "plane": 1, "rover": 10}[veh]
         armed = self.armed
@@ -604,15 +651,56 @@ class MavlinkGen(Gen):
                 elif 0 <= idx < len(self.params):
                     out += self._param(idx)
             elif nm == "MISSION_REQUEST_LIST":
-                out += self._pk("MISSION_COUNT", {"count": len(self.mission), "target_system": 255,
-                                                  "target_component": 190, "mission_type": 0})
+                mt = int(f.get("mission_type", 0))
+                out += self._pk("MISSION_COUNT", {"count": len(self.plans.get(mt, [])), "target_system": 255,
+                                                  "target_component": 190, "mission_type": mt})
             elif nm in ("MISSION_REQUEST_INT", "MISSION_REQUEST"):
-                sq = int(f.get("seq", 0))
-                if 0 <= sq < len(self.mission):
-                    cmd, la, lo, al = self.mission[sq]
-                    out += self._pk("MISSION_ITEM_INT", {"seq": sq, "command": cmd, "frame": 3, "x": int(la * 1e7),
-                                                         "y": int(lo * 1e7), "z": al, "autocontinue": 1,
-                                                         "target_system": 255, "target_component": 190, "mission_type": 0})
+                sq, mt = int(f.get("seq", 0)), int(f.get("mission_type", 0))
+                if 0 <= sq < len(self.plans.get(mt, [])):
+                    out += self._item(mt, sq)
+            elif nm == "MISSION_COUNT":              # GCS записує план: просимо елементи по одному
+                mt = int(f.get("mission_type", 0))
+                n = int(f.get("count", 0))
+                if n == 0:
+                    self.plans[mt] = []
+                    out += self._pk("MISSION_ACK", {"target_system": 255, "target_component": 190, "type": 0,
+                                                    "mission_type": mt})
+                else:
+                    self._up = {"type": mt, "count": n, "items": []}
+                    out += self._pk("MISSION_REQUEST_INT", {"seq": 0, "target_system": 255, "target_component": 190,
+                                                            "mission_type": mt})
+            elif nm == "MISSION_ITEM_INT" and self._up:
+                up = self._up
+                if int(f.get("seq", -1)) == len(up["items"]):
+                    up["items"].append({k: f.get(k, 0) for k in ("command", "frame", "x", "y", "z", "param1", "param2",
+                                                                    "param3", "param4")})
+                if len(up["items"]) < up["count"]:
+                    out += self._pk("MISSION_REQUEST_INT", {"seq": len(up["items"]), "target_system": 255,
+                                                            "target_component": 190, "mission_type": up["type"]})
+                else:
+                    self.plans[up["type"]] = up["items"]
+                    self._up = None
+                    out += self._pk("MISSION_ACK", {"target_system": 255, "target_component": 190, "type": 0,
+                                                    "mission_type": up["type"]})
+            elif nm == "MISSION_CLEAR_ALL":
+                mt = int(f.get("mission_type", 0))
+                self.plans[mt] = []
+                out += self._pk("MISSION_ACK", {"target_system": 255, "target_component": 190, "type": 0,
+                                                "mission_type": mt})
+            elif nm == "LOG_REQUEST_LIST":
+                files = self._log_files()
+                for lid, (ts, data) in sorted(files.items()):
+                    out += self._pk("LOG_ENTRY", {"id": lid, "num_logs": len(files), "last_log_num": max(files),
+                                                  "time_utc": ts, "size": len(data)})
+                if not files:
+                    out += self._pk("LOG_ENTRY", {"id": 0, "num_logs": 0, "last_log_num": 0, "time_utc": 0, "size": 0})
+            elif nm == "LOG_REQUEST_DATA":
+                ofs, cnt = int(f.get("ofs", 0)), int(f.get("count", 0))
+                self._log_tx = {"id": int(f.get("id", 0)), "ofs": ofs, "end": ofs + cnt}
+            elif nm == "LOG_REQUEST_END":
+                self._log_tx = None
+            elif nm == "LOG_ERASE":
+                self._logs = {}
             elif nm == "PARAM_SET":
                 pid = str(f.get("param_id", "")).strip("\0")
                 if pid in self.params:

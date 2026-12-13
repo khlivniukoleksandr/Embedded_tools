@@ -14,9 +14,7 @@ from core.icons import SECTIONS
 from core.ui import kind_color
 from core.notifier import Notifier
 from core.styles import apply_theme
-from serial_tools.monitor import SerialMonitorPage
 from serial_tools.ports import FAMILY_ICON, PortWatcher
-from ssh.workspace import SshWorkspace
 from .home import HomePage
 
 NAV = [(k, ic, t) for _g, items in SECTIONS for k, ic, t, _d, _c in items]
@@ -132,19 +130,14 @@ class ShellWindow(QMainWindow):
         self.setCentralWidget(central)
 
         # ---- сторінки ----
-        # SSH (моніторинг груп працює у фоні) і Serial (статус у боковій панелі, відкриття порту з будь-якого розділу)
-        # створюються одразу; решта — при першому відкритті або першому зверненні (self.ros2, self.tools…).
-        self.ssh = SshWorkspace(notifier=self.notifier)
-        self.ssh.activate_requested.connect(lambda: self.go("ssh"))
-        self.ssh.serial_requested.connect(lambda prof: (self.go("serial"), self.serial.show_ssh_board(prof)))
-        self.serial = SerialMonitorPage()
+        # Усі розділи, крім головної, створюються при першому відкритті або першому зверненні (self.ssh, self.ros2…).
+        # SSH з увімкненим фоновим моніторингом будується одразу після показу вікна — щоб сповіщення працювали.
         from core import hints
         hints.hub().suggest.connect(self._reference_hint)
-        self.ssh.global_palette = self.open_palette
         for seq in ("Ctrl+K", "Ctrl+Shift+K"):
             QShortcut(QKeySequence(seq), self, activated=self.open_palette)
         self.home = HomePage(self._status)
-        self.pages = LazyPages(self, {"home": self.home, "ssh": self.ssh, "serial": self.serial})
+        self.pages = LazyPages(self, {"home": self.home})
         self._holders = {}
         for key in PAGE_ATTR:
             if key == "home":
@@ -162,9 +155,6 @@ class ShellWindow(QMainWindow):
         self.home.open_serial.connect(self.open_serial)
         self.home.open_esp.connect(self.open_esp)
         self.home.open_stm32.connect(self.open_stm32)
-        self.serial.notify.connect(self.notifier.show_message)
-        self.serial.open_simulator.connect(lambda: self.go("sim"))
-        self.serial.status_changed.connect(lambda *_: self._update_rail())
 
         self.watcher.added.connect(self._usb_added)
         self.watcher.removed.connect(self._usb_removed)
@@ -189,6 +179,8 @@ class ShellWindow(QMainWindow):
         work_sessions.restore_last_on_start(self)
         self._upd = None
         QTimer.singleShot(6000, self._auto_update_check)
+        if settings.get("monitor_enabled"):
+            QTimer.singleShot(1500, lambda: self.pages.ensure("ssh"))
 
     def __getattr__(self, name):
         # self.ros2, self.tools… — сторінка створюється при першому зверненні
@@ -456,17 +448,22 @@ class ShellWindow(QMainWindow):
 
     # ------------------------------ статус ------------------------------
     def _status(self):
-        try:
-            ssh = self.ssh.summary()
-        except Exception:
-            ssh = None
+        built = self.pages.built_keys() if hasattr(self, "pages") else ()
+        ssh = None
+        if "ssh" in built:
+            try:
+                ssh = self.ssh.summary()
+            except Exception:
+                ssh = None
         ser = ""
-        if self.serial.is_connected():
+        if "serial" in built and self.serial.is_connected():
             w = self.serial.worker
             ser = _TF('Підключено: {0}', w.describe())
-        built = self.pages.built_keys() if hasattr(self, "pages") else ()
         return {"ssh": ssh, "serial": ser, "esp32_busy": "esp32" in built and self.esp.busy(),
                 "stm32_busy": "stm32" in built and self.stm32.busy()}
+
+    def _serial_status_changed(self, *_):
+        self._update_rail()
 
     def _on_ports_changed(self, *_):
         self._update_rail()
@@ -479,10 +476,12 @@ class ShellWindow(QMainWindow):
             ok, bad = kind_color("ok"), kind_color("err")
             self.lbl_ssh.setText(f"SSH  <span style='color:{ok}'>●</span> {ssh['online']}  "
                                  f"<span style='color:{bad}'>●</span> {ssh['offline']}  · {mon}")
+        else:
+            self.lbl_ssh.setText(_T("SSH  —"))
         self.lbl_serial.setText("Serial  " + (st["serial"].replace(_T("Підключено: "), "") if st["serial"] else "—"))
         n = len(self.watcher.ports) + len(self.watcher.usb)
         self.lbl_usb.setText(_TF('Пристрої  {0}', n) if n else _T("Пристрої  немає"))
-        self.nav["serial"].label = _T("Serial-монітор  ●") if self.serial.is_connected() else _T("Serial-монітор")
+        self.nav["serial"].label = _T("Serial-монітор  ●") if st["serial"] else _T("Serial-монітор")
         self.nav["serial"].set_collapsed(self._collapsed)
 
     def _usb_added(self, p):
@@ -552,10 +551,11 @@ class ShellWindow(QMainWindow):
                 p.shutdown()
             except Exception:
                 pass
-        try:
-            self.ssh.shutdown()
-        except Exception:
-            pass
+        if "ssh" in built:
+            try:
+                self.ssh.shutdown()
+            except Exception:
+                pass
         self.notifier.shutdown()
         try:
             from core import hints
@@ -583,6 +583,20 @@ ATTR_PAGE = {v: k for k, v in PAGE_ATTR.items()}
 def _make_page(win, key):
     """Створити сторінку й під'єднати її сигнали. Викликається один раз — при першому відкритті розділу."""
     n = win.notifier.show_message
+    if key == "ssh":
+        from ssh.workspace import SshWorkspace
+        page = SshWorkspace(notifier=win.notifier)
+        page.activate_requested.connect(lambda: win.go("ssh"))
+        page.serial_requested.connect(lambda prof: (win.go("serial"), win.serial.show_ssh_board(prof)))
+        page.global_palette = win.open_palette
+        return page
+    if key == "serial":
+        from serial_tools.monitor import SerialMonitorPage
+        page = SerialMonitorPage()
+        page.notify.connect(n)
+        page.open_simulator.connect(lambda: win.go("sim"))
+        page.status_changed.connect(win._serial_status_changed)
+        return page
     if key == "esp32" or key == "stm32":
         if key == "esp32":
             from firmware.esp32 import Esp32Page

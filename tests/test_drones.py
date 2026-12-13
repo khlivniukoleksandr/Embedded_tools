@@ -50,7 +50,8 @@ def test_mavlink_session_params_mission_commands(qapp):
         assert ev["params"] == len(ses.params) and ses.param_total == len(ses.params) >= 10
         ses.download_mission()
         assert wait(qapp, lambda: "mission" in ev)
-        cmds = [m["cmd"] for m in ev["mission"]]
+        assert ev["mission"][0].get("home")                   # ArduPilot: елемент 0 — дім
+        cmds = [m["cmd"] for m in ev["mission"][1:]]
         assert cmds[0] == "NAV_TAKEOFF" and cmds[-1] == "NAV_RETURN_TO_LAUNCH" and cmds.count("NAV_WAYPOINT") == 4
         ses.set_param("RTL_ALT", 2500)
         assert wait(qapp, lambda: ev.get("changed") == ("RTL_ALT", 2500.0))
@@ -440,16 +441,26 @@ def test_drones_page_autodetect_and_tabs(qapp):
 
 
 def test_pages_are_built_lazily(qapp, monkeypatch):
-    """При старті створюються лише головна, SSH і Serial; решта — при першому відкритті."""
+    """При старті створюється лише головна; решта (і SSH, і Serial) — при першому відкритті чи зверненні."""
+    from core.app_settings import settings
     from shell.window import PAGE_ATTR, ShellWindow
+    monkeypatch.setitem(settings.data, "monitor_enabled", False)
+    monkeypatch.setitem(settings.data, "remember_last_page", False)
     w = ShellWindow()
     try:
-        assert set(w.pages.built_keys()) <= {"home", "ssh", "serial"}
+        assert w.pages.built_keys() == ["home"]
+        st = w._status()
+        assert st["ssh"] is None and st["serial"] == "" and w.pages.built_keys() == ["home"]
+        w._update_rail()
+        assert w.pages.built_keys() == ["home"]
+        w.go("serial")
+        assert w.pages.is_built("serial") and not w.pages.is_built("ssh")
+        assert w.ssh.summary()["total"] >= 0 and w.pages.is_built("ssh")
         assert "drones" in w.pages and "drones" in list(w.pages)
         assert not w.pages.is_built("drones")
         w.go("drones")
         assert w.pages.is_built("drones") and w.stack.currentWidget() is w._holders["drones"]
-        assert w.drones.tabs.count() == 10
+        assert w.drones.tabs.count() == 11
         assert w.ros2 is w.pages["ros2"] and w.pages.is_built("ros2")       # доступ через атрибут теж будує
         assert set(PAGE_ATTR) - set(w.pages.built_keys()), "усе одно мали лишитися незбудовані сторінки"
         from drones.page import DronesPage

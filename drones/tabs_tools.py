@@ -3,9 +3,9 @@ from core.i18n import _T, _TF
 import bisect
 import os
 
-from PyQt6.QtCore import QThread, Qt, pyqtSignal
+from PyQt6.QtCore import QThread, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
+from PyQt6.QtWidgets import (QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
                              QHeaderView, QLabel, QProgressBar, QScrollArea, QSpinBox, QSplitter, QTableWidget,
                              QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
@@ -13,7 +13,7 @@ from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
 from core.app_settings import settings
 from core.ui import Card, Chip, LogView, copy_text, mono_font
 from . import calc
-from .widgets import GeoMap, SeriesPlot
+from .widgets import GeoMap, SeriesPlot, SpectrumPlot
 
 SEV = {0: "EMERG", 1: "ALERT", 2: "CRIT", 3: "ERROR", 4: "WARN", 5: "NOTICE", 6: "INFO", 7: "DEBUG"}
 
@@ -57,9 +57,17 @@ class LogsTab(QWidget):
         self.prog.setMaximumWidth(200)
         self.prog.setVisible(False)
         r.addWidget(self.prog)
-        self.title = QLabel(_T("ArduPilot .bin · PX4 .ulg · MAVLink .tlog · Betaflight/INAV .bbl/.bfl (через blackbox_decode) · CSV"))
+        self.title = QLabel(_T("ArduPilot .bin · PX4 .ulg · MAVLink .tlog · Betaflight/INAV .bbl/.bfl · CSV"))
         self.title.setStyleSheet("color: gray;")
         r.addWidget(self.title, 1)
+        self.b_fc = PushButton(_T("📥 З апарата…"))
+        self.b_fc.setToolTip(_T("Завантажити лог із SD-картки польотного контролера по MAVLink (ArduPilot / PX4)"))
+        self.b_fc.clicked.connect(self._from_vehicle)
+        r.addWidget(self.b_fc)
+        self.b_fft = PushButton(_T("〰 Спектр (FFT)"))
+        self.b_fft.setToolTip(_T("Спектр вібрацій позначених полів на видимому відрізку часу + підказка для notch-фільтра"))
+        self.b_fft.clicked.connect(self._spectrum)
+        r.addWidget(self.b_fft)
         self.b_csv = PushButton(_T("⤓ CSV вибраних рядів"))
         self.b_csv.clicked.connect(self._export)
         r.addWidget(self.b_csv)
@@ -275,6 +283,64 @@ class LogsTab(QWidget):
         i = min(len(tr) - 1, max(0, bisect.bisect_left(ts, t)))
         self.map.set_marker((tr[i][1], tr[i][2]))
 
+    def _from_vehicle(self):
+        dlg = LogDownloadDialog(self.page, self)
+        dlg.exec()
+        if dlg.saved:
+            self.open_path(dlg.saved)
+
+    def spectra(self):
+        """Спектри позначених полів на видимому відрізку графіка → [(назва, результат)], помилки."""
+        from . import fft
+        out, errs = [], []
+        t0, t1 = (self.plot.t0, self.plot.t1) if self.plot.series else (None, None)
+        for name, fld in self._selected[:4]:
+            s = self.log.series[name]
+            try:
+                out.append((f"{name}.{fld}", fft.spectrum(s["t"], s["fields"][fld], t0, t1)))
+            except ValueError as e:
+                errs.append(f"{name}.{fld}: {e}")
+        return out, errs
+
+    def _spectrum(self):
+        if not self.log or not self._selected:
+            self.page.notify.emit(_T("Спектр"), _T("Відкрийте лог і позначте поля (гіроскоп / акселерометр: IMU, gyroADC…)"),
+                                  "warn")
+            return
+        from . import fft
+        res, errs = self.spectra()
+        if not res:
+            self.page.notify.emit(_T("Спектр"), "\n".join(errs), "err")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(_T("Спектр вібрацій"))
+        dlg.resize(820, 520)
+        v = QVBoxLayout(dlg)
+        plot = SpectrumPlot()
+        plot.set_curves([(n, r["freqs"], r["amp"], r["peaks"]) for n, r in res])
+        v.addWidget(plot, 1)
+        lines = []
+        for n, r in res:
+            pk = ", ".join(_TF("{0:.0f} Гц ({1:.3g})", f, a) for f, a in r["peaks"]) or _T("немає")
+            lines.append(_TF("<b>{0}</b> — дискретизація {1:.0f} Гц, вікно {2}, сегментів {3}; піки: {4}",
+                             n, r["fs"], r["nfft"], r["segments"], pk))
+        best = max(res, key=lambda x: x[1]["peaks"][0][1] if x[1]["peaks"] else 0)[1]
+        lines.append("💡 " + fft.notch_advice(best["peaks"], self.log.kind))
+        lines += [f"<span style='color:#f59e0b'>{e}</span>" for e in errs]
+        info = QLabel("<br>".join(lines))
+        info.setWordWrap(True)
+        info.setTextFormat(Qt.TextFormat.RichText)
+        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        v.addWidget(info)
+        r = QHBoxLayout()
+        r.addStretch(1)
+        b = PushButton(_T("Закрити"))
+        b.clicked.connect(dlg.reject)
+        r.addWidget(b)
+        v.addLayout(r)
+        self._fft_dlg = dlg
+        dlg.show()
+
     def _export(self):
         if not self.log or not self._selected:
             self.page.notify.emit(_T("Логи"), _T("Відкрийте лог і позначте поля"), "warn")
@@ -288,6 +354,150 @@ class LogsTab(QWidget):
             with open(os.path.join(d, f"{base}_{n.replace('/', '_')}.csv"), "w", newline="", encoding="utf-8") as f:
                 self.log.to_csv(n, f)
         self.page.notify.emit(_T("Логи"), _TF("Збережено {0} CSV у {1}", len(names), d), "ok")
+
+
+class LogDownloadDialog(QDialog):
+    """Список логів на SD-картці апарата (LOG_REQUEST_LIST) → завантаження вибраного у файл."""
+
+    def __init__(self, page, parent=None):
+        super().__init__(parent)
+        self.page = page
+        self.mav = page.mav
+        self.saved = None
+        self.setWindowTitle(_T("Логи на апараті"))
+        self.resize(560, 380)
+        v = QVBoxLayout(self)
+        self.state = QLabel("")
+        self.state.setWordWrap(True)
+        v.addWidget(self.state)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels([_T("№"), _T("Дата (UTC)"), _T("Розмір")])
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.cellDoubleClicked.connect(lambda *_: self._download())
+        v.addWidget(self.table, 1)
+        self.prog = QProgressBar()
+        self.prog.setVisible(False)
+        v.addWidget(self.prog)
+        r = QHBoxLayout()
+        self.b_list = PushButton(_T("↻ Оновити список"))
+        self.b_list.clicked.connect(self.refresh)
+        self.b_dl = PrimaryPushButton(_T("📥 Завантажити й відкрити"))
+        self.b_dl.clicked.connect(self._download)
+        self.b_erase = PushButton(_T("🗑 Стерти всі"))
+        self.b_erase.clicked.connect(self._erase)
+        self.b_close = PushButton(_T("Закрити"))
+        self.b_close.clicked.connect(self.reject)
+        for b in (self.b_list, self.b_dl, self.b_erase):
+            r.addWidget(b)
+        r.addStretch(1)
+        r.addWidget(self.b_close)
+        v.addLayout(r)
+        self.entries = []
+        self._t0 = 0.0
+        self.mav.log_list.connect(self._listed)
+        self.mav.log_progress.connect(self._progress)
+        self.mav.log_done.connect(self._done)
+        self.mav.log_failed.connect(self._failed)
+        self.finished.connect(self._cleanup)
+        self.refresh()
+
+    def _cleanup(self, *_):
+        self.mav.cancel_log()
+        for sig, slot in ((self.mav.log_list, self._listed), (self.mav.log_progress, self._progress),
+                          (self.mav.log_done, self._done), (self.mav.log_failed, self._failed)):
+            try:
+                sig.disconnect(slot)
+            except TypeError:
+                pass
+
+    def _busy(self, on):
+        for b in (self.b_list, self.b_dl, self.b_erase):
+            b.setEnabled(not on)
+
+    def refresh(self):
+        if not self.mav.vehicle():
+            self.state.setText(_T("Немає MAVLink-апарата: спершу підключіться (серійний порт, UDP або симулятор)."))
+            self._busy(False)
+            self.b_dl.setEnabled(False)
+            return
+        self.state.setText(_T("Запитую список логів…"))
+        self._busy(True)
+        self.mav.list_logs()
+
+    def _listed(self, entries):
+        import datetime
+        self.entries = entries
+        self._busy(False)
+        self.table.setRowCount(len(entries))
+        for i, e in enumerate(entries):
+            ts = e["time_utc"]
+            when = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M") if ts else "—"
+            for c, val in enumerate((str(e["id"]), when, _human(e["size"]))):
+                self.table.setItem(i, c, QTableWidgetItem(val))
+        if entries:
+            self.table.selectRow(len(entries) - 1)
+        self.state.setText(_TF("Логів на апараті: {0}", len(entries)) if entries else _T("На апараті немає логів."))
+
+    def _download(self):
+        row = self.table.currentRow()
+        if not 0 <= row < len(self.entries):
+            return
+        e = self.entries[row]
+        import time as _time
+        d = settings.get("drone_log_dir") or os.path.expanduser("~")
+        path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти лог"), os.path.join(d, f"log_{e['id']}.bin"),
+                                              _T("Лог DataFlash / ULog (*.bin *.ulg);;Усі (*)"))
+        if not path:
+            return
+        self._path = path
+        self._t0 = _time.time()
+        self._busy(True)
+        self.prog.setVisible(True)
+        self.prog.setValue(0)
+        self.state.setText(_TF("Завантажую лог {0} ({1})…", e["id"], _human(e["size"])))
+        self.mav.download_log(e["id"], e["size"])
+
+    def _progress(self, got, total):
+        import time as _time
+        self.prog.setValue(int(got * 100 / max(1, total)))
+        dt = max(1e-3, _time.time() - self._t0)
+        self.state.setText(_TF("{0} з {1} · {2}/с", _human(got), _human(total), _human(got / dt)))
+
+    def _done(self, log_id, data):
+        path = self._path
+        if data[:4] == b"ULog" and path.lower().endswith(".bin"):
+            path = path[:-4] + ".ulg"          # PX4 віддає ULog
+        with open(path, "wb") as f:
+            f.write(data)
+        self.saved = path
+        self.page.notify.emit(_T("Логи"), _TF("Лог {0} збережено: {1}", log_id, path), "ok")
+        self.accept()
+
+    def _failed(self, err):
+        self._busy(False)
+        self.prog.setVisible(False)
+        self.state.setText(_TF("✗ {0}", err))
+
+    def _erase(self):
+        from PyQt6.QtWidgets import QMessageBox
+        if QMessageBox.question(self, _T("Стерти логи"), _T("Стерти ВСІ логи на SD-картці апарата? Це незворотно.")) \
+                != QMessageBox.StandardButton.Yes:
+            return
+        self.mav.erase_logs()
+        self.table.setRowCount(0)
+        self.entries = []
+        QTimer.singleShot(800, self.refresh)
+
+
+def _human(n):
+    n = float(n)
+    for unit in ("Б", "КБ", "МБ"):
+        if n < 1024 or unit == "МБ":
+            return _TF("{0:.0f} Б", n) if unit == "Б" else _TF("{0:.1f} КБ", n) if unit == "КБ" else _TF("{0:.1f} МБ", n)
+        n /= 1024
 
 
 # =============================================== SITL ===============================================

@@ -1,5 +1,5 @@
 """Логи польотів без зовнішніх бібліотек: ArduPilot DataFlash (.bin), PX4 ULog (.ulg), MAVLink-телеметрія (.tlog),
-Betaflight/INAV blackbox (.bbl/.bfl — через blackbox_decode, якщо встановлено) і довільний CSV.
+Betaflight/INAV blackbox (.bbl/.bfl, власний декодер) і довільний CSV.
 
 Результат — FlightLog: ряди (тип повідомлення → час + поля), текстові повідомлення, зміни режимів, трек GPS,
 параметри. Час — секунди від початку логу."""
@@ -7,10 +7,7 @@ from core.i18n import _T, _TF
 import csv
 import math
 import os
-import shutil
 import struct
-import subprocess
-import tempfile
 
 
 class FlightLog:
@@ -518,28 +515,10 @@ def load_tlog(path, progress=None):
 
 
 # ====================================== Blackbox / CSV ======================================
-def blackbox_tool():
-    return shutil.which("blackbox_decode") or shutil.which("blackbox_decode.exe")
-
-
 def load_blackbox(path, progress=None):
-    tool = blackbox_tool()
-    if not tool:
-        raise RuntimeError(_T("Для .bbl/.bfl потрібна утиліта blackbox_decode (blackbox-tools від Betaflight). "
-                              "Встановіть її й додайте в PATH, або відкрийте CSV, експортований з Blackbox Explorer."))
-    out = tempfile.mkdtemp(prefix="bbl_")
-    shutil.copy(path, out)
-    local = os.path.join(out, os.path.basename(path))
-    r = subprocess.run([tool, "--merge-gps", local], capture_output=True, text=True, timeout=600)
-    csvs = sorted(f for f in os.listdir(out) if f.endswith(".csv") and not f.endswith(".gps.csv") and ".event" not in f)
-    if not csvs:
-        raise RuntimeError(_TF("blackbox_decode не створив CSV: {0}", (r.stderr or r.stdout)[-400:]))
-    log = load_csv(os.path.join(out, csvs[0]), progress, time_col="time (us)", time_scale=1e-6)
-    log.kind, log.path = "blackbox", path
-    log.info["format"] = "Betaflight / INAV blackbox"
-    log.info["sessions"] = len(csvs)
-    shutil.rmtree(out, ignore_errors=True)
-    return log
+    """Betaflight / INAV Blackbox — власним декодером (drones/blackbox.py), без blackbox_decode."""
+    from . import blackbox
+    return blackbox.load(path, progress)
 
 
 def load_csv(path, progress=None, time_col=None, time_scale=None):

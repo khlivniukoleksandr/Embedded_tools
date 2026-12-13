@@ -164,6 +164,22 @@ def self_test():
             raise RuntimeError(f"articles uk/en = {n}")
         return f"uk {n[0]}, en {n[1]}"
     check("reference", reference_articles)
+
+    def drones_tools():
+        """Декодер Blackbox, FFT, прошивальник, симулятор логу DataFlash — без зовнішніх утиліт."""
+        from drones import blackbox, fft, flasher, forward, mission  # noqa: F401
+        from serial_tools.sim.df_sample import build
+        img = bytes(range(256)) * 4
+        fw = flasher.load_firmware(flasher.make_firmware(img, 140))
+        if fw["image"] != img:
+            raise RuntimeError("apj roundtrip")
+        import math
+        t = [i / 1000 for i in range(2048)]
+        peak = fft.spectrum(t, [math.sin(2 * math.pi * 100 * x) for x in t])["peaks"][0][0]
+        if abs(peak - 100) > 2:
+            raise RuntimeError(f"fft peak {peak}")
+        return f"df {len(build(short=True)) // 1024} KB, fft {peak:.0f} Hz"
+    check("drones", drones_tools)
     lines = [f"{'OK ' if ok else 'ERR'}  {name:<18} {info}" for name, ok, info in checks]
     out = os.environ.get("EDT_SELFTEST_OUT")       # Windows-збірка без консолі: stdout = None → пишемо у файл
     if out:

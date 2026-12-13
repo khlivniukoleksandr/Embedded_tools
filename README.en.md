@@ -126,6 +126,15 @@ Adapters: **FT232H/FT2232H** (pyftdi), **Bus Pirate** (binary mode), **CH341A**,
 - **RTSP / ONVIF**: IP camera discovery (WS-Discovery) and RTSP URL lookup; MJPEG over HTTP (IP Webcam, motion, OctoPrint).
 - 2×2 grid, snapshots, MJPEG-AVI recording, time and FPS overlay.
 
+#### Drones
+A ground station for **ArduPilot / PX4** (MAVLink), **Betaflight / INAV** (MSP + CLI), **ELRS / CRSF** and **DroneCAN** over USB, a telemetry radio, UDP or TCP, plus a vehicle simulator.
+- **Flight and parameters**: attitude indicator, per-cell battery, GPS, modes, arm/disarm, calibration; parameters with search, file comparison and writing.
+- **Map and plan**: a click on the map adds a point and points can be dragged; mission, geofence (polygon) and rally points are read from and written to the vehicle; `.waypoints` files (QGC WPL 110).
+- **Flight logs**: `.bin`, `.ulg`, `.tlog`, `.csv` and **Betaflight / INAV Blackbox** (`.bbl/.bfl`) through a built-in decoder; log download from the vehicle's SD card over MAVLink; plots, track, messages; a **vibration spectrum (FFT)** with a notch filter hint.
+- **ArduPilot / PX4 flashing** through the USB bootloader (`.apj` / `.px4`): board_id check, erase, write, CRC verification; official firmware picked from the ArduPilot catalogue.
+- **Forwarding to QGroundControl / Mission Planner** over UDP: work with the vehicle in parallel over one USB connection.
+- SITL, a PX4 ↔ ROS 2 bridge, calculators (flight time, thrust, props).
+
 ### 🛠 Development
 
 #### Build
@@ -373,6 +382,8 @@ docs/screenshots/     README screenshots (en/ — English interface)
 | ESP32-C3: chip detection, flashing, partitions, NVS, eFuse, core dump | Bus Pirate, MCUmgr (Zephyr), ESP OTA, RP2040 UF2 drive |
 | BLE scanner on the built-in adapter | RTT / SVD / variables (simulated target), SWO over TCP |
 | MQTT client and built-in broker, mDNS | Logic analyzer (generated VCD), Make project build |
+
+The ArduPilot / PX4 flasher, log download and mission upload are tested against the vehicle simulator and a bootloader emulator; the Blackbox decoder against real Betaflight logs.
 
 Support for ST-Link / J-Link, FT232H, CH341A, a real Bus Pirate, logic analyzers, RP2040, AVR and nRF is written from documentation and passes tests against simulators, but has not yet been tested on real hardware. If something does not work with your device, open an issue with `crash.log` and the device model.
 

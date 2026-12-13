@@ -73,6 +73,7 @@ class DronesPage(QWidget):
         self.proto = None
         self._detect = None
         self._probe_n = 0
+        self.forwarder = None
         self.mav = MavSession()
         from .msp import MspSession
         from .crsf import CrsfConfig
@@ -108,11 +109,14 @@ class DronesPage(QWidget):
         self.t_can = DroneCanTab(self)
         self.t_sitl = SitlTab(self)
         self.t_calc = CalcTab(self)
+        from .tabs_flash import FlashTab
+        self.t_flash = FlashTab(self)
         for w, t in ((self.t_flight, _T("✈ Політ")), (self.t_map, _T("🗺 Карта й місія")),
                      (self.t_params, _T("⚙ Параметри")), (self.t_insp, _T("🔎 Повідомлення")),
                      (self.t_bf, "🛠 Betaflight / INAV"), (self.t_logs, _T("📈 Логи польотів")),
                      (self.t_elrs, "📶 ELRS / CRSF"), (self.t_can, "🔗 DroneCAN"),
-                     (self.t_sitl, _T("🧪 SITL і ROS 2")), (self.t_calc, _T("🧮 Розрахунки"))):
+                     (self.t_flash, _T("⚡ Прошивка")), (self.t_sitl, _T("🧪 SITL і ROS 2")),
+                     (self.t_calc, _T("🧮 Розрахунки"))):
             self.tabs.addTab(w, t)
         lay.addWidget(self.tabs, 1)
         self.mav.vehicle_changed.connect(self._vehicle_changed)
@@ -171,6 +175,16 @@ class DronesPage(QWidget):
         g.addWidget(self.btn_conn)
         self.chip = Chip(_T("не підключено"), "dim")
         g.addWidget(self.chip)
+        self.fwd = QCheckBox(_T("↗ GCS"))
+        self.fwd.setToolTip(_T("Пересилати MAVLink у QGroundControl / Mission Planner по UDP (вони слухають 14550). "
+                               "Команди від GCS ідуть в апарат через це ж підключення."))
+        self.fwd.toggled.connect(self._toggle_forward)
+        g.addWidget(self.fwd)
+        self.fwd_to = LineEdit()
+        self.fwd_to.setText(settings.get("drone_fwd") or "127.0.0.1:14550")
+        self.fwd_to.setFixedWidth(130)
+        self.fwd_to.setToolTip(_T("Куди пересилати: хост:порт"))
+        g.addWidget(self.fwd_to)
         self.traffic = QLabel("")
         self.traffic.setStyleSheet("color: gray;")
         g.addWidget(self.traffic, 1)
@@ -225,6 +239,7 @@ class DronesPage(QWidget):
             s.reset()
         self.t_insp.clear()
         self.t_map.map.clear()
+        self.t_map._redraw()
         if want != "auto":
             self._set_proto(want)
         else:
@@ -308,6 +323,34 @@ class DronesPage(QWidget):
         if reason:
             self.log_note(reason, "dim")
 
+    def _toggle_forward(self, on):
+        from .forward import MavForwarder
+        if self.forwarder is None:
+            self.forwarder = MavForwarder(self)
+            self.forwarder.to_vehicle.connect(self._write)
+            self.forwarder.state.connect(lambda t: self.log_note(t, "dim"))
+        if not on:
+            self.forwarder.stop()
+            self.fwd_to.setEnabled(True)
+            return
+        txt = self.fwd_to.text().strip() or "127.0.0.1:14550"
+        host, _, port = txt.rpartition(":")
+        try:
+            port = int(port)
+            host = host or "127.0.0.1"
+            if self.kind.currentData() == "udp" and self.link.is_open() and host in ("127.0.0.1", "localhost") \
+                    and str(port) == self.netport.text().strip():
+                raise ValueError(_T("цей порт слухаємо ми самі — оберіть інший (наприклад 14551)"))
+            self.forwarder.start("127.0.0.1" if host == "localhost" else host, port)
+        except (ValueError, OSError) as e:
+            self.notify.emit(_T("Пересилання"), str(e), "err")
+            self.fwd.blockSignals(True)
+            self.fwd.setChecked(False)
+            self.fwd.blockSignals(False)
+            return
+        settings.put(drone_fwd=txt)
+        self.fwd_to.setEnabled(False)
+
     def _write(self, b):
         if self.link.is_open():
             self.link.write(b)
@@ -323,6 +366,8 @@ class DronesPage(QWidget):
     def _route(self, data, ts):
         if self.proto == "mavlink":
             self.mav.feed(data, ts)
+            if self.forwarder is not None and self.forwarder.active():
+                self.forwarder.feed(data)
         elif self.proto == "msp":
             self.msp.feed(data, ts)
         elif self.proto == "crsf":
@@ -396,13 +441,16 @@ class DronesPage(QWidget):
 
     # ------------------------------ життєвий цикл ------------------------------
     def busy(self):
-        return bool(self.msp.motor_test) or self.t_sitl.runner.running() or self.mav.params_loading()
+        return bool(self.msp.motor_test) or self.t_sitl.runner.running() or self.mav.params_loading() \
+            or self.t_flash.busy() or self.mav.logs_busy()
 
     def shutdown(self):
         try:
             if self.msp.motor_test:
                 self.msp.set_motors(None)
             self.t_sitl.runner.stop()
+            if self.forwarder is not None:
+                self.forwarder.stop()
             self.disconnect_link()
         except Exception:
             pass
@@ -590,13 +638,25 @@ class FlightTab(QWidget):
 
 # =============================================== Карта ===============================================
 class MapTab(QWidget):
+    """Карта з живим положенням апарата і редактор плану: місія, геозона (полігон), точки збору.
+    Клік на карті додає точку (у режимі редагування), точки місії перетягуються мишею."""
+    KINDS = [(0, _T("Місія")), (1, _T("Геозона (полігон)")), (2, _T("Точки збору (rally)"))]
+
     def __init__(self, page):
         super().__init__()
+        from . import mission as M
+        self.M = M
         self.page = page
+        self.plan = {0: [], 1: [], 2: []}
+        self.home_item = None
+        self._filling = False
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         sp = QSplitter()
         self.map = GeoMap()
+        self.map.clicked.connect(self._map_click)
+        self.map.point_moved.connect(self._point_moved)
+        self.map.point_picked.connect(lambda k: self._select_mission_index(k))
         sp.addWidget(self.map)
         side = QWidget()
         sl = QVBoxLayout(side)
@@ -622,9 +682,34 @@ class MapTab(QWidget):
         b.clicked.connect(lambda: (self.map.track.clear(), self.map.update()))
         r.addWidget(b)
         sl.addLayout(r)
-        self.b_mis = PrimaryPushButton(_T("⬇ Завантажити місію з апарата"))
+        # ---- редактор плану
+        r = QHBoxLayout()
+        self.kind = ComboBox()
+        for _k, t in self.KINDS:
+            self.kind.addItem(t)
+        self.kind.currentIndexChanged.connect(self._fill)
+        r.addWidget(self.kind, 1)
+        self.edit = QCheckBox(_T("✎ Клік додає точку"))
+        self.edit.setToolTip(_T("Клік на карті додає точку до вибраного плану; точки місії можна перетягувати"))
+        self.edit.toggled.connect(lambda on: setattr(self.map, "editable", on))
+        r.addWidget(self.edit)
+        sl.addLayout(r)
+        r = QHBoxLayout()
+        r.addWidget(QLabel(_T("Висота нових точок, м")))
+        self.def_alt = QDoubleSpinBox()
+        self.def_alt.setRange(0, 5000)
+        self.def_alt.setValue(30)
+        r.addWidget(self.def_alt)
+        sl.addLayout(r)
+        r = QHBoxLayout()
+        self.b_mis = PushButton(_T("⬇ З апарата"))
+        self.b_mis.setToolTip(_T("Прочитати вибраний план (місію / геозону / точки збору) з апарата"))
         self.b_mis.clicked.connect(self._download)
-        sl.addWidget(self.b_mis)
+        r.addWidget(self.b_mis)
+        self.b_up = PrimaryPushButton(_T("⬆ Записати в апарат"))
+        self.b_up.clicked.connect(self._upload)
+        r.addWidget(self.b_up)
+        sl.addLayout(r)
         self.mis_prog = QProgressBar()
         self.mis_prog.setVisible(False)
         sl.addWidget(self.mis_prog)
@@ -632,54 +717,273 @@ class MapTab(QWidget):
         self.table.setHorizontalHeaderLabels(["#", _T("Команда"), _T("Координати"), _T("Висота")])
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setToolTip(_T("Подвійний клік по команді, координатах чи висоті — редагувати"))
+        self.table.itemChanged.connect(self._cell_edited)
+        self.table.itemSelectionChanged.connect(self._sel_changed)
         sl.addWidget(self.table, 1)
-        b = PushButton(_T("💾 Зберегти місію (QGC WPL 110)"))
+        r = QHBoxLayout()
+        for txt, tip, fn in (("▲", _T("Вище"), lambda: self._move(-1)), ("▼", _T("Нижче"), lambda: self._move(1)),
+                             ("✕", _T("Видалити вибрані"), self._delete)):
+            b = PushButton(txt)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            r.addWidget(b)
+        b = PushButton(_T("＋ Дія"))
+        b.setToolTip(_T("Додати до місії елемент без координат"))
+        menu = QMenu(b)
+        for c in (self.M.TAKEOFF, self.M.RTL, self.M.LAND, 178, 183, 206):
+            menu.addAction(self.M.cmd_name(c), lambda cc=c: self._add_cmd(cc))
+        b.clicked.connect(lambda: menu.exec(b.mapToGlobal(b.rect().bottomLeft())))
+        r.addWidget(b)
+        b = PushButton(_T("Очистити"))
+        b.clicked.connect(self._clear_plan)
+        r.addWidget(b)
+        sl.addLayout(r)
+        r = QHBoxLayout()
+        b = PushButton(_T("📂 Відкрити…"))
+        b.setToolTip(_T("Відкрити місію у форматі QGC WPL 110 (*.waypoints, Mission Planner / QGC)"))
+        b.clicked.connect(self._open)
+        r.addWidget(b)
+        b = PushButton(_T("💾 Зберегти…"))
+        b.setToolTip(_T("Зберегти місію у форматі QGC WPL 110"))
         b.clicked.connect(self._save)
-        sl.addWidget(b)
+        r.addWidget(b)
+        sl.addLayout(r)
         sp.addWidget(side)
-        sp.setSizes([800, 330])
+        sp.setSizes([800, 360])
         lay.addWidget(sp)
-        page.mav.mission_loaded.connect(self._loaded)
+        page.mav.plan_loaded.connect(self._loaded)
+        page.mav.plan_uploaded.connect(self._uploaded)
         page.mav.mission_progress.connect(lambda a, b: (self.mis_prog.setMaximum(b), self.mis_prog.setValue(a)))
 
-    def _download(self):
+    # ------------------------------ модель ------------------------------
+    def cur_kind(self):
+        return self.KINDS[self.kind.currentIndex()][0]
+
+    def set_plan(self, kind, items):
+        self.plan[kind] = [dict(x) for x in items if not x.get("home")]
+        if kind == 0:
+            hm = [x for x in items if x.get("home")]
+            if hm:
+                self.home_item = dict(hm[0])
+        self._redraw()
+        if kind == self.cur_kind():
+            self._fill()
+
+    def _redraw(self):
+        self.map.set_mission([(x["lat"], x["lon"], k + 1) for k, x in enumerate(self.plan[0])
+                              if self.M.has_position(x["command"]) and (x["lat"] or x["lon"])])
+        self.map.fence = [(x["lat"], x["lon"]) for x in self.plan[1]]
+        self.map.rally = [(x["lat"], x["lon"]) for x in self.plan[2]]
+        self.map.update()
+
+    def _fill(self, *_):
+        self._filling = True
+        items = self.plan[self.cur_kind()]
+        self.table.setRowCount(len(items))
+        for i, it in enumerate(items):
+            coords = f"{it['lat']:.7f}, {it['lon']:.7f}" if self.M.has_position(it["command"]) else "—"
+            vals = (str(i + 1), self.M.cmd_name(it["command"]), coords, f"{it['alt']:.1f}")
+            for c, v in enumerate(vals):
+                cell = QTableWidgetItem(v)
+                if c == 0:
+                    cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.table.setItem(i, c, cell)
+        self._filling = False
+
+    def _cell_edited(self, cell):
+        if self._filling:
+            return
+        items = self.plan[self.cur_kind()]
+        r, c = cell.row(), cell.column()
+        if not 0 <= r < len(items):
+            return
+        it = items[r]
+        txt = cell.text().strip()
+        try:
+            if c == 1:
+                it["command"] = self.M.cmd_id(txt)
+                it["cmd"] = self.M.cmd_name(it["command"])
+            elif c == 2:
+                la, lo = (float(x) for x in txt.replace(";", ",").split(","))
+                if not (-90 <= la <= 90 and -180 <= lo <= 180):
+                    raise ValueError(_T("координати поза межами"))
+                it["lat"], it["lon"] = la, lo
+            elif c == 3:
+                it["alt"] = float(txt.replace(",", "."))
+        except ValueError as e:
+            self.page.notify.emit(_T("План"), str(e) or _T("некоректне значення"), "warn")
+        self._fill()
+        self._redraw()
+
+    def _rows(self):
+        return sorted({i.row() for i in self.table.selectedIndexes()})
+
+    def _sel_changed(self):
+        rows = self._rows()
+        if self.cur_kind() == 0 and rows:
+            # номер мітки на карті = позиція в плані + 1
+            self.map.selected = rows[0] + 1
+        else:
+            self.map.selected = None
+        self.map.update()
+
+    def _select_mission_index(self, k):
+        """k — індекс у map.mission → рядок таблиці місії."""
+        if self.cur_kind() != 0:
+            self.kind.setCurrentIndex(0)
+        label = self.map.mission[k][2]
+        self.table.selectRow(int(label) - 1)
+
+    def _map_click(self, lat, lon):
+        if not self.edit.isChecked():
+            return
+        kind = self.cur_kind()
+        alt = self.def_alt.value()
+        if kind == 0:
+            items = self.plan[0]
+            if not items:
+                items.append(self.M.item(self.M.TAKEOFF, 0, 0, alt))
+            rows = self._rows()
+            pos = rows[-1] + 1 if rows else len(items)
+            items.insert(pos, self.M.item(self.M.WAYPOINT, lat, lon, alt))
+        elif kind == 1:
+            self.plan[1] = self.M.fence_items([(x["lat"], x["lon"]) for x in self.plan[1]] + [(lat, lon)])
+            pos = len(self.plan[1]) - 1
+        else:
+            self.plan[2].append(self.M.item(self.M.RALLY_PT, lat, lon, alt))
+            pos = len(self.plan[2]) - 1
+        self._fill()
+        self._redraw()
+        self.table.selectRow(pos)
+
+    def _point_moved(self, k, lat, lon):
+        label = self.map.mission[k][2]
+        it = self.plan[0][int(label) - 1]
+        it["lat"], it["lon"] = lat, lon
+        if self.cur_kind() == 0:
+            self._fill()
+
+    def _add_cmd(self, c):
+        if self.cur_kind() != 0:
+            self.kind.setCurrentIndex(0)
+        rows = self._rows()
+        pos = rows[-1] + 1 if rows else len(self.plan[0])
+        self.plan[0].insert(pos, self.M.item(c, 0, 0, self.def_alt.value() if c == self.M.TAKEOFF else 0))
+        self._fill()
+        self._redraw()
+
+    def _move(self, d):
+        rows = self._rows()
+        items = self.plan[self.cur_kind()]
+        if len(rows) != 1 or not 0 <= rows[0] + d < len(items):
+            return
+        i = rows[0]
+        items[i], items[i + d] = items[i + d], items[i]
+        self._after_change()
+        self.table.selectRow(i + d)
+
+    def _delete(self):
+        items = self.plan[self.cur_kind()]
+        for i in reversed(self._rows()):
+            del items[i]
+        self._after_change()
+
+    def _clear_plan(self):
+        self.plan[self.cur_kind()] = []
+        self._after_change()
+
+    def _after_change(self):
+        if self.cur_kind() == 1:
+            self.plan[1] = self.M.fence_items([(x["lat"], x["lon"]) for x in self.plan[1]])
+        self._fill()
+        self._redraw()
+
+    # ------------------------------ апарат ------------------------------
+    def _need_vehicle(self):
         if self.page.proto != "mavlink" or not self.page.mav.vehicle():
             self.page.notify.emit(_T("Дрони"), _T("Підключіться до MAVLink-апарата"), "warn")
+            return False
+        if self.page.mav.plan_busy():
+            self.page.notify.emit(_T("План"), _T("Обмін планом з апаратом ще триває — зачекайте"), "warn")
+            return False
+        return True
+
+    def _download(self):
+        if not self._need_vehicle():
             return
         self.mis_prog.setVisible(True)
         self.mis_prog.setValue(0)
-        self.page.mav.download_mission()
+        self.page.mav.download_mission(self.cur_kind())
 
-    def _loaded(self, items):
+    def _loaded(self, kind, items):
         self.mis_prog.setVisible(False)
-        self.table.setRowCount(0)
-        pts = []
-        for it in items:
-            r = self.table.rowCount()
-            self.table.insertRow(r)
-            coords = f"{it['lat']:.6f}, {it['lon']:.6f}" if it["lat"] or it["lon"] else "—"
-            for c, v in enumerate((str(it["seq"]), it["cmd"], coords, f"{it['alt']:.1f}")):
-                self.table.setItem(r, c, QTableWidgetItem(v))
-            if it["lat"] or it["lon"]:
-                pts.append((it["lat"], it["lon"], it["seq"]))
-        self.map.set_mission(pts)
+        self.set_plan(kind, items)
+        if kind == 0 and self.home_item and not self.map.home and (self.home_item["lat"] or self.home_item["lon"]):
+            self.map.home = (self.home_item["lat"], self.home_item["lon"])
         self.map.fit()
-        self.page.log_note(_TF("Місія: {0} елементів", len(items)), "ok")
+        self.page.log_note(_TF("{0}: {1} елементів", dict(self.KINDS)[kind], len(self.plan[kind])), "ok")
+
+    def _upload(self):
+        if not self._need_vehicle():
+            return
+        kind = self.cur_kind()
+        items = self.plan[kind]
+        warn = self.M.check(items, kind)
+        text = _TF("Записати в апарат: {0}, {1} елементів?", dict(self.KINDS)[kind], len(items))
+        if not items:
+            text = _TF("План «{0}» порожній — очистити його в апараті?", dict(self.KINDS)[kind])
+        if warn:
+            text += "\n\n⚠ " + "\n⚠ ".join(warn)
+        if QMessageBox.question(self, _T("Запис плану"), text) != QMessageBox.StandardButton.Yes:
+            return
+        self.mis_prog.setVisible(True)
+        self.mis_prog.setValue(0)
+        self.page.mav.upload_plan(items, kind)
+
+    def _uploaded(self, kind, ok, result):
+        self.mis_prog.setVisible(False)
+        name = dict(self.KINDS)[kind]
+        if ok:
+            self.page.notify.emit(_T("План"), _TF("{0}: записано в апарат", name), "ok")
+            self.page.log_note(_TF("{0}: записано ({1})", name, result), "ok")
+        else:
+            self.page.notify.emit(_T("План"), _TF("{0}: апарат відхилив запис — {1}", name, result), "err")
+
+    # ------------------------------ файли ------------------------------
+    def _open(self):
+        path, _ = QFileDialog.getOpenFileName(self, _T("Відкрити місію"), settings.get("drone_log_dir") or "",
+                                              _T("Місія (*.waypoints *.txt *.mission);;Усі (*)"))
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                home, items = self.M.parse_wpl(f.read())
+        except (OSError, ValueError) as e:
+            self.page.notify.emit(_T("План"), str(e), "err")
+            return
+        if home:
+            self.home_item = home
+        self.kind.setCurrentIndex(0)
+        self.set_plan(0, items)
+        self.map.fit()
+        self.page.log_note(_TF("Місію відкрито: {0} ({1} елементів)", os.path.basename(path), len(items)), "ok")
 
     def _save(self):
-        items = self.page.mav.mission
+        items = self.plan[0]
         if not items:
+            self.page.notify.emit(_T("План"), _T("Місія порожня"), "warn")
             return
         path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти місію"), "mission.waypoints", "Waypoints (*.waypoints *.txt)")
         if not path:
             return
+        home = self.home_item
+        if home is None and self.page.summary().get("home"):
+            h = self.page.summary()["home"]
+            home = self.M.item(self.M.WAYPOINT, h[0], h[1], 0, frame=self.M.FRAME_GLOBAL)
         with open(path, "w", encoding="utf-8") as f:
-            f.write("QGC WPL 110\n")
-            for it in items:
-                p = it["p"]
-                f.write(f"{it['seq']}\t{1 if it['seq'] == 0 else 0}\t{it['frame']}\t{it['command']}\t{p[0]}\t{p[1]}\t{p[2]}"
-                        f"\t{p[3]}\t{it['lat']:.7f}\t{it['lon']:.7f}\t{it['alt']:.2f}\t1\n")
+            f.write(self.M.format_wpl(items, home))
         self.page.notify.emit(_T("Дрони"), _TF("Місію збережено: {0}", path), "ok")
 
     def feed_position(self):

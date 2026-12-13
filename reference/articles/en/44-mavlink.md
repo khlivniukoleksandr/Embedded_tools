@@ -30,7 +30,7 @@ The **🔎 Messages** tab shows every message type with its rate and fields. Sel
 |---|---|
 | Parameters | `PARAM_REQUEST_LIST` → a stream of `PARAM_VALUE` (with index and total count). Missing indices are re-requested with `PARAM_REQUEST_READ`. Writing: `PARAM_SET` → the vehicle answers with `PARAM_VALUE` carrying the actual value |
 | Commands | `COMMAND_LONG` / `COMMAND_INT` → `COMMAND_ACK` (ACCEPTED, DENIED, UNSUPPORTED, IN_PROGRESS…) |
-| Missions | `MISSION_REQUEST_LIST` → `MISSION_COUNT` → for each item `MISSION_REQUEST_INT` → `MISSION_ITEM_INT` → `MISSION_ACK` |
+| Missions | Reading: `MISSION_REQUEST_LIST` → `MISSION_COUNT` → for each item `MISSION_REQUEST_INT` → `MISSION_ITEM_INT` → `MISSION_ACK`. Writing is the reverse: the GCS sends `MISSION_COUNT` and the vehicle asks for each item. The `mission_type` field: 0 mission, 1 geofence, 2 rally points. In ArduPilot mission item 0 is the home position |
 | Text | `STATUSTEXT`: autopilot messages (PreArm, EKF, failsafe) with a severity level |
 | Logs | `LOG_REQUEST_LIST` / `LOG_REQUEST_DATA`: download `.bin` files without removing the SD card |
 
@@ -40,7 +40,7 @@ The **🔎 Messages** tab shows every message type with its rate and fields. Sel
 ## Common problems
 - **No data over USB although the port is open**: ArduPilot runs MAVLink on USB (`SERIAL0`) by default. If a telemetry port has another function (`SERIALn_PROTOCOL`), there will be no MAVLink there.
 - **Garbage instead of frames over the radio**: the radio and FC port baud rates (`SERIALn_BAUD`, 57 = 57600) do not match.
-- **Two ground stations at once**: both work if they have different sysids. MAVProxy or mavlink-router splits the stream (`--out udp:...`).
+- **Two ground stations at once**: both work if they have different sysids. MAVProxy or mavlink-router splits the stream (`--out udp:...`). In the Drones section the "↗ GCS" checkbox does this: the vehicle's stream goes to QGroundControl / Mission Planner on `127.0.0.1:14550` and their commands go back to the vehicle.
 - **A command gets no answer**: check target_system / target_component and whether the firmware supports that `MAV_CMD`.
 
 See also: [flight modes](article:45-flight-modes), [log analysis](article:55-flight-logs), [SITL](article:56-sitl).

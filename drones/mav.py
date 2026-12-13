@@ -86,9 +86,15 @@ class MavSession(QObject):
     params_done = pyqtSignal(int)               # кількість
     param_changed = pyqtSignal(str, float)      # підтверджено апаратом
     ack = pyqtSignal(str, str)                  # команда, результат
-    mission_loaded = pyqtSignal(list)
+    mission_loaded = pyqtSignal(list)            # місія (mission_type 0)
+    plan_loaded = pyqtSignal(int, list)          # будь-який план: тип (0 місія, 1 геозона, 2 точки збору), елементи
     mission_progress = pyqtSignal(int, int)
+    plan_uploaded = pyqtSignal(int, bool, str)   # тип, успіх, результат
     lost = pyqtSignal()                          # немає HEARTBEAT > 3 с
+    log_list = pyqtSignal(list)                  # [{"id", "size", "time_utc"}]
+    log_progress = pyqtSignal(int, int)          # отримано байт, усього
+    log_done = pyqtSignal(int, bytes)            # id, вміст
+    log_failed = pyqtSignal(str)
 
     def __init__(self):
         super().__init__()
@@ -103,7 +109,12 @@ class MavSession(QObject):
         self._param_last = 0.0
         self._param_retries = 0
         self.mission = []
-        self._mis = None            # стан завантаження місії
+        self.plans = {0: [], 1: [], 2: []}
+        self._mis = None            # стан завантаження плану з апарата
+        self._up = None             # стан запису плану в апарат
+        self._logs = None           # отримання списку логів
+        self._dl = None             # завантаження логу
+        self._log_timer = QTimer(self, interval=200, timeout=self._log_tick)
         self.home = None
         self.track = []
         self.texts = []
@@ -120,6 +131,8 @@ class MavSession(QObject):
         self.active = False
         self._hb.stop()
         self._param_dl = False
+        self._log_timer.stop()
+        self._logs = self._dl = self._up = self._mis = None
 
     def reset(self):
         self.dec.reset()
@@ -219,8 +232,17 @@ class MavSession(QObject):
             r = enum_name("MAV_RESULT", f.get("result")) or str(f.get("result"))
             self.ack.emit(c, r)
             return False
+        if name in ("MISSION_REQUEST_INT", "MISSION_REQUEST") or (name == "MISSION_ACK" and self._up):
+            self._upload_rx(name, f)
+            return False
         if name in ("MISSION_COUNT", "MISSION_ITEM_INT", "MISSION_ITEM", "MISSION_ACK"):
             self._mission_rx(name, f)
+            return False
+        if name == "LOG_ENTRY":
+            self._log_entry(f)
+            return False
+        if name == "LOG_DATA":
+            self._log_data(f)
             return False
         return name in ("SYS_STATUS", "GPS_RAW_INT", "VFR_HUD", "ATTITUDE", "BATTERY_STATUS", "EXTENDED_SYS_STATE")
 
@@ -280,6 +302,14 @@ class MavSession(QObject):
                 self.ack.emit("MISSION", _T("таймаут завантаження місії"))
             else:
                 self._mission_next()
+        # запис плану: апарат мовчить → повторити MISSION_COUNT (він сам попросить елементи з початку)
+        if self._up and time.time() - self._up["t"] > 2.0:
+            self._up["tries"] += 1
+            if self._up["tries"] > 4:
+                up, self._up = self._up, None
+                self.plan_uploaded.emit(up["type"], False, _T("апарат не відповідає"))
+            else:
+                self._send_count()
 
     def _request_streams(self, rate=4):
         s, c = self._tgt()
@@ -354,33 +384,215 @@ class MavSession(QObject):
         return self._param_dl
 
     # ------------------------------ місія ------------------------------
-    def download_mission(self):
+    def download_mission(self, mission_type=0):
         s, c = self._tgt()
-        self._mis = {"count": None, "items": {}, "next": 0, "t": time.time(), "tries": 0}
-        self._tx("MISSION_REQUEST_LIST", target_system=s, target_component=c, mission_type=0)
+        self._mis = {"count": None, "items": {}, "next": 0, "t": time.time(), "tries": 0, "type": mission_type}
+        self._tx("MISSION_REQUEST_LIST", target_system=s, target_component=c, mission_type=mission_type)
 
     def _mission_next(self):
         m = self._mis
         s, c = self._tgt()
         m["t"] = time.time()
         if m["count"] is None:
-            self._tx("MISSION_REQUEST_LIST", target_system=s, target_component=c, mission_type=0)
+            self._tx("MISSION_REQUEST_LIST", target_system=s, target_component=c, mission_type=m["type"])
         else:
-            self._tx("MISSION_REQUEST_INT", target_system=s, target_component=c, seq=m["next"], mission_type=0)
+            self._tx("MISSION_REQUEST_INT", target_system=s, target_component=c, seq=m["next"], mission_type=m["type"])
+
+    def _plan_done(self, mt, items):
+        if mt == 0 and items and (self.vehicle() or {}).get("autopilot") == 3:
+            items[0]["home"] = True          # ArduPilot: елемент 0 місії — точка дому
+        self.plans[mt] = items
+        if mt == 0:
+            self.mission = items
+            self.mission_loaded.emit(items)
+        self.plan_loaded.emit(mt, items)
+
+    # ------------------------------ запис плану в апарат ------------------------------
+    def upload_plan(self, items, mission_type=0):
+        """Записати план: MISSION_COUNT → апарат просить кожен елемент (MISSION_REQUEST_INT) → MISSION_ACK.
+        items — словники як у self.plans (command, frame, lat, lon, alt, p[4]). Для ArduPilot до місії
+        додається точка дому як елемент 0, якщо її немає."""
+        items = [dict(x) for x in items]
+        if mission_type == 0 and (self.vehicle() or {}).get("autopilot") == 3 and not (items and items[0].get("home")):
+            h = self.home or (0.0, 0.0, 0.0)
+            items.insert(0, {"command": 16, "frame": 0, "lat": h[0], "lon": h[1], "alt": 0.0, "p": [0, 0, 0, 0],
+                             "home": True})
+        for k, it in enumerate(items):
+            it["seq"] = k
+        self._up = {"type": mission_type, "items": items, "t": time.time(), "tries": 0, "sent": 0}
+        if not items:
+            s, c = self._tgt()
+            self._tx("MISSION_CLEAR_ALL", target_system=s, target_component=c, mission_type=mission_type)
+            return
+        self._send_count()
+
+    def _send_count(self):
+        up = self._up
+        s, c = self._tgt()
+        up["t"] = time.time()
+        self._tx("MISSION_COUNT", target_system=s, target_component=c, count=len(up["items"]), mission_type=up["type"])
+
+    def _upload_rx(self, name, f):
+        up = self._up
+        if up is None or int(f.get("mission_type", 0)) != up["type"]:
+            return
+        s, c = self._tgt()
+        if name == "MISSION_ACK":
+            res = int(f.get("type", 0))
+            self._up = None
+            ok = res == 0
+            if ok:
+                self.plans[up["type"]] = up["items"]
+                if up["type"] == 0:
+                    self.mission = up["items"]
+            self.plan_uploaded.emit(up["type"], ok, enum_name("MAV_MISSION_RESULT", res) or str(res))
+            return
+        seq = int(f.get("seq", -1))
+        if not 0 <= seq < len(up["items"]):
+            return
+        it = up["items"][seq]
+        int_frame = name == "MISSION_REQUEST_INT"
+        sc = 1e7 if int_frame else 1.0
+        p = (list(it.get("p", [])) + [0, 0, 0, 0])[:4]
+        vals = dict(target_system=s, target_component=c, seq=seq, frame=int(it.get("frame", 3)),
+                    command=int(it["command"]), current=1 if seq == 0 and up["type"] == 0 else 0, autocontinue=1,
+                    param1=float(p[0]), param2=float(p[1]), param3=float(p[2]), param4=float(p[3]),
+                    x=int(round(it.get("lat", 0) * sc)) if int_frame else float(it.get("lat", 0)),
+                    y=int(round(it.get("lon", 0) * sc)) if int_frame else float(it.get("lon", 0)),
+                    z=float(it.get("alt", 0)), mission_type=up["type"])
+        self._tx("MISSION_ITEM_INT" if int_frame else "MISSION_ITEM", **vals)
+        up["t"] = time.time()
+        up["tries"] = 0
+        up["sent"] = max(up["sent"], seq + 1)
+        self.mission_progress.emit(up["sent"], len(up["items"]))
+
+    # ------------------------------ логи на SD-картці ------------------------------
+    def list_logs(self):
+        s, c = self._tgt()
+        self._logs = {"entries": {}, "num": None, "t": time.time(), "tries": 0}
+        self._tx("LOG_REQUEST_LIST", target_system=s, target_component=c, start=0, end=0xFFFF)
+        self._log_timer.start()
+
+    def download_log(self, log_id, size):
+        s, c = self._tgt()
+        n = (size + 89) // 90
+        self._dl = {"id": log_id, "size": size, "buf": bytearray(size), "have": bytearray(n), "got": 0,
+                    "t": time.time(), "tries": 0, "last_emit": 0}
+        self._tx("LOG_REQUEST_DATA", target_system=s, target_component=c, id=log_id, ofs=0, count=0xFFFFFFFF)
+        self._log_timer.start()
+
+    def cancel_log(self):
+        if self._dl:
+            s, c = self._tgt()
+            self._dl = None
+            self._tx("LOG_REQUEST_END", target_system=s, target_component=c)
+
+    def erase_logs(self):
+        s, c = self._tgt()
+        self._tx("LOG_ERASE", target_system=s, target_component=c)
+
+    def _log_entry(self, f):
+        lg = self._logs
+        if lg is None:
+            return
+        lg["num"] = int(f.get("num_logs", 0))
+        lg["t"] = time.time()
+        if lg["num"] and f.get("size", 0) is not None and int(f.get("id", 0)):
+            lg["entries"][int(f["id"])] = {"id": int(f["id"]), "size": int(f.get("size", 0)),
+                                           "time_utc": int(f.get("time_utc", 0))}
+        if len(lg["entries"]) >= lg["num"]:
+            self._logs = None
+            self.log_list.emit([lg["entries"][k] for k in sorted(lg["entries"])])
+
+    def _log_data(self, f):
+        dl = self._dl
+        if dl is None or int(f.get("id", -1)) != dl["id"]:
+            return
+        ofs, cnt = int(f.get("ofs", 0)), int(f.get("count", 0))
+        data = f.get("data") or b""
+        data = bytes(data)[:cnt] if not isinstance(data, (bytes, bytearray)) else bytes(data[:cnt])
+        if ofs >= dl["size"] or ofs % 90:
+            return
+        k = ofs // 90
+        dl["buf"][ofs:ofs + len(data)] = data[:dl["size"] - ofs]
+        if not dl["have"][k]:
+            dl["have"][k] = 1
+            dl["got"] += 1
+        dl["t"] = time.time()
+        dl["tries"] = 0
+        if dl["got"] >= len(dl["have"]):
+            self._finish_log()
+        elif time.time() - dl["last_emit"] > 0.1:
+            dl["last_emit"] = time.time()
+            self.log_progress.emit(min(dl["size"], dl["got"] * 90), dl["size"])
+
+    def _finish_log(self):
+        dl, self._dl = self._dl, None
+        s, c = self._tgt()
+        self._tx("LOG_REQUEST_END", target_system=s, target_component=c)
+        self.log_progress.emit(dl["size"], dl["size"])
+        self.log_done.emit(dl["id"], bytes(dl["buf"]))
+
+    def _log_tick(self):
+        now = time.time()
+        lg = self._logs
+        if lg and now - lg["t"] > 1.5:
+            lg["tries"] += 1
+            if lg["tries"] > 3:
+                self._logs = None
+                if lg["entries"] or lg["num"] == 0:
+                    self.log_list.emit([lg["entries"][k] for k in sorted(lg["entries"])])
+                else:
+                    self.log_failed.emit(_T("апарат не надіслав список логів"))
+            else:
+                s, c = self._tgt()
+                lg["t"] = now
+                self._tx("LOG_REQUEST_LIST", target_system=s, target_component=c, start=0, end=0xFFFF)
+        dl = self._dl
+        if dl and now - dl["t"] > 0.6:
+            # потік зупинився, а не все отримано: дозапитати перший пропущений відрізок
+            dl["tries"] += 1
+            if dl["tries"] > 25:
+                self._dl = None
+                self.log_failed.emit(_TF("лог {0}: передачу перервано ({1} з {2} байт)", dl["id"],
+                                         dl["got"] * 90, dl["size"]))
+                return
+            have = dl["have"]
+            first = have.find(0)
+            if first < 0:
+                self._finish_log()
+                return
+            last = first
+            while last + 1 < len(have) and not have[last + 1] and last - first < 4000:
+                last += 1
+            s, c = self._tgt()
+            ofs = first * 90
+            self._tx("LOG_REQUEST_DATA", target_system=s, target_component=c, id=dl["id"], ofs=ofs,
+                     count=min(dl["size"], (last + 1) * 90) - ofs)
+            dl["t"] = now
+        if not self._logs and not self._dl:
+            self._log_timer.stop()
+
+    def plan_busy(self):
+        return self._up is not None or self._mis is not None
+
+    def logs_busy(self):
+        return self._dl is not None or self._logs is not None
 
     def _mission_rx(self, name, f):
         m = self._mis
         if m is None:
             return
         s, c = self._tgt()
+        if int(f.get("mission_type", m["type"]) or 0) != m["type"]:
+            return
         if name == "MISSION_COUNT":
             m["count"] = int(f.get("count", 0))
             m["tries"] = 0
             if m["count"] == 0:
                 self._mis = None
-                self.mission = []
-                self._tx("MISSION_ACK", target_system=s, target_component=c, type=0, mission_type=0)
-                self.mission_loaded.emit([])
+                self._tx("MISSION_ACK", target_system=s, target_component=c, type=0, mission_type=m["type"])
+                self._plan_done(m["type"], [])
                 return
             m["next"] = 0
             self._mission_next()
@@ -397,10 +609,10 @@ class MavSession(QObject):
             self.mission_progress.emit(seq + 1, m["count"])
             m["next"] += 1
             if m["next"] >= m["count"]:
-                self.mission = [m["items"][i] for i in range(m["count"])]
+                items = [m["items"][i] for i in range(m["count"])]
                 self._mis = None
-                self._tx("MISSION_ACK", target_system=s, target_component=c, type=0, mission_type=0)
-                self.mission_loaded.emit(self.mission)
+                self._tx("MISSION_ACK", target_system=s, target_component=c, type=0, mission_type=m["type"])
+                self._plan_done(m["type"], items)
             else:
                 self._mission_next()
 

@@ -11,18 +11,21 @@
 
 ## Opening a log in the app
 The **📈 Flight logs** tab:
-1. "📂 Open log…": `.bin`, `.ulg`, `.tlog`, `.csv`; `.bbl/.bfl` needs the `blackbox_decode` tool (Betaflight blackbox-tools) on the PATH.
+1. "📂 Open log…": `.bin`, `.ulg`, `.tlog`, `.bbl/.bfl`, `.csv`. Blackbox is decoded by the built-in decoder, no extra tools needed; if the file holds several recordings (several arms), the longest one opens.
+   "📥 From vehicle…" lists the logs on the SD card of a vehicle connected over MAVLink and downloads the selected one without removing the card (hundreds of KB/s over USB, only a few KB/s over a 57600 radio).
 2. At the top, a summary: duration, distance, maximum altitude, minimum voltage, maximum current, number of errors and the sequence of modes.
 3. On the left, a tree of series and fields with point counts and rates. Tick fields to plot them; the search box filters the tree.
 4. The plot: the wheel zooms in time, dragging pans, a double-click shows the whole flight. Yellow dashed lines are mode changes.
 5. The map on the right shows the track; the plot cursor moves a marker on the map.
 6. At the bottom: messages (a double-click jumps the plot to that moment), parameters from the log, vehicle information.
-7. "⤓ CSV of selected series": for Excel, Python, PlotJuggler.
+7. "〰 Spectrum (FFT)": the spectrum of the checked fields (up to four) over the visible part of the plot, with peaks and a notch filter hint. Use raw high-rate data: `IMU.AccX/Y/Z`, `IMU.GyrX/Y/Z` (ArduPilot; `INS_LOG_BAT_*` for an even higher rate), `gyroADC` (Blackbox), `sensor_combined` (PX4).
+8. "⤓ CSV of selected series": for Excel, Python, PlotJuggler.
 
 ## What to check
 ### Vibration
 - ArduPilot: `VIBE.VibeX/Y/Z` < 30 m/s² is good; > 60 is a problem (position drifts, EKF failures are possible). `VIBE.Clip0..2` > 0 means the accelerometer is saturating.
 - PX4: `vehicle_acceleration`, `sensor_combined`; the spectrum in Flight Review.
+- Spectrum ("〰 Spectrum (FFT)"): a pronounced peak at the motor rotation frequency (≈ 80–250 Hz for 5–10" props) and its harmonics. A peak that moves with throttle comes from motors/props; a fixed one is a frame resonance. Tune the notch filter to that peak: ArduPilot `INS_HNTCH_*`, Betaflight's RPM filter and dynamic notch, PX4 `IMU_GYRO_NF0_*`.
 
 ### Power
 - `BAT.Volt` (ArduPilot), `battery_status.voltage_v` (PX4): sag under throttle. A sudden drop of 1+ V per cell means a weak battery or very high current.
@@ -49,4 +52,6 @@ The **📈 Flight logs** tab:
 - [ArduPilot: Measuring Vibration](https://ardupilot.org/copter/docs/common-measuring-vibration.html)
 - [PX4: Flight Log Analysis](https://docs.px4.io/main/en/log/flight_log_analysis.html)
 - [PX4: ULog File Format](https://docs.px4.io/main/en/dev_log/ulog_file_format.html)
-- [Betaflight blackbox-tools](https://github.com/betaflight/blackbox-tools)
+- [Betaflight blackbox-tools](https://github.com/betaflight/blackbox-tools): the reference Blackbox decoder
+- [ArduPilot: Notch filtering](https://ardupilot.org/copter/docs/common-imu-notch-filtering.html)
+- [MAVLink: LOG_REQUEST_LIST / LOG_DATA](https://mavlink.io/en/messages/common.html#LOG_REQUEST_LIST)

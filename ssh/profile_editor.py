@@ -6,7 +6,7 @@ import os
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QTabWidget, QWidget, QPushButton, QLabel, QFileDialog,
-    QMessageBox, QCheckBox, QButtonGroup
+    QMessageBox, QCheckBox, QButtonGroup, QGridLayout, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
 )
 from qfluentwidgets import (
     LineEdit, PasswordLineEdit, EditableComboBox, ComboBox, PrimaryPushButton, PushButton, TextEdit, RadioButton,
@@ -200,6 +200,7 @@ class ProfileEditorDialog(QDialog):
         self.notes_in.setPlaceholderText(_T("Нотатки: де стоїть пристрій, для чого, особливості…"))
         l3.addWidget(self.notes_in)
         tabs.addTab(t3, _T("Нотатки"))
+        tabs.addTab(self._monitor_tab(p), _T("Моніторинг"))
 
         # ---------------- кнопки ----------------
         self.test_lbl = BodyLabel("")
@@ -219,6 +220,102 @@ class ProfileEditorDialog(QDialog):
         row.addWidget(btn_ok)
         root.addLayout(row)
         self._set_color(self._color)
+
+    # ---------------- Моніторинг ----------------
+    def _monitor_tab(self, p):
+        from .monitor_extra import DEFAULT_THRESHOLDS, THRESHOLD_KEYS
+        t = QWidget()
+        v = QVBoxLayout(t)
+        v.setContentsMargins(16, 14, 16, 12)
+        v.setSpacing(8)
+        v.addWidget(BodyLabel(_T("Пороги для цього пристрою (порожньо — стандартні). Використовуються в тривогах і звітах.")))
+        g = QGridLayout()
+        g.addWidget(BodyLabel(_T("Увага")), 0, 1)
+        g.addWidget(BodyLabel(_T("Проблема")), 0, 2)
+        names = {"temp": _T("Температура CPU, °C"), "mem": _T("RAM, %"), "disk": _T("Диск /, %"), "ping": _T("Пінг, мс"),
+                 "load": _T("Навантаження (load)")}
+        own = p.get("thresholds") or {}
+        self.th_in = {}
+        for r, k in enumerate(THRESHOLD_KEYS, 1):
+            g.addWidget(BodyLabel(names[k]), r, 0)
+            pair = []
+            for c in (0, 1):
+                e = LineEdit()
+                e.setFixedWidth(110)
+                d = DEFAULT_THRESHOLDS[k][c]
+                e.setPlaceholderText(f"{d:g}" if d is not None else "—")
+                cur = (own.get(k) or [None, None])[c] if isinstance(own.get(k), (list, tuple)) else None
+                if cur is not None:
+                    e.setText(f"{cur:g}")
+                g.addWidget(e, r, 1 + c)
+                pair.append(e)
+            self.th_in[k] = pair
+        g.setColumnStretch(3, 1)
+        v.addLayout(g)
+        v.addWidget(BodyLabel(_T("Власні метрики: shell-команда, перше число з виводу стає графіком і йде у звіт.")))
+        self.cm_table = QTableWidget(0, 5)
+        self.cm_table.setHorizontalHeaderLabels([_T("Назва"), _T("Команда"), _T("Одиниця"), _T("Увага ≥"), _T("Проблема ≥")])
+        hh = self.cm_table.horizontalHeader()
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for c, w in ((0, 120), (2, 70), (3, 70), (4, 80)):
+            self.cm_table.setColumnWidth(c, w)
+        self.cm_table.verticalHeader().setVisible(False)
+        self.cm_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        for d in p.get("custom_metrics") or []:
+            self._add_metric_row(d)
+        v.addWidget(self.cm_table, 1)
+        r = QHBoxLayout()
+        b = PushButton(_T("＋ Метрика"))
+        b.clicked.connect(lambda: self._add_metric_row({}))
+        r.addWidget(b)
+        b = PushButton(_T("✕ Видалити"))
+        b.clicked.connect(lambda: [self.cm_table.removeRow(i) for i in sorted({x.row() for x in self.cm_table.selectedIndexes()},
+                                                                              reverse=True)])
+        r.addWidget(b)
+        ex = BodyLabel(_T("напр.: vcgencmd measure_temp · cat /sys/bus/w1/devices/28-*/temperature · "
+                          "mosquitto_sub -t sensors/co2 -C 1"))
+        ex.setStyleSheet("color:#7d8590;")
+        ex.setWordWrap(True)
+        r.addWidget(ex, 1)
+        v.addLayout(r)
+        f = QFormLayout()
+        self.svc_in = LineEdit()
+        self.svc_in.setText(", ".join(p.get("watch_services") or []))
+        self.svc_in.setPlaceholderText(_T("через кому: nginx, mosquitto, my-app"))
+        f.addRow(_T("Стежити за сервісами"), self.svc_in)
+        self.ctr_in = LineEdit()
+        self.ctr_in.setText(", ".join(p.get("watch_containers") or []))
+        self.ctr_in.setPlaceholderText(_T("через кому: homeassistant, node-red"))
+        f.addRow(_T("Стежити за контейнерами"), self.ctr_in)
+        v.addLayout(f)
+        return t
+
+    def _add_metric_row(self, d):
+        r = self.cm_table.rowCount()
+        self.cm_table.insertRow(r)
+        for c, k in enumerate(("name", "cmd", "unit", "warn", "crit")):
+            v = d.get(k)
+            self.cm_table.setItem(r, c, QTableWidgetItem("" if v is None else (f"{v:g}" if isinstance(v, float) else str(v))))
+
+    def _monitor_fields(self):
+        def num(text):
+            try:
+                return float(text.replace(",", ".")) if text.strip() else None
+            except ValueError:
+                return None
+        th = {}
+        for k, (a, b) in self.th_in.items():
+            pair = [num(a.text()), num(b.text())]
+            if pair != [None, None]:
+                th[k] = pair
+        cms = []
+        for r in range(self.cm_table.rowCount()):
+            cell = [(self.cm_table.item(r, c).text().strip() if self.cm_table.item(r, c) else "") for c in range(5)]
+            if cell[0] and cell[1]:
+                cms.append({"name": cell[0], "cmd": cell[1], "unit": cell[2], "warn": num(cell[3]), "crit": num(cell[4])})
+        split = lambda t: [x.strip() for x in t.replace(";", ",").split(",") if x.strip()]
+        return {"thresholds": th, "custom_metrics": cms, "watch_services": split(self.svc_in.text()),
+                "watch_containers": split(self.ctr_in.text())}
 
     # ----------------------------------------------------------- helpers
     def _set_color(self, c):
@@ -264,6 +361,7 @@ class ProfileEditorDialog(QDialog):
             "post_cmd": self.post_in.text().strip(),
             "jump": "" if jump == NO_JUMP else jump,
             "favorite": self.fav_in.isChecked(),
+            **self._monitor_fields(),
         }
 
     def result_name(self):

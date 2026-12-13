@@ -648,7 +648,7 @@ class MetricsPanel(QWidget):
         dlg = MetricsExportDialog(self.store, self.sessions_file, preselect=[d for d in devices if d],
                                   period=self._period() if custom else None, parent=self)
         if not custom:
-            dlg.preset.setCurrentIndex(min(self.range_combo.currentIndex(), 5))
+            dlg.set_span(RANGES[self.range_combo.currentIndex()][1])
         dlg.exec()
 
     def export_csv(self):

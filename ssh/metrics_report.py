@@ -20,7 +20,18 @@ METRICS = [
     ("ping", _T("Пінг"), _T("мс"), "#16a34a", 0, "max", (150, 400)),
     ("disk", _T("Диск /"), "%", "#db2777", 0, "mean", (80, 90)),
 ]
-METRIC_BY_KEY = {m[0]: m for m in METRICS}
+# додаткові ряди 1.4 (є, лише якщо пристрій їх віддає): мережа й диск — КБ/с, помилки журналу — за інтервал
+EXTRA_METRICS = [
+    ("net_rx", _T("Мережа: прийом"), _T("КБ/с"), "#06b6d4", 1, "mean", (None, None)),
+    ("net_tx", _T("Мережа: передача"), _T("КБ/с"), "#6366f1", 1, "mean", (None, None)),
+    ("disk_w", _T("Запис на диск"), _T("КБ/с"), "#ca8a04", 1, "mean", (None, None)),
+    ("disk_r", _T("Читання з диска"), _T("КБ/с"), "#65a30d", 1, "mean", (None, None)),
+    ("jerr", _T("Помилки журналу"), "", "#e11d48", 0, "sum", (None, None)),
+]
+SCALE = {"net_rx": 1 / 1024, "net_tx": 1 / 1024, "disk_w": 1 / 1024, "disk_r": 1 / 1024}
+ALL_METRICS = METRICS + EXTRA_METRICS
+METRIC_BY_KEY = {m[0]: m for m in ALL_METRICS}
+CUSTOM_COLORS = ["#0d9488", "#c026d3", "#ea580c", "#2563eb", "#4d7c0f", "#be123c"]
 
 
 @dataclass
@@ -41,6 +52,8 @@ class DeviceReport:
     meta: dict = field(default_factory=dict)
     buckets: list = field(default_factory=list)
     bucket_sec: int = 300
+    prev: dict = None                 # статистика попереднього такого ж періоду (для ▲▼)
+    analysis: dict = field(default_factory=dict)     # оцінка, календар, теплова карта, інциденти, прогноз, підсумок
 
 
 # =============================== статистика ===============================
@@ -53,7 +66,41 @@ def _pct(vals, q):
     return s[f] if f == c else s[f] + (s[c] - s[f]) * (k - f)
 
 
-_ALL_COLS = ("ts", "online", "ping", "temp", "load", "mem", "disk", "throttled", "failed", "clock", "volts")
+_ALL_COLS = ("ts", "online", "ping", "temp", "load", "mem", "disk", "throttled", "failed", "clock", "volts",
+             "uptime", "net_rx", "net_tx", "disk_r", "disk_w", "jerr", "custom")
+
+
+def prep_cols(rows):
+    """Колонки для аналізу: байт/с → КБ/с, власні метрики з JSON → колонки «c:назва». Результат кешується в dict."""
+    c = to_cols(rows)
+    if c.get("_prep"):
+        return c
+    out = dict(c)
+    for k, f in SCALE.items():
+        if out.get(k):
+            out[k] = [None if v is None else v * f for v in out[k]]
+    customs = out.get("custom") or []
+    if any(customs):
+        parsed = []
+        names = []
+        for v in customs:
+            d = {}
+            if v:
+                try:
+                    d = json.loads(v) if isinstance(v, str) else dict(v)
+                except (ValueError, TypeError):
+                    d = {}
+            parsed.append(d)
+            for n in d:
+                if n not in names:
+                    names.append(n)
+        for n in names:
+            out["c:" + n] = [d.get(n) for d in parsed]
+        out["_custom_names"] = names
+    else:
+        out["_custom_names"] = []
+    out["_prep"] = True
+    return out
 
 
 def to_cols(rows):
@@ -67,9 +114,19 @@ def _nn(col):
     return [v for v in col if v is not None]
 
 
-def compute_stats(rows, t0, t1):
-    """Статистика за період. rows — список словників (query()) або колонки (query_cols()); колонки — у рази швидше."""
-    c = to_cols(rows)
+def thresholds(meta=None):
+    """Пороги пристрою: стандартні з METRICS, перекриті порогами профілю (meta["thresholds"])."""
+    th = {m[0]: m[6] for m in ALL_METRICS}
+    for k, v in ((meta or {}).get("thresholds") or {}).items():
+        if k in th and isinstance(v, (list, tuple)) and len(v) == 2:
+            th[k] = tuple(None if x in (None, "") else float(x) for x in v)
+    return th
+
+
+def compute_stats(rows, t0, t1, th=None, custom_defs=None):
+    """Статистика за період. rows — список словників (query()) або колонки (query_cols()); колонки — у рази швидше.
+    th — пороги пристрою (thresholds()), custom_defs — власні метрики профілю (одиниці й пороги)."""
+    c = prep_cols(rows)
     ts, online = c.get("ts") or [], c.get("online") or []
     n = len(ts)
     st = {"samples": n, "first": ts[0] if n else None, "last": ts[-1] if n else None}
@@ -101,13 +158,23 @@ def compute_stats(rows, t0, t1):
     else:
         st["coverage"] = 0.0 if not n else None
         st["interval"] = None
-    for key, *_ in METRICS:
+    for key, *_ in ALL_METRICS:
         vals = _nn(c.get(key) or [])
         if vals:
             st[key] = {"min": min(vals), "avg": sum(vals) / len(vals), "max": max(vals), "last": vals[-1],
-                       "p95": _pct(vals, 0.95), "n": len(vals)}
+                       "p95": _pct(vals, 0.95), "n": len(vals), "sum": sum(vals)}
         else:
             st[key] = None
+    st["th"] = th or thresholds()
+    defs = {d["name"]: d for d in (custom_defs or []) if isinstance(d, dict) and d.get("name")}
+    st["custom"] = {}
+    for n in c.get("_custom_names") or []:
+        vals = _nn(c.get("c:" + n) or [])
+        if vals:
+            d = defs.get(n, {})
+            st["custom"][n] = {"min": min(vals), "avg": sum(vals) / len(vals), "max": max(vals), "last": vals[-1],
+                               "p95": _pct(vals, 0.95), "n": len(vals), "unit": d.get("unit", ""),
+                               "warn": d.get("warn"), "crit": d.get("crit")}
     thr = [int(v) for v in _nn(c.get("throttled") or [])]
     if thr:
         st["undervolt_pct"] = 100.0 * sum(1 for v in thr if v & 0x1) / len(thr)
@@ -140,7 +207,9 @@ def verdict(st):
             bad.append(_TF('Низька доступність: {0:.1f}% (offline-епізодів: {1}, простій {2}).', av, st['offline_episodes'], fmt_duration(st['downtime'])))
         elif av < 99.5:
             warn.append(_TF("Доступність {0:.1f}% — були короткі зникнення зі зв'язку ({1}).", av, st['offline_episodes']))
-    for key, name, unit, _c, d, _a, (y, r) in METRICS:
+    th = st.get("th") or thresholds()
+    for key, name, unit, _c, d, _a, _def in METRICS:
+        y, r = th.get(key, _def)
         s = st.get(key)
         if not s or y is None:
             continue
@@ -150,6 +219,14 @@ def verdict(st):
             bad.append(_TF("{0}: {1} {2}{3} (поріг {4}{3}).", name, label, f"{v:.{d}f}", unit, r))
         elif v >= y:
             warn.append(_TF("{0}: {1} {2}{3} (вище {4}{3}).", name, label, f"{v:.{d}f}", unit, y))
+    for n, s in (st.get("custom") or {}).items():
+        unit = f" {s['unit']}" if s.get("unit") else ""
+        if s.get("crit") is not None and s["max"] >= s["crit"]:
+            bad.append(_TF("{0}: максимум {1}{2} (поріг {3:g}{2}).", n, fmt_v(s["max"], 1), unit, s["crit"]))
+        elif s.get("warn") is not None and s["max"] >= s["warn"]:
+            warn.append(_TF("{0}: максимум {1}{2} (вище {3:g}{2}).", n, fmt_v(s["max"], 1), unit, s["warn"]))
+    if (st.get("jerr") or {}).get("sum"):
+        warn.append(_TF("Помилки в системному журналі: {0} записів рівня err і вище.", int(st["jerr"]["sum"])))
     if st.get("undervolt_pct"):
         bad.append(_TF('Недостатня напруга живлення у {0:.1f}% вимірювань — перевірте БЖ і кабель.', st['undervolt_pct']))
     elif st.get("power_hist"):
@@ -173,8 +250,8 @@ VERDICT_TEXT = {"ok": _T("Норма"), "warn": _T("Увага"), "bad": _T("П�
 VERDICT_COLOR = {"ok": "#16a34a", "warn": "#d97706", "bad": "#dc2626", "nodata": "#6b7280"}
 
 
-def level(key, value):
-    """'ok' | 'warn' | 'bad' для забарвлення значення."""
+def level(key, value, th=None):
+    """'ok' | 'warn' | 'bad' для забарвлення значення. th — пороги пристрою (інакше стандартні)."""
     if value is None:
         return None
     if key == "availability":
@@ -184,10 +261,16 @@ def level(key, value):
     if key in ("throttle_pct",):
         return "warn" if value > 0 else "ok"
     m = METRIC_BY_KEY.get(key)
-    if not m or m[6][0] is None:
+    if not m:
         return None
-    y, r = m[6]
-    return "bad" if value >= r else "warn" if value >= y else "ok"
+    y, r = (th or {}).get(key, m[6])
+    if y is None and r is None:
+        return None
+    if r is not None and value >= r:
+        return "bad"
+    if y is not None and value >= y:
+        return "warn"
+    return "ok"
 
 
 def choose_bucket(span, target=240):
@@ -198,25 +281,39 @@ def choose_bucket(span, target=240):
 
 
 def bucketize(rows, t0, t1, sec):
-    """Агрегація по інтервалах: середнє (для ping/temp/load — також максимум), частка online."""
+    """Агрегація по інтервалах: середнє (ping/temp/load — максимум, помилки журналу — сума), частка online.
+    Власні метрики — ключі «c:назва» (середнє)."""
+    c = prep_cols(rows)
     n = max(1, int(math.ceil((t1 - t0) / sec)))
-    acc = [dict(ts=t0 + i * sec, n=0, on=0, **{k: [] for k, *_ in METRICS}) for i in range(n)]
-    for r in rows:
-        i = int((r["ts"] - t0) // sec)
+    keys = [k for k, *_ in ALL_METRICS] + ["c:" + x for x in c.get("_custom_names") or []]
+    acc = [dict(ts=t0 + i * sec, n=0, on=0, **{k: [] for k in keys}) for i in range(n)]
+    ts = c.get("ts") or []
+    online = c.get("online") or []
+    cols = {k: c.get(k) or [] for k in keys}
+    for j, t in enumerate(ts):
+        i = int((t - t0) // sec)
         if 0 <= i < n:
             b = acc[i]
             b["n"] += 1
-            b["on"] += 1 if r["online"] else 0
-            for k, *_ in METRICS:
-                if r.get(k) is not None:
-                    b[k].append(r[k])
+            b["on"] += 1 if online[j] else 0
+            for k in keys:
+                col = cols[k]
+                if j < len(col) and col[j] is not None:
+                    b[k].append(col[j])
     out = []
     for b in acc:
         row = {"ts": b["ts"], "samples": b["n"], "online_pct": (100.0 * b["on"] / b["n"]) if b["n"] else None}
-        for k, *_rest in METRICS:
+        for k in keys:
             vals = b[k]
-            agg = METRIC_BY_KEY[k][5]
-            row[k] = (max(vals) if agg == "max" else sum(vals) / len(vals)) if vals else None
+            agg = METRIC_BY_KEY[k][5] if k in METRIC_BY_KEY else "mean"
+            if not vals:
+                row[k] = None
+            elif agg == "max":
+                row[k] = max(vals)
+            elif agg == "sum":
+                row[k] = sum(vals)
+            else:
+                row[k] = sum(vals) / len(vals)
         out.append(row)
     return out
 
@@ -247,21 +344,36 @@ def read_profiles_meta(sessions_file):
         for name, p in raw.items():
             if isinstance(p, dict):
                 meta[name] = {"host": p.get("host", ""), "group": p.get("group", ""), "user": p.get("username", ""),
-                              "tags": p.get("tags", []), "notes": p.get("notes", "")}
+                              "tags": p.get("tags", []), "notes": p.get("notes", ""),
+                              "thresholds": p.get("thresholds") or {}, "custom_metrics": p.get("custom_metrics") or []}
     return meta
 
 
-def collect(store, items, meta=None, progress=None):
+def collect(store, items, meta=None, progress=None, compare=True):
+    """Дані звіту: статистика, агрегати, події, попередній період (compare) і аналітика (report_analysis)."""
+    from . import report_analysis as ra
     meta = meta or {}
     out = []
     for i, it in enumerate(items):
+        m = meta.get(it.device, {})
+        th = thresholds(m)
+        defs = m.get("custom_metrics") or []
         rows = store.query(it.device, it.t0, it.t1)
-        evs = [e for e in store.events(it.device, it.t0, 2000) if e[0] <= it.t1]
+        evs = [e for e in store.events(it.device, it.t0, 5000) if e[0] <= it.t1]
         evs.sort(key=lambda e: e[0])
-        st = compute_stats(rows, it.t0, it.t1)
+        st = compute_stats(rows, it.t0, it.t1, th, defs)
         sec = choose_bucket(it.t1 - it.t0)
-        out.append(DeviceReport(it.device, it.t0, it.t1, rows, evs, st, meta.get(it.device, {}),
-                                bucketize(rows, it.t0, it.t1, sec), sec))
+        rep = DeviceReport(it.device, it.t0, it.t1, rows, evs, st, m, bucketize(rows, it.t0, it.t1, sec), sec)
+        if compare:
+            span = it.t1 - it.t0
+            prev_rows = store.query_cols(it.device, it.t0 - span, it.t0 - 1e-6,
+                                         cols=("ping", "temp", "load", "mem", "disk", "throttled", "failed", "jerr"))
+            if prev_rows.get("ts"):
+                rep.prev = compute_stats(prev_rows, it.t0 - span, it.t0, th, defs)
+                prev_ev = [e for e in store.events(it.device, it.t0 - span, 5000) if e[0] < it.t0]
+                rep.prev["reboots"] = sum(1 for e in prev_ev if e[2] == "reboot")
+        rep.analysis = ra.analyze(rep)
+        out.append(rep)
         if progress:
             progress(int((i + 1) * 30 / max(1, len(items))), _TF('Дані: {0}', it.device))
     return out
@@ -295,7 +407,11 @@ def fmt_period(t0, t1):
 def fmt_v(v, d=1, unit=""):
     if v is None:
         return "—"
-    return f"{v:.{d}f}{(' ' + unit) if unit and unit != '%' else unit}"
+    from core import i18n
+    num = f"{v:.{d}f}"
+    if i18n.LANG != "en":
+        num = num.replace(".", ",")
+    return f"{num}{(' ' + unit) if unit and unit != '%' else unit}"
 
 
 def bucket_label(sec):
@@ -318,11 +434,28 @@ def _safe_sheet(name, used):
     return s
 
 
+def series_specs(rep):
+    """Ряди, які є у пристрою: (ключ, назва, одиниця, колір, знаків) — базові завжди, додаткові й власні — якщо є дані."""
+    st = rep.stats
+    out = [(k, n, u, c, d) for k, n, u, c, d, _a, _t in METRICS]
+    for k, n, u, c, d, _a, _t in EXTRA_METRICS:
+        if st.get(k) and (k != "jerr" or st[k].get("sum")):
+            out.append((k, n, u, c, d))
+    for i, (n, cs) in enumerate((st.get("custom") or {}).items()):
+        out.append(("c:" + n, n, cs.get("unit") or "", CUSTOM_COLORS[i % len(CUSTOM_COLORS)], 1))
+    return out
+
+
 def export_xlsx(reports, path, opts=None, progress=None):
     from openpyxl import Workbook
     from openpyxl.chart import BarChart, LineChart, Reference
+    from openpyxl.formatting.rule import ColorScaleRule, DataBarRule
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
+    from . import report_analysis as ra
+    for rp in reports:
+        if not rp.analysis:
+            rp.analysis = ra.analyze(rp)
 
     opts = opts or {}
     wb = Workbook()
@@ -360,9 +493,106 @@ def export_xlsx(reports, path, opts=None, progress=None):
             cell.alignment = Alignment(horizontal="center")
         return cell
 
-    # ---------------------------- Зведення ----------------------------
+    # ---------------------------- Дашборд ----------------------------
+    fl = ra.fleet(reports)
     ws = wb.active
-    ws.title = _safe_sheet(_T("Зведення"), used)
+    ws.title = _safe_sheet(_T("Дашборд"), used)
+    ws.sheet_view.showGridLines = False
+    ws["A1"] = _T("Звіт стану пристроїв")
+    ws["A1"].font = Font(bold=True, size=20, color="1E3A8A")
+    t0s = [rp.t0 for rp in reports] or [time.time()]
+    t1s = [rp.t1 for rp in reports] or [time.time()]
+    ws["A2"] = _TF("{0} · сформовано {1}", fmt_period(min(t0s), max(t1s)), fmt_dt(time.time()))
+    ws["A2"].font = sub_font
+    pv = fl.get("prev") or {}
+    kpi = [(_T("Здоров'я парку"), fl["score"], "0", f"{fl['grade']}", fl["grade_color"]),
+           (_T("Середня доступність, %"), fl["availability"], "0.00",
+            _TF("попер.: {0}", fmt_v(pv.get("availability"), 2, "%")) if pv else "", "16A34A"),
+           (_T("Сумарний простій"), fmt_duration(fl["downtime"]) if fl["downtime"] else "0", "@",
+            _TF("попер.: {0}", fmt_duration(pv["downtime"])) if pv else "", "DC2626"),
+           (_T("Відключень"), fl["offline"], "0", _TF("попер.: {0}", pv.get("offline")) if pv else "", "D97706"),
+           (_T("Перезавантажень"), fl["reboots"], "0", _TF("попер.: {0}", pv.get("reboots")) if pv else "", "2563EB")]
+    for i, (title, val, fmtx, sub, col) in enumerate(kpi):
+        c0 = 1 + i * 2
+        ws.merge_cells(start_row=4, start_column=c0, end_row=4, end_column=c0 + 1)
+        ws.merge_cells(start_row=5, start_column=c0, end_row=5, end_column=c0 + 1)
+        ws.merge_cells(start_row=6, start_column=c0, end_row=6, end_column=c0 + 1)
+        a = ws.cell(row=4, column=c0, value=title)
+        a.font = Font(size=9, color="64748B")
+        b = ws.cell(row=5, column=c0, value=None if val is None else (round(val, 2) if isinstance(val, float) else val))
+        b.font = Font(bold=True, size=20, color=col.lstrip("#"))
+        b.number_format = fmtx
+        b.alignment = Alignment(horizontal="left")
+        c = ws.cell(row=6, column=c0, value=sub)
+        c.font = Font(size=9, color="64748B")
+        for rr in (4, 5, 6):
+            for cc in (c0, c0 + 1):
+                ws.cell(row=rr, column=cc).fill = PatternFill("solid", fgColor="F8FAFC")
+    ws.row_dimensions[5].height = 30
+    ws.merge_cells("A8:K8")
+    ws["A8"] = fl["summary"]
+    ws["A8"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws["A8"].fill = PatternFill("solid", fgColor="EEF2FF")
+    ws.row_dimensions[8].height = max(45, 15 * (len(fl["summary"]) // 120 + 1))
+    heads = [_T("Пристрій"), _T("Оцінка"), _T("Стан"), _T("Доступність, %"), _T("Δ п.п."), _T("Простій"), _T("Темп. макс, °C"),
+             _T("Δ °C"), _T("Перезав."), _T("Інцидентів"), _T("Диск заповниться, діб"), _T("Підсумок")]
+    header(ws, 10, heads, [20, 9, 12, 13, 9, 12, 12, 9, 9, 10, 12, 100])
+    order = sorted(reports, key=lambda x: (x.analysis.get("score") is None, x.analysis.get("score") or 0))
+    for i, rp in enumerate(order):
+        r = 11 + i
+        st, an, prv = rp.stats, rp.analysis, rp.prev or {}
+        ws.cell(row=r, column=1, value=rp.device).font = Font(bold=True)
+        num(ws, r, 2, an.get("score"), "0")
+        vc = ws.cell(row=r, column=3, value=VERDICT_TEXT[st["verdict"]])
+        vc.font, vc.fill, vc.alignment, vc.border = vfont[st["verdict"]], fills[st["verdict"]], center, border
+        num(ws, r, 4, st["availability"], "0.00", level("availability", st["availability"]))
+        dav = None if st["availability"] is None or prv.get("availability") is None else st["availability"] - prv["availability"]
+        num(ws, r, 5, dav, "+0.00;-0.00;0", ("ok" if dav >= 0 else "bad") if dav is not None and abs(dav) >= 0.01 else None)
+        ws.cell(row=r, column=6, value=fmt_duration(st["downtime"]) if st["downtime"] else "—").border = border
+        tm = (st.get("temp") or {}).get("max")
+        num(ws, r, 7, tm, "0.0", level("temp", tm, st.get("th")))
+        ptm = (prv.get("temp") or {}).get("max")
+        dt = None if tm is None or ptm is None else tm - ptm
+        num(ws, r, 8, dt, "+0.0;-0.0;0", ("bad" if dt > 0 else "ok") if dt is not None and abs(dt) >= 0.5 else None)
+        num(ws, r, 9, an.get("reboots"), "0", "warn" if an.get("reboots") else None)
+        num(ws, r, 10, len(an.get("incidents") or []), "0")
+        fd = (an.get("forecast") or {}).get("disk")
+        days_left = None if not fd else (fd["days_crit"] if fd.get("days_crit") is not None else fd["days_full"])
+        num(ws, r, 11, days_left, "0", None if days_left is None else "bad" if days_left < 14 else "warn" if days_left < 60 else None)
+        sc = ws.cell(row=r, column=12, value=an.get("summary"))
+        sc.alignment, sc.border = Alignment(wrap_text=True, vertical="top"), border
+        ws.row_dimensions[r].height = max(30, 15 * (len(an.get("summary") or "") // 110 + 1))
+    if order:
+        last_r = 10 + len(order)
+        ws.conditional_formatting.add(f"B11:B{last_r}", DataBarRule(start_type="num", start_value=0, end_type="num",
+                                                                    end_value=100, color="4F46E5"))
+        ws.freeze_panes = "B11"
+
+    # ---------------------------- Календар доступності ----------------------------
+    days = sorted({d["day"] for rp in reports for d in rp.analysis.get("daily") or []})
+    if len(days) >= 2:
+        ws = wb.create_sheet(_safe_sheet(_T("Календар"), used))
+        ws["A1"] = _T("Доступність по днях, %")
+        ws["A1"].font = title_font
+        header(ws, 3, [_T("Пристрій")] + [time.strftime("%d.%m", time.localtime(d)) for d in days], [20] + [7] * len(days))
+        for i, rp in enumerate(reports):
+            r = 4 + i
+            ws.cell(row=r, column=1, value=rp.device).font = Font(bold=True)
+            by = {d["day"]: d for d in rp.analysis.get("daily") or []}
+            for j, d in enumerate(days):
+                av = (by.get(d) or {}).get("availability")
+                cell = ws.cell(row=r, column=2 + j, value=None if av is None else round(av, 1))
+                cell.number_format = "0.0"
+                cell.alignment = Alignment(horizontal="center")
+                cell.border = border
+        rng = f"B4:{get_column_letter(1 + len(days))}{3 + len(reports)}"
+        ws.conditional_formatting.add(rng, ColorScaleRule(start_type="num", start_value=80, start_color="DC2626",
+                                                          mid_type="num", mid_value=97, mid_color="FACC15",
+                                                          end_type="num", end_value=100, end_color="16A34A"))
+        ws.freeze_panes = "B4"
+
+    # ---------------------------- Зведення ----------------------------
+    ws = wb.create_sheet(_safe_sheet(_T("Зведення"), used))
     ws["A1"] = _T("Звіт метрик пристроїв")
     ws["A1"].font = title_font
     ws["A2"] = _TF('Сформовано {0} · пристроїв: {1}', fmt_dt(time.time()), len(reports))
@@ -451,23 +681,34 @@ def export_xlsx(reports, path, opts=None, progress=None):
         bits = [x for x in (rep.meta.get("host"), rep.meta.get("group")) if x]
         ws["A2"] = (" · ".join(bits) + " · " if bits else "") + _T("Період: ") + fmt_period(rep.t0, rep.t1)
         ws["A2"].font = sub_font
-        ws["A3"] = _TF('Оцінка: {0}', VERDICT_TEXT[st['verdict']])
+        an = rep.analysis
+        ws["A3"] = _TF('Оцінка: {0} · {1}/100 ({2})', VERDICT_TEXT[st['verdict']], an.get("score", "—"), an.get("grade", ""))
         ws["A3"].font = Font(bold=True, size=12, color=VERDICT_COLOR[st["verdict"]].lstrip("#"))
         ws["A3"].fill = fills[st["verdict"]]
-        row = 4
+        ws.merge_cells("A4:H4")
+        ws["A4"] = an.get("summary", "")
+        ws["A4"].alignment = Alignment(wrap_text=True, vertical="top")
+        ws["A4"].fill = PatternFill("solid", fgColor="F8FAFC")
+        ws.row_dimensions[4].height = max(30, 15 * (len(an.get("summary") or "") // 90 + 1))
+        row = 5
         for reason in st["reasons"]:
             ws.cell(row=row, column=1, value="• " + reason).alignment = Alignment(wrap_text=False)
             row += 1
         row += 1
         header(ws, row, [_T("Показник"), _T("Мін"), _T("Середнє"), _T("Макс"), "95%", _T("Останнє")], [26, 11, 11, 11, 11, 11])
         row += 1
-        for key, name, unit, _c, d, _a, _t in METRICS:
-            s = st.get(key)
+        specs = series_specs(rep)
+        for key, name, unit, _c, d in specs:
+            s = st.get(key) if not key.startswith("c:") else st["custom"].get(key[2:])
             ws.cell(row=row, column=1, value=f"{name}" + (f", {unit}" if unit else "")).border = border
             fmt = "0" if d == 0 else "0." + "0" * d
             for c, f in enumerate(("min", "avg", "max", "p95", "last"), 2):
                 v = s[f] if s else None
-                num(ws, row, c, v, fmt, level(key, v) if f in ("max", "p95", "last") else None)
+                lv = level(key, v, st.get("th")) if f in ("max", "p95", "last") and key in METRIC_BY_KEY else None
+                if key.startswith("c:") and s and v is not None and f in ("max", "p95", "last"):
+                    lv = "bad" if s.get("crit") is not None and v >= s["crit"] else \
+                        "warn" if s.get("warn") is not None and v >= s["warn"] else None
+                num(ws, row, c, v, fmt, lv)
             row += 1
         for label, v, fmtx, lv in ((_T("Доступність, %"), st["availability"], "0.00", level("availability", st["availability"])),
                                    (_T("Вимірювань"), st["samples"], "0", None),
@@ -482,13 +723,69 @@ def export_xlsx(reports, path, opts=None, progress=None):
             row += 1
         ws.cell(row=row, column=1, value=_T("Простій")).border = border
         ws.cell(row=row, column=2, value=fmt_duration(st["downtime"])).border = border
+        row += 1
+        ws.cell(row=row, column=1, value=_T("Перезавантажень")).border = border
+        num(ws, row, 2, an.get("reboots") or 0, "0", "warn" if an.get("reboots") else None)
         row += 2
+        # прогноз
+        fc = an.get("forecast") or {}
+        if fc:
+            ws.cell(row=row, column=1, value=_T("Прогноз (лінійний тренд)")).font = Font(bold=True, size=12)
+            row += 1
+            header(ws, row, [_T("Показник"), _T("Зміна за добу"), _T("Зараз"), _T("До порогу, діб"), _T("До 100 %, діб"), "R²"])
+            for key in ("disk", "mem"):
+                f = fc.get(key)
+                if not f:
+                    continue
+                row += 1
+                ws.cell(row=row, column=1, value=METRIC_BY_KEY[key][1]).border = border
+                num(ws, row, 2, f["slope"], "+0.00")
+                num(ws, row, 3, f["end"], "0.0")
+                dc = f.get("days_crit")
+                num(ws, row, 4, dc, "0", None if dc is None else "bad" if dc < 14 else "warn" if dc < 60 else None)
+                num(ws, row, 5, f["days_full"], "0")
+                num(ws, row, 6, f["r2"], "0.00")
+            row += 2
+        # інциденти
+        inc = an.get("incidents") or []
+        if inc:
+            ws.cell(row=row, column=1, value=_T("Головні інциденти")).font = Font(bold=True, size=12)
+            row += 1
+            header(ws, row, [_T("Початок"), _T("Тип"), _T("Тривалість"), _T("Опис")])
+            for it in inc:
+                row += 1
+                c = ws.cell(row=row, column=1, value=datetime.fromtimestamp(it["ts"]))
+                c.number_format = "dd.mm.yyyy hh:mm"
+                c.border = border
+                k = ws.cell(row=row, column=2, value=it["kind"])
+                k.fill, k.border = fills["bad" if it["sev"] == "bad" else "warn"], border
+                ws.cell(row=row, column=3, value=fmt_duration(it["dur"]) if it.get("dur") else "").border = border
+                ws.cell(row=row, column=4, value=it["text"]).border = border
+            row += 2
+        # теплова карта година × день
+        hm = an.get("heat_temp") or {}
+        if len(hm.get("days") or []) >= 2 and any(v is not None for r_ in hm["rows"] for v in r_):
+            ws.cell(row=row, column=1, value=_T("Температура: година × день, °C (середнє)")).font = Font(bold=True, size=12)
+            row += 1
+            header(ws, row, [_T("День")] + [f"{h:02d}" for h in range(24)])
+            r_first = row + 1
+            for d, vals in zip(hm["days"], hm["rows"]):
+                row += 1
+                ws.cell(row=row, column=1, value=ra.day_label(d)).border = border
+                for h, v in enumerate(vals):
+                    cell = ws.cell(row=row, column=2 + h, value=None if v is None else round(v, 1))
+                    cell.number_format = "0"
+                    cell.alignment = Alignment(horizontal="center")
+            ws.conditional_formatting.add(f"B{r_first}:Y{row}", ColorScaleRule(
+                start_type="min", start_color="DBEAFE", mid_type="percentile", mid_value=60, mid_color="FDE047",
+                end_type="max", end_color="DC2626"))
+            row += 2
 
         # агреговані дані + діаграми
         tbl_row = row
         ws.cell(row=row, column=1, value=_TF('Дані з інтервалом {0} (для температури/пінгу/load — максимум, для RAM/диска — середнє)', bucket_label(rep.bucket_sec))).font = sub_font
         row += 1
-        heads = [_T("Час"), "Online, %"] + [f"{m[1]}" + (f", {m[2]}" if m[2] else "") for m in METRICS]
+        heads = [_T("Час"), "Online, %"] + [f"{m[1]}" + (f", {m[2]}" if m[2] else "") for m in specs]
         header(ws, row, heads)
         ws.column_dimensions["A"].width = 26
         first_data = row + 1
@@ -497,16 +794,16 @@ def export_xlsx(reports, path, opts=None, progress=None):
             c = ws.cell(row=row, column=1, value=datetime.fromtimestamp(b["ts"]))
             c.number_format = "dd.mm hh:mm"
             ws.cell(row=row, column=2, value=None if b["online_pct"] is None else round(b["online_pct"], 1))
-            for k, (key, _n, _u, _c, dd, *_r) in enumerate(METRICS):
-                v = b[key]
+            for k, (key, _n, _u, _c, dd) in enumerate(specs):
+                v = b.get(key)
                 cell = ws.cell(row=row, column=3 + k, value=None if v is None else round(v, dd + 1))
                 cell.number_format = "0" if dd == 0 else "0." + "0" * dd
         last_data = row
         if opts.get("charts", True) and last_data > first_data:
             anchor_col = "J"
             pos = 5
-            for k, (key, name, unit, color, d, _a, _t) in enumerate(METRICS):
-                if not st.get(key):
+            for k, (key, name, unit, color, d) in enumerate(specs):
+                if not (st["custom"].get(key[2:]) if key.startswith("c:") else st.get(key)):
                     continue
                 ch = LineChart()
                 ch.title = name + (f", {unit}" if unit else "")
@@ -516,7 +813,7 @@ def export_xlsx(reports, path, opts=None, progress=None):
                 ch.x_axis.number_format = "dd.mm hh:mm"
                 ch.x_axis.delete = False      # openpyxl 3.1 інакше ховає осі в Excel
                 ch.y_axis.delete = False
-                vals = [b[key] for b in rep.buckets if b[key] is not None]
+                vals = [b.get(key) for b in rep.buckets if b.get(key) is not None]
                 if key in ("mem", "disk"):
                     ch.y_axis.scaling.min, ch.y_axis.scaling.max = 0, 100
                 elif vals:
@@ -566,8 +863,9 @@ def export_xlsx(reports, path, opts=None, progress=None):
     if opts.get("raw", False):
         ws = wb.create_sheet(_safe_sheet(_T("Сирі дані"), used))
         cols = [_T("Пристрій"), _T("Час"), "Online", _T("Пінг, мс"), _T("Темп., °C"), "Load", "RAM, %", _T("Диск, %"), "throttled",
-                _T("Збійних сервісів"), _T("Частота, МГц"), _T("Напруга, В")]
-        header(ws, 1, cols, [18, 20, 8, 10, 10, 8, 8, 8, 11, 10, 11, 10])
+                _T("Збійних сервісів"), _T("Частота, МГц"), _T("Напруга, В"), _T("Аптайм, с"), _T("Прийом, Б/с"),
+                _T("Передача, Б/с"), _T("Читання, Б/с"), _T("Запис, Б/с"), _T("Помилки журналу"), _T("Власні метрики")]
+        header(ws, 1, cols, [18, 20, 8, 10, 10, 8, 8, 8, 11, 10, 11, 10, 11, 11, 11, 11, 11, 10, 30])
         r = 1
         for rep in reports:
             for x in rep.rows:
@@ -576,12 +874,13 @@ def export_xlsx(reports, path, opts=None, progress=None):
                 c = ws.cell(row=r, column=2, value=datetime.fromtimestamp(x["ts"]))
                 c.number_format = "dd.mm.yyyy hh:mm:ss"
                 ws.cell(row=r, column=3, value=int(x["online"]))
-                for k, key in enumerate(("ping", "temp", "load", "mem", "disk", "throttled", "failed", "clock", "volts")):
+                for k, key in enumerate(("ping", "temp", "load", "mem", "disk", "throttled", "failed", "clock", "volts",
+                                         "uptime", "net_rx", "net_tx", "disk_r", "disk_w", "jerr", "custom")):
                     v = x.get(key)
                     ws.cell(row=r, column=4 + k, value=(hex(int(v)) if key == "throttled" and v is not None else v))
         ws.freeze_panes = "A2"
         if r > 1:
-            ws.auto_filter.ref = f"A1:L{r}"
+            ws.auto_filter.ref = f"A1:S{r}"
     wb.save(path)
     if progress:
         progress(100, _T("Excel збережено"))
@@ -590,362 +889,12 @@ def export_xlsx(reports, path, opts=None, progress=None):
 
 # =============================== PDF ===============================
 def export_pdf(reports, path, opts=None, progress=None):
-    from PyQt6.QtCore import QMarginsF, QPointF, QRectF, Qt
-    from PyQt6.QtGui import QColor, QFont, QPageLayout, QPageSize, QPainter, QPainterPath, QPdfWriter, QPen
+    """PDF-дашборд — див. report_pdf.py."""
+    from .report_pdf import export_pdf as _pdf
+    return _pdf(reports, path, opts, progress)
 
-    opts = opts or {}
-    pdf = QPdfWriter(path)
-    pdf.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
-    pdf.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
-    pdf.setResolution(96)
-    pdf.setTitle(_T("Звіт метрик пристроїв"))
-    pdf.setCreator("Embedded Dev Toolkit")
-    W, H = pdf.width(), pdf.height()
-    M = 42
-    p = QPainter(pdf)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    INK, MUTED, LINE, SOFT = QColor("#101828"), QColor("#667085"), QColor("#D0D5DD"), QColor("#F2F4F7")
-    ACC = QColor("#1F3A5F")
-    state = {"page": 1, "y": M}
 
-    def font(size, bold=False):
-        f = QFont("DejaVu Sans")
-        f.setPointSizeF(size)
-        f.setBold(bold)
-        return f
-
-    def footer():
-        p.setFont(font(7.5))
-        p.setPen(MUTED)
-        p.drawText(QRectF(M, H - 28, W - 2 * M, 14), Qt.AlignmentFlag.AlignLeft,
-                   _TF('Звіт метрик · сформовано {0}', fmt_dt(time.time())))
-        p.drawText(QRectF(M, H - 28, W - 2 * M, 14), Qt.AlignmentFlag.AlignRight, _TF('стор. {0}', state['page']))
-
-    def new_page():
-        footer()
-        pdf.newPage()
-        state["page"] += 1
-        state["y"] = M
-
-    def ensure(h):
-        if state["y"] + h > H - 44:
-            new_page()
-
-    def text(x, y, w, h, s, size=9.5, bold=False, color=INK, align=Qt.AlignmentFlag.AlignLeft, wrap=False):
-        p.setFont(font(size, bold))
-        p.setPen(color)
-        flags = int(align.value)
-        if wrap:
-            flags |= int(Qt.AlignmentFlag.AlignTop.value) | int(Qt.TextFlag.TextWordWrap.value)
-        else:
-            flags |= int(Qt.AlignmentFlag.AlignVCenter.value)
-        p.drawText(QRectF(x, y, w, h), flags, s)
-
-    def text_height(s, w, size=9.5, bold=False):
-        p.setFont(font(size, bold))
-        r = p.fontMetrics().boundingRect(QRectF(0, 0, w, 10000).toRect(), int(Qt.TextFlag.TextWordWrap.value), s)
-        return r.height()
-
-    def pill(x, y, label, color):
-        p.setFont(font(9, True))
-        w = p.fontMetrics().horizontalAdvance(label) + 22
-        c = QColor(color)
-        bg = QColor(c)
-        bg.setAlpha(36)
-        p.setPen(QPen(c, 1))
-        p.setBrush(bg)
-        p.drawRoundedRect(QRectF(x, y, w, 22), 11, 11)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(c)
-        p.drawText(QRectF(x, y, w, 22), Qt.AlignmentFlag.AlignCenter, label)
-        return w
-
-    def lvl_color(lv):
-        return QColor({"ok": "#16a34a", "warn": "#d97706", "bad": "#dc2626"}.get(lv, "#101828"))
-
-    def chart(rect, rep, key):
-        _k, name, unit, color, d, agg, (yth, rth) = METRIC_BY_KEY[key]
-        s = rep.stats.get(key)
-        x0, y0, w, h = rect.x(), rect.y(), rect.width(), rect.height()
-        p.setPen(QPen(LINE, 1))
-        p.setBrush(QColor("#FFFFFF"))
-        p.drawRoundedRect(rect, 6, 6)
-        text(x0 + 10, y0 + 4, w * 0.5, 18, name + (f", {unit}" if unit else ""), 9.5, True, QColor(color))
-        if s:
-            info = (_TF("мін {0}   сер {1}   макс {2}", f"{s['min']:.{d}f}", f"{s['avg']:.{d}f}", f"{s['max']:.{d}f}") +
-                    (f"   p95 {s['p95']:.{d}f}" if key == "ping" else ""))
-            text(x0 + w * 0.4, y0 + 4, w * 0.6 - 10, 18, info, 8, False, MUTED, Qt.AlignmentFlag.AlignRight)
-        pr = QRectF(x0 + 46, y0 + 28, w - 58, h - 50)
-        pts = [(b["ts"], b[key]) for b in rep.buckets]
-        vals = [v for _, v in pts if v is not None]
-        if not vals:
-            text(pr.x(), pr.y(), pr.width(), pr.height(), _T("немає даних за період"), 9, False, MUTED,
-                 Qt.AlignmentFlag.AlignCenter)
-            return
-        lo, hi = min(vals), max(vals)
-        if key in ("mem", "disk"):
-            lo, hi = 0, 100
-        else:
-            if rth and hi >= yth * 0.85:
-                hi = max(hi, rth * 1.02)
-            pad = (hi - lo) * 0.12 or 1
-            lo = max(0, lo - pad) if lo >= 0 else lo - pad
-            hi = hi + pad
-        t0, t1 = rep.t0, rep.t1
-
-        def X(t):
-            return pr.left() + (t - t0) / max(1, t1 - t0) * pr.width()
-
-        def Y(v):
-            return pr.bottom() - (v - lo) / max(1e-9, hi - lo) * pr.height()
-        # сітка
-        p.setFont(font(7))
-        for i in range(5):
-            v = lo + (hi - lo) * i / 4
-            y = Y(v)
-            p.setPen(QPen(QColor("#EAECF0"), 1))
-            p.drawLine(QPointF(pr.left(), y), QPointF(pr.right(), y))
-            p.setPen(MUTED)
-            p.drawText(QRectF(x0 + 2, y - 7, 40, 14), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                       f"{v:.{0 if hi - lo > 20 else 1}f}")
-        span = t1 - t0
-        for i in range(6):
-            t = t0 + span * i / 5
-            x = X(t)
-            p.setPen(QPen(QColor("#EAECF0"), 1))
-            p.drawLine(QPointF(x, pr.top()), QPointF(x, pr.bottom()))
-            p.setPen(MUTED)
-            lab = time.strftime("%H:%M" if span <= 36 * 3600 else "%d.%m %H:%M", time.localtime(t))
-            lx = min(max(x - 40, pr.left() - 30), pr.right() - 70)
-            p.drawText(QRectF(lx, pr.bottom() + 3, 80, 14), Qt.AlignmentFlag.AlignCenter, lab)
-        # offline
-        for a, b in offline_bands(rep.rows, t1):
-            xa, xb = max(pr.left(), X(a)), min(pr.right(), X(b))
-            if xb > xa:
-                p.fillRect(QRectF(xa, pr.top(), max(1.0, xb - xa), pr.height()), QColor(220, 38, 38, 40))
-        # пороги
-        for th, col in ((yth, "#d97706"), (rth, "#dc2626")):
-            if th is not None and lo <= th <= hi:
-                p.setPen(QPen(QColor(col), 1, Qt.PenStyle.DashLine))
-                p.drawLine(QPointF(pr.left(), Y(th)), QPointF(pr.right(), Y(th)))
-        # лінія з розривами
-        col = QColor(color)
-        fill = QColor(col)
-        fill.setAlpha(38)
-        seg = []
-        segs = []
-        for t, v in pts:
-            if v is None:
-                if seg:
-                    segs.append(seg)
-                seg = []
-            else:
-                seg.append((t + rep.bucket_sec / 2, v))
-        if seg:
-            segs.append(seg)
-        p.setClipRect(pr)
-        for sg in segs:
-            if len(sg) == 1:
-                p.setBrush(col)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.drawEllipse(QPointF(X(sg[0][0]), Y(sg[0][1])), 2, 2)
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                continue
-            path = QPainterPath(QPointF(X(sg[0][0]), Y(sg[0][1])))
-            for t, v in sg[1:]:
-                path.lineTo(QPointF(X(t), Y(v)))
-            area = QPainterPath(path)
-            area.lineTo(QPointF(X(sg[-1][0]), pr.bottom()))
-            area.lineTo(QPointF(X(sg[0][0]), pr.bottom()))
-            area.closeSubpath()
-            p.fillPath(area, fill)
-            p.setPen(QPen(col, 1.6))
-            p.drawPath(path)
-        p.setClipping(False)
-
-    def avail_strip(rect, rep):
-        p.setPen(QPen(LINE, 1))
-        p.setBrush(QColor("#FFFFFF"))
-        p.drawRoundedRect(rect, 6, 6)
-        text(rect.x() + 10, rect.y() + 4, 300, 16, _T("Доступність у часі"), 9.5, True, ACC)
-        bar = QRectF(rect.x() + 46, rect.y() + 26, rect.width() - 58, 14)
-        p.fillRect(bar, QColor("#EAECF0"))
-        n = len(rep.buckets)
-        for i, b in enumerate(rep.buckets):
-            if b["online_pct"] is None:
-                continue
-            x = bar.left() + i / n * bar.width()
-            w = bar.width() / n + 0.5
-            c = QColor("#16a34a") if b["online_pct"] >= 99.9 else QColor("#d97706") if b["online_pct"] > 0 else QColor("#dc2626")
-            p.fillRect(QRectF(x, bar.top(), w, bar.height()), c)
-        text(rect.x() + 46, rect.y() + 42, rect.width() - 58, 14,
-             _T("зелений — онлайн · жовтий — частково · червоний — offline · сірий — немає даних"), 7, False, MUTED)
-
-    # ---------------------------- титульна сторінка ----------------------------
-    p.fillRect(QRectF(0, 0, W, 120), ACC)
-    text(M, 30, W - 2 * M, 34, _T("Звіт метрик пристроїв"), 22, True, QColor("#FFFFFF"))
-    text(M, 70, W - 2 * M, 20, _TF('Сформовано {0}  ·  пристроїв: {1}', fmt_dt(time.time()), len(reports)), 10, False,
-         QColor("#D6E4FF"))
-    state["y"] = 140
-    counts = {k: sum(1 for r in reports if r.stats["verdict"] == k) for k in VERDICT_TEXT}
-    x = M
-    for k in ("ok", "warn", "bad", "nodata"):
-        if counts[k]:
-            x += pill(x, state["y"], f"{VERDICT_TEXT[k]}: {counts[k]}", VERDICT_COLOR[k]) + 8
-    state["y"] += 36
-    text(M, state["y"], W - 2 * M, 20, _T("Зведення"), 13, True, ACC)
-    state["y"] += 26
-    cols = [(_T("Пристрій"), 112), (_T("Період"), 100), (_T("Доступ-\nність"), 58), (_T("Простій"), 74), (_T("Темп.\nмакс"), 56),
-            (_T("RAM\nсер."), 46), (_T("Пінг\np95"), 52), (_T("Недост.\nнапруга"), 54), (_T("Оцінка"), 0)]
-    cols[-1] = (_T("Оцінка"), W - 2 * M - sum(w for _, w in cols[:-1]))
-
-    def table_head():
-        p.fillRect(QRectF(M, state["y"], W - 2 * M, 30), ACC)
-        x = M
-        for t, w in cols:
-            text(x + 5, state["y"], w - 8, 30, t, 7.5, True, QColor("#FFFFFF"))
-            x += w
-        state["y"] += 30
-    table_head()
-    for i, rep in enumerate(reports):
-        if state["y"] + 30 > H - 44:
-            new_page()
-            table_head()
-        st = rep.stats
-        rh = 30
-        if i % 2:
-            p.fillRect(QRectF(M, state["y"], W - 2 * M, rh), SOFT)
-        g = lambda k, f: (st.get(k) or {}).get(f)
-        cells = [
-            (rep.device, INK, True),
-            (f"{fmt_dt(rep.t0)}\n{fmt_dt(rep.t1)}", MUTED, False),
-            (fmt_v(st["availability"], 2, "%"), lvl_color(level("availability", st["availability"])), True),
-            (fmt_duration(st["downtime"]) if st["downtime"] else "—", INK, False),
-            (fmt_v(g("temp", "max"), 1, "°C"), lvl_color(level("temp", g("temp", "max"))), False),
-            (fmt_v(g("mem", "avg"), 0, "%"), lvl_color(level("mem", g("mem", "avg"))), False),
-            (fmt_v(g("ping", "p95"), 0, _T("мс")), lvl_color(level("ping", g("ping", "p95"))), False),
-            ("—" if st["undervolt_pct"] is None else (_T("так") if st["undervolt_pct"] else _T("ні")),
-             lvl_color(level("undervolt_pct", st["undervolt_pct"])), False),
-        ]
-        x = M
-        for (t, w), (val, colr, bold) in zip(cols, cells):
-            text(x + 5, state["y"] + 1, w - 8, rh - 2, val, 7.5 if "\n" in val else 8.5, bold, colr)
-            x += w
-        pill(x + 5, state["y"] + 4, VERDICT_TEXT[st["verdict"]], VERDICT_COLOR[st["verdict"]])
-        p.setPen(QPen(LINE, 0.6))
-        p.drawLine(QPointF(M, state["y"] + rh), QPointF(W - M, state["y"] + rh))
-        state["y"] += rh
-
-    # горизонтальна діаграма доступності
-    if reports and opts.get("charts", True):
-        bar_h = 16
-        need = 40 + len(reports) * (bar_h + 6)
-        state["y"] += 20
-        ensure(min(need, H - 2 * M))
-        text(M, state["y"], W - 2 * M, 20, _T("Доступність за період, %"), 11, True, ACC)
-        state["y"] += 26
-        lw = 140
-        bw = W - 2 * M - lw - 60
-        for rep in reports:
-            ensure(bar_h + 6)
-            av = rep.stats["availability"]
-            text(M, state["y"], lw - 8, bar_h, rep.device, 8.5, False, INK, Qt.AlignmentFlag.AlignRight)
-            p.fillRect(QRectF(M + lw, state["y"] + 2, bw, bar_h - 4), QColor("#EAECF0"))
-            if av is not None:
-                p.fillRect(QRectF(M + lw, state["y"] + 2, bw * av / 100, bar_h - 4), lvl_color(level("availability", av)))
-            text(M + lw + bw + 6, state["y"], 54, bar_h, fmt_v(av, 1, "%"), 8.5, True,
-                 lvl_color(level("availability", av)))
-            state["y"] += bar_h + 6
-    if progress:
-        progress(40, _T("PDF: зведення"))
-
-    # ---------------------------- сторінки пристроїв ----------------------------
-    for idx, rep in enumerate(reports):
-        new_page()
-        st = rep.stats
-        y = state["y"]
-        p.fillRect(QRectF(0, 0, W, 8), QColor(VERDICT_COLOR[st["verdict"]]))
-        text(M, y, W - 2 * M - 120, 30, rep.device, 18, True, INK)
-        pill(W - M - 110, y + 4, VERDICT_TEXT[st["verdict"]], VERDICT_COLOR[st["verdict"]])
-        y += 32
-        bits = [x for x in (rep.meta.get("host"), rep.meta.get("group") and _TF('група {0}', rep.meta['group'])) if x]
-        text(M, y, W - 2 * M, 16, " · ".join(bits + [fmt_period(rep.t0, rep.t1)]), 9, False, MUTED)
-        y += 20
-        if rep.meta.get("notes"):
-            text(M, y, W - 2 * M, 16, rep.meta["notes"][:160], 8.5, False, MUTED)
-            y += 18
-        # KPI-плитки
-        g = lambda k, f: (st.get(k) or {}).get(f)
-        tiles = [(_T("Доступність"), fmt_v(st["availability"], 2, "%"), level("availability", st["availability"]),
-                  _TF('{0} відключ. · простій {1}', st['offline_episodes'], fmt_duration(st['downtime'])) if st["offline_episodes"] else _T("без відключень")),
-                 (_T("Температура макс"), fmt_v(g("temp", "max"), 1, "°C"), level("temp", g("temp", "max")),
-                  _TF('сер {0}', fmt_v(g('temp', 'avg'), 1, '°C'))),
-                 (_T("RAM середня"), fmt_v(g("mem", "avg"), 0, "%"), level("mem", g("mem", "avg")),
-                  _TF('макс {0}', fmt_v(g('mem', 'max'), 0, '%'))),
-                 (_T("Пінг p95"), fmt_v(g("ping", "p95"), 0, _T("мс")), level("ping", g("ping", "p95")),
-                  _TF('сер {0}', fmt_v(g('ping', 'avg'), 0, _T('мс')))),
-                 (_T("Load макс"), fmt_v(g("load", "max"), 2), None, _TF('сер {0}', fmt_v(g('load', 'avg'), 2))),
-                 (_T("Вимірювань"), str(st["samples"]), None,
-                  _TF('покриття {0}', fmt_v(st['coverage'], 0, '%')))]
-        tw = (W - 2 * M - 5 * 8) / 6
-        for i, (title, val, lv, sub) in enumerate(tiles):
-            r = QRectF(M + i * (tw + 8), y, tw, 64)
-            p.setPen(QPen(LINE, 1))
-            p.setBrush(QColor("#FFFFFF"))
-            p.drawRoundedRect(r, 6, 6)
-            text(r.x() + 8, r.y() + 4, r.width() - 12, 14, title, 7.5, False, MUTED)
-            text(r.x() + 8, r.y() + 18, r.width() - 12, 24, val, 13, True, lvl_color(lv))
-            text(r.x() + 8, r.y() + 44, r.width() - 12, 16, sub, 6.8, False, MUTED)
-        y += 74
-        # висновки
-        text(M, y, W - 2 * M, 18, _T("Висновки"), 11, True, ACC)
-        y += 20
-        for reason in st["reasons"]:
-            h = text_height("• " + reason, W - 2 * M - 10, 9)
-            text(M + 6, y, W - 2 * M - 10, h + 2, "• " + reason, 9, False, INK, wrap=True)
-            y += h + 3
-        y += 6
-        state["y"] = y
-        if opts.get("charts", True) and st["samples"]:
-            ensure(64)
-            avail_strip(QRectF(M, state["y"], W - 2 * M, 60), rep)
-            state["y"] += 68
-            for key, *_ in METRICS:
-                if not st.get(key):
-                    continue
-                ensure(150)
-                chart(QRectF(M, state["y"], W - 2 * M, 142), rep, key)
-                state["y"] += 150
-            if st.get("power_last") is not None:
-                ensure(40)
-                text(M, state["y"], W - 2 * M, 34,
-                     _TF('Живлення (vcgencmd get_throttled): останнє 0x{0:X}; недостатня напруга у {1} вимірювань, тротлінг у {2}', st['power_last'], fmt_v(st['undervolt_pct'], 1, '%'), fmt_v(st['throttle_pct'], 1, '%'))
-                     + (_TF('; мін. напруга ядра {0:.3f} В', st['volts_min']) if st.get("volts_min") else ""),
-                     8.5, False, MUTED, wrap=True)
-                state["y"] += 38
-        if opts.get("events", True) and rep.events:
-            ensure(60)
-            text(M, state["y"], W - 2 * M, 20, _TF('Події ({0})', len(rep.events)), 11, True, ACC)
-            state["y"] += 24
-            limit = int(opts.get("max_events", 60))
-            shown = rep.events[-limit:]
-            if len(rep.events) > limit:
-                text(M, state["y"], W - 2 * M, 14, _TF('показано останні {0} з {1} (усі — в Excel)', limit, len(rep.events)),
-                     7.5, False, MUTED)
-                state["y"] += 16
-            for j, (ts, dev, kind, txt) in enumerate(shown):
-                h = max(16, text_height(txt, W - 2 * M - 140, 8.5) + 4)
-                ensure(h)
-                if j % 2:
-                    p.fillRect(QRectF(M, state["y"], W - 2 * M, h), SOFT)
-                col = {"offline": "#dc2626", "online": "#16a34a", "alert": "#d97706"}.get(kind or "", "#101828")
-                text(M + 4, state["y"] + 2, 120, h - 2, fmt_dt(ts, True), 8, False, MUTED)
-                text(M + 130, state["y"] + 2, W - 2 * M - 136, h - 2, txt, 8.5, False, QColor(col), wrap=True)
-                state["y"] += h
-        if progress:
-            progress(40 + int((idx + 1) * 60 / max(1, len(reports))), f"PDF: {rep.device}")
-    footer()
-    p.end()
-    if progress:
-        progress(100, _T("PDF збережено"))
-    return path
+def export_html(reports, path, opts=None, progress=None):
+    """Інтерактивний HTML-звіт — див. report_html.py."""
+    from .report_html import export_html as _html
+    return _html(reports, path, opts, progress)

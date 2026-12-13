@@ -38,7 +38,8 @@ Sections are grouped in the sidebar. **Ctrl+K** searches the whole app: sections
 - systemd services: status, start, restart, unit file, live logs, a wizard for creating new services.
 - **Docker** on the remote machine: containers with CPU and memory, problem ones (unhealthy, restarting, non-zero exit code) highlighted; start/stop/restart, live logs with a filter, a shell inside the container right in the terminal, inspect, images (pull, remove, clean up), docker compose projects (up, down, update), a new container from a form. Works via sudo if the user is not in the docker group.
 - GPIO on a remote board (Raspberry Pi and others), running `.sh` scripts.
-- Device group monitoring: online/offline, CPU, RAM and temperature metrics with history, PDF/Excel reports.
+- Device group monitoring: online/offline, CPU, RAM and temperature metrics with history; network and disk I/O (KB/s), reboot detection from uptime, `journalctl` errors, custom metrics (shell command → number), watched systemd services and Docker containers, per-device thresholds, forwarding events to a webhook (Slack, Discord, ntfy…) and email.
+- Metrics reports in PDF, Excel and HTML: 0–100 health score, change vs the previous period, device ranking, availability calendar, hour × day heatmap, incidents, disk-fill forecast, plain-language summary, interactive charts in HTML; scheduled reports (daily / weekly / monthly).
 - Keepalive and automatic reconnection when the link drops.
 
 #### Serial monitor

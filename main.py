@@ -180,6 +180,31 @@ def self_test():
             raise RuntimeError(f"fft peak {peak}")
         return f"df {len(build(short=True)) // 1024} KB, fft {peak:.0f} Hz"
     check("drones", drones_tools)
+
+    def reports():
+        """Звіт метрик PDF / Excel / HTML з синтетичних даних (QPdfWriter, openpyxl, аналітика)."""
+        import tempfile
+        import time
+        if QApplication.instance() is None and not os.environ.get("QT_QPA_PLATFORM") and not (
+                os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and sys.platform.startswith("linux"):
+            os.environ["QT_QPA_PLATFORM"] = "offscreen"             # перевірка без дисплея (CI, SSH)
+        app = QApplication.instance() or QApplication(["self-test"])  # noqa: F841 — QPdfWriter потребує застосунку
+        from ssh import metrics_report as mr
+        from ssh.metrics_store import MetricsStore
+        d = tempfile.mkdtemp(prefix="edt_rep_")
+        st = MetricsStore(os.path.join(d, "m.db"), retention_days=30)
+        now = time.time()
+        for i in range(300):
+            st.add("dev", online=i % 50 != 7, ts=now - (300 - i) * 300, temp=50 + i % 20, mem=40 + i / 30, disk=60,
+                   ping=10, uptime=1000 + i * 300, net_rx=1000.0)
+        reps = mr.collect(st, [mr.ReportItem("dev", now - 86400, now)], {})
+        sizes = []
+        for ext, fn in (("pdf", mr.export_pdf), ("xlsx", mr.export_xlsx), ("html", mr.export_html)):
+            p = fn(reps, os.path.join(d, "r." + ext))
+            sizes.append(f"{ext} {os.path.getsize(p) // 1024} KB")
+        st.close()
+        return ", ".join(sizes) + f", score {reps[0].analysis['score']}"
+    check("reports", reports)
     lines = [f"{'OK ' if ok else 'ERR'}  {name:<18} {info}" for name, ok, info in checks]
     out = os.environ.get("EDT_SELFTEST_OUT")       # Windows-збірка без консолі: stdout = None → пишемо у файл
     if out:

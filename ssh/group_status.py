@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import ComboBox, PrimaryPushButton, BodyLabel, SubtitleLabel
 
+from . import monitor_extra
 from . import power_status
 from . import profiles_io
 from . import ssh_connect
@@ -76,11 +77,12 @@ def tcp_ping(host, port, timeout=3.0):
         return None
 
 
-def probe_device(name, s, timeout=6.0, tcp_only=False):
+def probe_device(name, s, timeout=6.0, tcp_only=False, interval=60):
     """Опитує один пристрій. НІКОЛИ не кидає виняток назовні."""
     r = {"name": name, "host": s.get("host", ""), "status": "offline", "ping": None,
          "temp": None, "load": None, "disk": None, "mem": None, "uptime": None,
-         "failed": None, "throttled": None, "clock": None, "volts": None,
+         "failed": None, "throttled": None, "clock": None, "volts": None, "extra": None,
+         "profile": s, "ts": time.time(),
          "error": "", "time": time.strftime("%H:%M:%S"), "tcp_only": tcp_only}
     ssh = None
     try:
@@ -121,7 +123,7 @@ def probe_device(name, s, timeout=6.0, tcp_only=False):
             r["error"] = str(e)
             return r
 
-        stdin, stdout, stderr = ssh.exec_command(STATS_CMD, timeout=timeout)
+        stdin, stdout, stderr = ssh.exec_command(monitor_extra.build_cmd(STATS_CMD, s, interval), timeout=timeout)
         stdout.channel.settimeout(timeout)
         out = stdout.read().decode("utf-8", errors="replace")
         vals = {}
@@ -143,7 +145,11 @@ def probe_device(name, s, timeout=6.0, tcp_only=False):
             pass
         r["disk"] = _pct(vals.get("D"))
         r["mem"] = _pct(vals.get("M"))
-        r["uptime"] = vals.get("U") or None
+        try:
+            r["uptime"] = float(vals["U"]) if vals.get("U") else None
+        except ValueError:
+            r["uptime"] = None
+        r["extra"] = monitor_extra.parse_extra(vals, s)
         try:
             r["failed"] = int(vals.get("F", "0") or 0)
         except Exception:
@@ -175,8 +181,9 @@ class _PollThread(QThread):
     result = pyqtSignal(int, dict)
     done = pyqtSignal(int)
 
-    def __init__(self, generation, profiles, tcp_only=(), workers=16):
+    def __init__(self, generation, profiles, tcp_only=(), workers=16, interval=60):
         super().__init__()
+        self.interval = interval
         self.generation = generation
         self.profiles = profiles
         self.tcp_only = set(tcp_only)
@@ -189,7 +196,7 @@ class _PollThread(QThread):
     def run(self):
         ex = ThreadPoolExecutor(max_workers=max(1, min(self.workers, len(self.profiles) or 1)))
         try:
-            pending = {ex.submit(probe_device, n, s, 6.0, n in self.tcp_only) for n, s in self.profiles}
+            pending = {ex.submit(probe_device, n, s, 8.0, n in self.tcp_only, self.interval) for n, s in self.profiles}
             while pending and not self._stop:
                 finished, pending = wait(pending, timeout=0.2, return_when=FIRST_COMPLETED)
                 for f in finished:
@@ -263,6 +270,8 @@ class GroupStatusPanel(QWidget):
         self._total = 0
         self._dev = {}          # name -> {"state": None|"online"|"offline", "fails": int, "alerts": set()}
         self._auth_fail = set()
+        self._rates = monitor_extra.RateTracker()
+        self._watch = {}        # (пристрій, "service"/"container", назва) → останній стан
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 14)
@@ -303,6 +312,11 @@ class GroupStatusPanel(QWidget):
         self.chk_alerts.setToolTip(_T("тривоги (перегрів, диск, сервіс, живлення)"))
         for c in (self.chk_online, self.chk_offline, self.chk_alerts):
             mon.addWidget(c)
+        from qfluentwidgets import PushButton
+        self.btn_out = PushButton(_T("📨 Назовні…"))
+        self.btn_out.setToolTip(_T("Пересилати події моніторингу у webhook (Slack, Discord, ntfy…) або на пошту"))
+        self.btn_out.clicked.connect(self._notify_settings)
+        mon.addWidget(self.btn_out)
         mon.addStretch()
         lay.addLayout(mon)
 
@@ -345,6 +359,10 @@ class GroupStatusPanel(QWidget):
         self.group_combo.currentIndexChanged.connect(self._on_group_changed)
         if self.chk_monitor.isChecked():
             QTimer.singleShot(1500, lambda: self._apply_monitor_state(initial=True))
+
+    def _notify_settings(self):
+        from .notify_dialog import NotifyOutDialog
+        NotifyOutDialog(self).exec()
 
     # ------------------------------------------------------------ prefs
     def _load_prefs(self):
@@ -448,7 +466,8 @@ class GroupStatusPanel(QWidget):
                 return
             self.btn_refresh.setEnabled(False)
             tcp_only = {n for n, _ in profiles if auto and n in self._auth_fail}
-            self._poll = _PollThread(self._gen, profiles, tcp_only)
+            self._poll = _PollThread(self._gen, profiles, tcp_only,
+                                     interval=METRICS_OPTS[self.metrics_combo.currentIndex()][1])
             self._poll.result.connect(self._on_result)
             self._poll.done.connect(self._on_done)
             self._poll.start()
@@ -521,12 +540,28 @@ class GroupStatusPanel(QWidget):
             pass
 
     def _store_sample(self, name, r):
+        ex = r.get("extra") or {}
+        ts = r.get("ts") or time.time()
+        up = r.get("uptime")
+        if self.store and name not in self._rates.prev:
+            try:
+                last = self.store.latest(name, "uptime")
+                if last:
+                    self._rates.seed(name, last[0], last[1])
+            except Exception:
+                pass
+        rates, reboot = self._rates.update(name, ts, up, ex.get("net"), ex.get("io"))
+        if reboot is not None:
+            when = time.strftime("%d.%m %H:%M", time.localtime(reboot))
+            self._emit_event(name, "reboot", _TF("🔄 {0} перезавантажився ({1})", name, when),
+                             popup=self.chk_alerts.isChecked(), title=_T("Перезавантаження"), ts=reboot)
         if not self.store:
             return
         try:
-            self.store.add(name, online=True, ping=r.get("ping"), temp=r.get("temp"), load=r.get("load"),
+            self.store.add(name, online=True, ts=ts, ping=r.get("ping"), temp=r.get("temp"), load=r.get("load"),
                            mem=r.get("mem"), disk=r.get("disk"), throttled=r.get("throttled"),
-                           failed=r.get("failed"), clock=r.get("clock"), volts=r.get("volts"))
+                           failed=r.get("failed"), clock=r.get("clock"), volts=r.get("volts"), uptime=up,
+                           jerr=ex.get("jerr"), custom=monitor_extra.custom_json(ex.get("custom")), **rates)
             self.sample_added.emit(name)
         except Exception:
             pass
@@ -573,10 +608,10 @@ class GroupStatusPanel(QWidget):
             pass
 
     # ------------------------------------------------- events / notifications
-    def _emit_event(self, name, kind, text, popup=True, title=None):
+    def _emit_event(self, name, kind, text, popup=True, title=None, ts=None):
         stamp = time.strftime("%H:%M:%S")
         it = QListWidgetItem(f"[{stamp}]  {text}")
-        col = {"online": "#4ade80", "offline": "#f87171", "alert": "#fb923c"}.get(kind)
+        col = {"online": "#4ade80", "offline": "#f87171", "alert": "#fb923c", "reboot": "#60a5fa"}.get(kind)
         if col:
             it.setForeground(QColor(col))
         self.event_list.insertItem(0, it)
@@ -584,11 +619,16 @@ class GroupStatusPanel(QWidget):
             self.event_list.takeItem(self.event_list.count() - 1)
         if self.store:
             try:
-                self.store.add_event(name, kind, text)
+                self.store.add_event(name, kind, text, ts)
             except Exception:
                 pass
         if popup:
             self.notify.emit(title or name, text, kind)
+        try:
+            from . import notify_out
+            notify_out.dispatch(name, kind, title or name, text)
+        except Exception:
+            pass
 
     def _track_presence(self, name, host, ms):
         st = self._dev.setdefault(name, {"state": None, "fails": 0, "alerts": set()})
@@ -613,17 +653,43 @@ class GroupStatusPanel(QWidget):
     def _check_alerts(self, name, r):
         st = self._dev.setdefault(name, {"state": "online", "fails": 0, "alerts": set()})
         thr = r.get("throttled")
+        prof = r.get("profile") or {}
+        th = monitor_extra.thresholds_for(prof)
+        t_lim = th["temp"][1] or TEMP_WARN
+        d_lim = th["disk"][1] or DISK_WARN
+        m_lim = th["mem"][1]
         conds = {
-            "temp": (r.get("temp") is not None and r["temp"] >= TEMP_WARN,
-                     _TF('🌡️ {0}: температура {1} °C (≥ {2})', name, r.get('temp'), TEMP_WARN), _T("Перегрів")),
-            "disk": (r.get("disk") is not None and r["disk"] >= DISK_WARN,
+            "temp": (r.get("temp") is not None and r["temp"] >= t_lim,
+                     _TF('🌡️ {0}: температура {1} °C (≥ {2})', name, r.get('temp'), f"{t_lim:g}"), _T("Перегрів")),
+            "disk": (r.get("disk") is not None and r["disk"] >= d_lim,
                      _TF('💾 {0}: диск заповнений на {1}%', name, r.get('disk')), _T("Диск майже заповнений")),
+            "mem": (m_lim is not None and r.get("mem") is not None and r["mem"] >= m_lim,
+                    _TF("🧠 {0}: пам'ять зайнята на {1}%", name, r.get("mem")), _T("Бракує пам'яті")),
             "failed": (bool(r.get("failed")), _TF('❌ {0}: збійних сервісів — {1}', name, r.get('failed')), _T("Впав сервіс")),
             "undervolt": (thr is not None and bool(thr & 1),
                           _TF('⚡ {0}: недостатня напруга живлення! Перевірте блок живлення', name), _T("Недостатня напруга")),
             "throttle": (thr is not None and bool(thr & 0b1110) and not (thr & 1),
                          _TF('🔥 {0}: процесор знижує частоту (тротлінг)', name), _T("Тротлінг")),
         }
+        ex = r.get("extra") or {}
+        conds.update(monitor_extra.custom_alerts(name, prof, ex.get("custom") or {}))
+        for kind, states, ok in (("service", ex.get("services") or {}, monitor_extra.SERVICE_OK),
+                                 ("container", ex.get("containers") or {}, monitor_extra.CONTAINER_OK)):
+            for unit, state in states.items():
+                key = (name, kind, unit)
+                prev = self._watch.get(key)
+                self._watch[key] = state
+                if prev is None or (prev in ok) == (state in ok):
+                    if prev is None and state not in ok:
+                        self._emit_event(name, "alert", monitor_extra.watch_text(name, kind, unit, state),
+                                         popup=self.chk_alerts.isChecked(), title=_T("Сервіс не працює"))
+                    continue
+                if state in ok:
+                    self._emit_event(name, "online", monitor_extra.watch_text(name, kind, unit, state),
+                                     popup=self.chk_alerts.isChecked(), title=_T("Сервіс відновився"))
+                else:
+                    self._emit_event(name, "alert", monitor_extra.watch_text(name, kind, unit, state),
+                                     popup=self.chk_alerts.isChecked(), title=_T("Сервіс не працює"))
         for key, (active, text, title) in conds.items():
             if active and key not in st["alerts"]:
                 st["alerts"].add(key)
@@ -673,7 +739,7 @@ class GroupStatusPanel(QWidget):
         m = r.get("mem")
         self._cell(row, 7, "—" if m is None else f"{m}%",
                    None if m is None else ("#f87171" if m >= 90 else "#facc15" if m >= 80 else None))
-        self._cell(row, 8, fmt_uptime(r["uptime"]) if r.get("uptime") else "—")
+        self._cell(row, 8, fmt_uptime(r["uptime"]) if r.get("uptime") is not None else "—")
         f = r.get("failed")
         self._cell(row, 9, "—" if f is None else str(f), "#fb923c" if f else None)
         ptxt, pcol2 = power_status.short(r.get("throttled"))

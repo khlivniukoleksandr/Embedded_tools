@@ -2435,6 +2435,9 @@ class SshWorkspace(QMainWindow):
         self.metrics.collect_now.connect(lambda: self.dashboard.refresh())
         self.metrics.enable_monitoring.connect(lambda: self.dashboard.chk_monitor.setChecked(True))
         self.tabs.addTab(self.metrics, _T("📈 Метрики"))
+        from .report_scheduler import ReportScheduler
+        self.report_scheduler = ReportScheduler(self.store, SESSIONS_FILE, self)
+        self.report_scheduler.message.connect(self.notifier.show_message)
         self.tabs.currentChanged.connect(self._on_top_tab)
 
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
@@ -2748,6 +2751,7 @@ class SshWorkspace(QMainWindow):
             self.metrics.shutdown()
         except Exception:
             pass
+        self.report_scheduler.stop()
         self.store.close()
 
     def closeEvent(self, event):

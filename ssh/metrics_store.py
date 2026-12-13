@@ -11,7 +11,12 @@ import sqlite3
 import threading
 import time
 
-COLS = ("ping", "temp", "load", "mem", "disk", "throttled", "failed", "clock", "volts")
+COLS = ("ping", "temp", "load", "mem", "disk", "throttled", "failed", "clock", "volts",
+        "uptime", "net_rx", "net_tx", "disk_r", "disk_w", "jerr", "custom")
+# колонки, додані в 1.4 (старі бази доповнюються ALTER TABLE): аптайм, мережа й диск (байт/с), помилки журналу за
+# інтервал, власні метрики профілю (JSON {"назва": число})
+_NEW_COLS = {"uptime": "REAL", "net_rx": "REAL", "net_tx": "REAL", "disk_r": "REAL", "disk_w": "REAL",
+             "jerr": "INTEGER", "custom": "TEXT"}
 _FULL = ("temp", "mem", "load")          # «повний» вимір (не лише пінг присутності)
 
 
@@ -29,6 +34,10 @@ class MetricsStore:
             "CREATE TABLE IF NOT EXISTS samples (ts REAL NOT NULL, device TEXT NOT NULL, online INTEGER NOT NULL,"
             " ping REAL, temp REAL, load REAL, mem REAL, disk REAL, throttled INTEGER, failed INTEGER,"
             " clock REAL, volts REAL)")
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(samples)")}
+        for col, typ in _NEW_COLS.items():
+            if col not in have:
+                self.db.execute(f"ALTER TABLE samples ADD COLUMN {col} {typ}")
         self.db.execute("CREATE INDEX IF NOT EXISTS idx_samples ON samples(device, ts)")
         self.db.execute("CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts)")      # purge, «уся історія»
         self.db.execute(

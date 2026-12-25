@@ -4,14 +4,15 @@ SSH-середовище створюється одразу при запуск
 працюють незалежно від того, який розділ відкрито."""
 from core.i18n import _T, _TF
 import sys
-from PyQt6.QtCore import QSize, Qt, QTimer
-from PyQt6.QtGui import QColor, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
-                             QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QRectF, QSize, Qt, QTimer
+from PyQt6.QtGui import QColor, QKeySequence, QPainter, QShortcut
+from PyQt6.QtWidgets import (QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+                             QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from core.app_settings import settings
 from core.icons import SECTIONS
-from core.ui import kind_color
+from core.theme import FONT_PX, RADIUS, color, tok
+from core.ui import ThemeToggle, theme_changed
 from core.notifier import Notifier
 from core.styles import apply_theme
 from serial_tools.ports import FAMILY_ICON, PortWatcher
@@ -19,31 +20,62 @@ from .home import HomePage
 
 NAV = [(k, ic, t) for _g, items in SECTIONS for k, ic, t, _d, _c in items]
 APP_TITLE = "Embedded Dev Toolkit"
+RAIL_EXPANDED_W = 248
+RAIL_COLLAPSED_W = 64
 
 
 class NavButton(QPushButton):
-    """Пункт навігації: Fluent-іконка + назва; у згорнутому стані — лише іконка з підказкою."""
+    """Пункт навігації: Fluent-іконка + назва; у згорнутому стані — лише іконка з підказкою.
+    Активний пункт позначено акцентною «пігулкою» ліворуч; shortcut_hint — сіра підказка праворуч (напр. Ctrl+K)."""
 
     def __init__(self, key, text, fluent_icon=None):
         super().__init__()
         self.key = key
         self.label = text
         self.fluent_icon = fluent_icon
+        self.hint = ""                   # підказка в розгорнутому стані (у згорнутому — назва)
+        self.shortcut_hint = ""
+        self._collapsed = False
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumHeight(36)
+        self.setMinimumHeight(38)
         self.setIconSize(QSize(18, 18))
+        self.toggled.connect(self.refresh_icon)
         self.refresh_icon()
         self.set_collapsed(False)
 
-    def refresh_icon(self):
+    def refresh_icon(self, *_):
         if self.fluent_icon is not None:
-            col = "#e5e5e5" if settings.get("theme") != "light" else "#1f2937"
+            col = color("accent_text") if self.isChecked() else color("text_secondary")
             self.setIcon(self.fluent_icon.icon(color=QColor(col)))
 
     def set_collapsed(self, c):
+        self._collapsed = c
         self.setText("" if c else "  " + self.label.replace("&", "&&"))   # & — інакше Qt робить мнемоніку
-        self.setToolTip(self.label if c else "")
+        self.setToolTip(self.label if c else self.hint)
+        self.setProperty("collapsed", bool(c))
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not (self.isChecked() or (self.shortcut_hint and not self._collapsed)):
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.isChecked():
+            pill_h = 16
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(color("accent")))
+            p.drawRoundedRect(QRectF(0, (self.height() - pill_h) / 2, 3, pill_h), 1.5, 1.5)
+        if self.shortcut_hint and not self._collapsed:
+            p.setPen(QColor(color("text_secondary")))
+            f = self.font()
+            f.setPixelSize(FONT_PX["caption"] - 1)
+            p.setFont(f)
+            p.drawText(self.rect().adjusted(0, 0, -12, 0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       self.shortcut_hint)
+        p.end()
 
 
 class ShellWindow(QMainWindow):
@@ -61,11 +93,48 @@ class ShellWindow(QMainWindow):
         self.rail = QFrame()
         self.rail.setObjectName("rail")
         rl = QVBoxLayout(self.rail)
-        rl.setContentsMargins(8, 12, 8, 10)
+        rl.setContentsMargins(10, 14, 10, 12)
         rl.setSpacing(2)
+        from qfluentwidgets import FluentIcon as FIF
+        # ---- шапка: логотип, назва, (дзвіночок), згортання ----
+        self.rail_head = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.rail_head.setContentsMargins(4, 0, 0, 0)
+        self.rail_head.setSpacing(10)
+        self.logo = QLabel()
+        self.logo.setObjectName("logo")
+        self.logo.setFixedSize(30, 30)
+        from core.notifier import make_icon
+        self.logo.setPixmap(make_icon().pixmap(QSize(30, 30)))
+        self.rail_head.addWidget(self.logo, 0, Qt.AlignmentFlag.AlignCenter)
         self.brand = QLabel()
         self.brand.setObjectName("brand")
-        rl.addWidget(self.brand)
+        self.rail_head.addWidget(self.brand, 1)
+        # Місце для центру сповіщень (етап 3): кнопка-дзвіночок з лічильником непрочитаних. Поки прихована —
+        # центр сповіщень покаже її й підключить clicked та лічильник.
+        self.btn_bell = NavButton("notifications", _T("Сповіщення"), FIF.RINGER)
+        self.btn_bell.setCheckable(False)
+        self.btn_bell.setObjectName("railicon")
+        self.btn_bell.setFixedSize(32, 32)
+        self.btn_bell.set_collapsed(True)
+        self.btn_bell.hide()
+        self.rail_head.addWidget(self.btn_bell, 0, Qt.AlignmentFlag.AlignCenter)
+        self.btn_collapse = NavButton("collapse", _T("Згорнути панель"), FIF.MENU)
+        self.btn_collapse.setCheckable(False)
+        self.btn_collapse.setObjectName("railicon")
+        self.btn_collapse.setFixedSize(32, 32)
+        self.btn_collapse.set_collapsed(True)
+        self.btn_collapse.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
+        self.rail_head.addWidget(self.btn_collapse, 0, Qt.AlignmentFlag.AlignCenter)
+        rl.addLayout(self.rail_head)
+        rl.addSpacing(12)
+        self.btn_search = NavButton("search", _T("Пошук"), FIF.SEARCH)
+        self.btn_search.setCheckable(False)
+        self.btn_search.setObjectName("railsearch")
+        self.btn_search.shortcut_hint = "Ctrl+K"
+        self.btn_search.hint = _T("Пошук по всій програмі: розділ, дія, профіль SSH, порт, контейнер, стаття…")
+        self.btn_search.clicked.connect(lambda: self.open_palette())
+        rl.addWidget(self.btn_search)
+        rl.addSpacing(6)
         nav_box = QWidget()
         nav_box.setObjectName("navbox")
         nl = QVBoxLayout(nav_box)
@@ -94,12 +163,19 @@ class ShellWindow(QMainWindow):
         nav_scroll.setFrameShape(QFrame.Shape.NoFrame)
         nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         nav_scroll.setWidget(nav_box)
+        self.nav_scroll = nav_scroll
         rl.addWidget(nav_scroll, 1)
+        self.rail_divider = QFrame()
+        self.rail_divider.setObjectName("raildivider")
+        self.rail_divider.setFixedHeight(1)
+        rl.addSpacing(6)
+        rl.addWidget(self.rail_divider)
+        rl.addSpacing(8)
         self.status_box = QFrame()
         self.status_box.setObjectName("railstatus")
         sl = QVBoxLayout(self.status_box)
-        sl.setContentsMargins(10, 8, 10, 8)
-        sl.setSpacing(3)
+        sl.setContentsMargins(12, 9, 12, 9)
+        sl.setSpacing(4)
         self.lbl_ssh = QLabel("")
         self.lbl_serial = QLabel("")
         self.lbl_usb = QLabel("")
@@ -108,21 +184,19 @@ class ShellWindow(QMainWindow):
             l.setObjectName("railstat")
             sl.addWidget(l)
         rl.addWidget(self.status_box)
-        rl.addSpacing(4)
-        from qfluentwidgets import FluentIcon as FIF
+        rl.addSpacing(6)
         self.btn_sessions = NavButton("sessions", _T("Робочі сесії"), FIF.HISTORY)
         self.btn_sessions.setCheckable(False)
-        self.btn_sessions.setToolTip(_T("Зберегти або відновити стан роботи: розділ, Serial-порт, ROS 2, SSH-профілі"))
+        self.btn_sessions.hint = _T("Зберегти або відновити стан роботи: розділ, Serial-порт, ROS 2, SSH-профілі")
         self.btn_sessions.clicked.connect(self.open_sessions_menu)
         rl.addWidget(self.btn_sessions)
         self.btn_settings = NavButton("settings", _T("Налаштування"), FIF.SETTING)
         self.btn_settings.setCheckable(False)
         self.btn_settings.clicked.connect(self.open_settings)
         rl.addWidget(self.btn_settings)
-        self.btn_collapse = NavButton("collapse", _T("Згорнути панель"), FIF.LEFT_ARROW)
-        self.btn_collapse.setCheckable(False)
-        self.btn_collapse.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
-        rl.addWidget(self.btn_collapse)
+        rl.addSpacing(8)
+        self.theme_toggle = ThemeToggle()
+        rl.addWidget(self.theme_toggle)
         h.addWidget(self.rail)
 
         self.stack = QStackedWidget()
@@ -155,6 +229,7 @@ class ShellWindow(QMainWindow):
         self.home.open_serial.connect(self.open_serial)
         self.home.open_esp.connect(self.open_esp)
         self.home.open_stm32.connect(self.open_stm32)
+        self.home.open_palette.connect(self.open_palette)
 
         self.watcher.added.connect(self._usb_added)
         self.watcher.removed.connect(self._usb_removed)
@@ -432,19 +507,30 @@ class ShellWindow(QMainWindow):
         self.ssh.show_dashboard()
 
     def set_collapsed(self, c):
-        from qfluentwidgets import FluentIcon as FIF
         self._collapsed = c
         settings.put(nav_collapsed=c)
-        self.rail.setFixedWidth(60 if c else 224)
-        for b in list(self.nav.values()) + [self.btn_settings, self.btn_collapse]:
+        self.rail.setFixedWidth(RAIL_COLLAPSED_W if c else RAIL_EXPANDED_W)
+        for b in list(self.nav.values()) + [self.btn_search, self.btn_sessions, self.btn_settings]:
             b.set_collapsed(c)
-        self.btn_collapse.fluent_icon = FIF.RIGHT_ARROW if c else FIF.LEFT_ARROW
-        self.btn_collapse.refresh_icon()
-        self.brand.setText("<b>EDT</b>" if c else "<span style='font-size:15px; font-weight:700'>Dev Toolkit</span>"
-                           "<br><span style='color:gray; font-size:11px'>embedded workbench</span>")
+        self.btn_collapse.label = _T("Розгорнути панель") if c else _T("Згорнути панель")
+        self.btn_collapse.set_collapsed(True)
+        # згорнуто: логотип і кнопка меню одна під одною
+        self.rail_head.setDirection(QBoxLayout.Direction.TopToBottom if c else QBoxLayout.Direction.LeftToRight)
+        self.rail_head.setContentsMargins(0 if c else 4, 0, 0, 0)
+        self.brand.setVisible(not c)
+        self._update_brand()
         for gl in self.group_labels:
             gl.setVisible(not c)
         self.status_box.setVisible(not c)
+        self.theme_toggle.set_compact(c)
+        # у вузькій панелі смуга прокрутки з'їдала б половину іконок — прокрутка лишається коліщатком
+        self.nav_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff if c
+                                                   else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+    def _update_brand(self):
+        self.brand.setText(f"<div style='font-size:{FONT_PX['body_strong'] + 1}px; font-weight:700'>Dev Toolkit</div>"
+                           f"<div style='color:{color('text_secondary')}; font-size:{FONT_PX['caption'] - 1}px'>"
+                           "embedded workbench</div>")
 
     # ------------------------------ статус ------------------------------
     def _status(self):
@@ -473,7 +559,7 @@ class ShellWindow(QMainWindow):
         ssh = st.get("ssh")
         if ssh:
             mon = _T("моніторинг увімк.") if ssh.get("monitor") else _T("моніторинг вимк.")
-            ok, bad = kind_color("ok"), kind_color("err")
+            ok, bad = color("success"), color("danger")
             self.lbl_ssh.setText(f"SSH  <span style='color:{ok}'>●</span> {ssh['online']}  "
                                  f"<span style='color:{bad}'>●</span> {ssh['offline']}  · {mon}")
         else:
@@ -498,30 +584,36 @@ class ShellWindow(QMainWindow):
         self._update_rail()
 
     def _restyle(self):
-        acc = settings.get("accent")
-        dark = settings.get("theme") != "light"
-        bg = "#141414" if dark else "#eef1f5"
-        fg = "#e5e5e5" if dark else "#1f2937"
-        sub = "#8b8b8b" if dark else "#6b7280"
-        hover = "rgba(255,255,255,0.06)" if dark else "rgba(0,0,0,0.05)"
-        checked = "rgba(255,255,255,0.09)" if dark else "#ffffff"
-        card = "rgba(255,255,255,0.04)" if dark else "rgba(255,255,255,0.7)"
+        if not theme_changed(self):          # settings.changed приходить і при зміні інших ключів
+            return
+        t = tok()
+        r = RADIUS["md"] + 1
         self.rail.setStyleSheet(
-            f"QFrame#rail {{ background: {bg}; border-right: 1px solid rgba(128,128,128,0.18); }}"
+            f"QFrame#rail {{ background: {t['bg_rail']}; border-right: 1px solid {t['border']}; }}"
             f"QFrame#rail QScrollArea, QWidget#navbox {{ background: transparent; }}"
-            f"QLabel#brand {{ color: {fg}; padding: 4px 10px 12px 10px; }}"
-            f"QLabel#navgroup {{ color: {sub}; font-size: 10px; font-weight: 700; letter-spacing: 1px;"
-            f" padding: 12px 12px 4px 12px; }}"
-            f"QFrame#rail QPushButton {{ text-align: left; padding: 7px 10px; border: none; border-radius: 7px;"
-            f" color: {fg}; background: transparent; font-size: 13px; }}"
-            f"QFrame#rail QPushButton:hover {{ background: {hover}; }}"
-            f"QFrame#rail QPushButton:checked {{ background: {checked}; border-left: 3px solid {acc};"
-            f" padding-left: 7px; font-weight: 600; }}"
-            f"QFrame#railstatus {{ background: {card}; border: 1px solid rgba(128,128,128,0.16);"
-            f" border-radius: 9px; }}"
-            f"QLabel#railstat {{ color: {sub}; font-size: 11px; background: transparent; }}")
-        for b in list(self.nav.values()) + [self.btn_settings, self.btn_collapse]:
+            f"QLabel#brand {{ color: {t['text']}; background: transparent; }}"
+            f"QLabel#navgroup {{ color: {t['text_secondary']}; font-size: {FONT_PX['caption'] - 2}px; font-weight: 700;"
+            f" letter-spacing: 1px; padding: 14px 12px 4px 12px; background: transparent; }}"
+            f"QFrame#rail QPushButton {{ text-align: left; padding: 8px 12px; border: none; border-radius: {r}px;"
+            f" color: {t['text']}; background: transparent; font-size: {FONT_PX['body']}px; }}"
+            f"QFrame#rail QPushButton[collapsed=\"true\"] {{ padding: 8px 0; text-align: center; }}"
+            f"QFrame#rail QPushButton:hover {{ background: {t['hover']}; }}"
+            f"QFrame#rail QPushButton:pressed {{ background: {t['pressed']}; }}"
+            f"QFrame#rail QPushButton:checked {{ background: {t['selected']}; font-weight: 600; }}"
+            f"QFrame#rail QPushButton:focus {{ outline: none; }}"
+            f"QFrame#rail QPushButton#railicon {{ padding: 0; text-align: center; }}"
+            f"QFrame#rail QPushButton#railsearch {{ background: {t['surface']}; border: 1px solid {t['border']};"
+            f" color: {t['text_secondary']}; }}"
+            f"QFrame#rail QPushButton#railsearch:hover {{ border-color: {t['border_strong']}; }}"
+            f"QFrame#raildivider {{ background: {t['border']}; border: none; }}"
+            f"QFrame#railstatus {{ background: {t['hover']}; border: none; border-radius: {RADIUS['lg']}px; }}"
+            f"QLabel#railstat {{ color: {t['text_secondary']}; font-size: {FONT_PX['caption'] - 1}px;"
+            f" background: transparent; }}")
+        for b in list(self.nav.values()) + [self.btn_search, self.btn_sessions, self.btn_settings, self.btn_collapse,
+                                            self.btn_bell]:
             b.refresh_icon()
+        self._update_brand()
+        self._update_rail()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)

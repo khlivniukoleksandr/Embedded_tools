@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBox
                              QPushButton, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from .app_settings import settings
+from .theme import is_dark
 
 try:                                    # QtDBus є лише в Linux-збірках PyQt6
     from PyQt6.QtDBus import QDBusMessage as _QDBusMessage
@@ -87,7 +88,7 @@ class Toast(QFrame):
         self.ms = ms
         self._left = ms
         self.setObjectName("toast")
-        light = settings.get("theme") == "light"
+        light = not is_dark()
         bg, fg, sub, border = (("#ffffff", "#1f2328", "#59636e", "rgba(0,0,0,0.12)") if light else
                                ("#2a2d33", "#f2f2f2", "#a0a7b2", "rgba(255,255,255,0.10)"))
         self.setStyleSheet(

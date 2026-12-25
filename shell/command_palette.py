@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QTabWidget
 
 from core.app_settings import settings
 from core.icons import BY_KEY, EMOJI_TO_KEY
+from core.ui import is_dark
 from ssh.quick_switcher import Entry
 
 KEY_EMOJI = {v: k for k, v in EMOJI_TO_KEY.items()}
@@ -106,7 +107,7 @@ def build_entries(win):
             open(p, "a").close()
         QDesktopServices.openUrl(QUrl.fromLocalFile(p))
 
-    dark = settings.get("theme") != "light"
+    dark = is_dark()
     entries += [
         Entry(_T("Налаштування"), "", _T("налаштування параметри мова тема settings preferences"), win.open_settings,
               icon="⚙️"),

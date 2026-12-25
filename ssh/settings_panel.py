@@ -74,9 +74,10 @@ class SettingsPanel(QWidget):
 
         g.addWidget(BodyLabel(_T("Тема")), 1, 0)
         self.theme_combo = ComboBox()
-        self.theme_combo.addItems([_T("Темна"), _T("Світла")])
+        for text, value in ((_T("Як у системі"), "system"), (_T("Світла"), "light"), (_T("Темна"), "dark")):
+            self.theme_combo.addItem(text, userData=value)
         self.theme_combo.currentIndexChanged.connect(
-            lambda i: settings.update(theme="dark" if i == 0 else "light"))
+            lambda i: settings.update(theme=self.theme_combo.itemData(i)) if i >= 0 else None)
         g.addWidget(self.theme_combo, 1, 1)
 
         g.addWidget(BodyLabel(_T("Акцентний колір")), 2, 0)
@@ -373,7 +374,8 @@ class SettingsPanel(QWidget):
 
     def refresh(self):
         s = settings
-        for w, v in ((self.theme_combo, 0 if s.get("theme") != "light" else 1),):
+        theme_index = self.theme_combo.findData(s.get("theme"))
+        for w, v in ((self.theme_combo, max(theme_index, 0)),):
             w.blockSignals(True)
             w.setCurrentIndex(v)
             w.blockSignals(False)

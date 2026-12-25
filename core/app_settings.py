@@ -23,7 +23,7 @@ CONSOLE_PRESETS = {
 ACCENT_PRESETS = ["#0078d4", "#38bdf8", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#ec4899"]
 
 DEFAULTS = {
-    "theme": "dark",                 # dark | light
+    "theme": "system",               # system (як в ОС) | dark | light
     "accent": "#0078d4",
     "console_preset": "Ubuntu",
     "console_bg": "#300a24",

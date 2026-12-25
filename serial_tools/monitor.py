@@ -18,7 +18,7 @@ from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, Prim
 
 from core.app_settings import settings
 from core.ui import (Card, Chip, PageHeader, copy_text, escape_text_to_bytes, field, human_size, kind_color,
-                     mono_font, parse_hex_bytes)
+                     is_dark, mono_font, parse_hex_bytes)
 from core.widgets import HistoryLineEdit
 from . import crc as crcmod
 from .crash import format_frame
@@ -1849,7 +1849,7 @@ class SerialMonitorPage(QWidget):
         return out
 
     def _render_settings(self):
-        return (settings.get("theme"), settings.get("accent"), settings.get("serial_max_lines"))
+        return (is_dark(), settings.get("accent"), settings.get("serial_max_lines"))
 
     def _on_settings_changed(self):
         key = self._render_settings()

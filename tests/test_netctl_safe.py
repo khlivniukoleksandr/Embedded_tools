@@ -81,6 +81,9 @@ def test_risk_local_unknown_reboot():
 
 
 def _syntax_ok(script):
+    # Скрипти виконуються лише на Linux-платах; на Windows Git-bash псує лапки довгого argv — перевірка там хибна.
+    if sys.platform == "win32":
+        return
     for shell in ("sh", "dash", "busybox"):
         exe = shutil.which(shell)
         if exe:

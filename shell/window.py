@@ -4,6 +4,7 @@ SSH-середовище створюється одразу при запуск
 працюють незалежно від того, який розділ відкрито."""
 from core.i18n import _T, _TF
 import sys
+from functools import partial
 from PyQt6.QtCore import QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QKeySequence, QPainter, QShortcut
 from PyQt6.QtWidgets import (QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
@@ -35,6 +36,7 @@ class NavButton(QPushButton):
         self.fluent_icon = fluent_icon
         self.hint = ""                   # підказка в розгорнутому стані (у згорнутому — назва)
         self.shortcut_hint = ""
+        self.badge_count = 0             # лічильник у кутку іконки (дзвіночок: непрочитані сповіщення)
         self._collapsed = False
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -59,7 +61,7 @@ class NavButton(QPushButton):
 
     def paintEvent(self, e):
         super().paintEvent(e)
-        if not (self.isChecked() or (self.shortcut_hint and not self._collapsed)):
+        if not (self.isChecked() or self.badge_count or (self.shortcut_hint and not self._collapsed)):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -75,7 +77,23 @@ class NavButton(QPushButton):
             p.setFont(f)
             p.drawText(self.rect().adjusted(0, 0, -12, 0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                        self.shortcut_hint)
+        if self.badge_count:
+            self._paint_badge(p)
         p.end()
+
+    def _paint_badge(self, p):
+        text = str(self.badge_count) if self.badge_count < 100 else "99+"
+        f = self.font()
+        f.setPixelSize(FONT_PX["caption"] - 2)
+        f.setBold(True)
+        p.setFont(f)
+        w = max(16, p.fontMetrics().horizontalAdvance(text) + 8)
+        rect = QRectF(self.width() - w, 0, w, 16)
+        p.setPen(QColor(color("bg_rail")))           # обвідка кольору панелі — бейдж «відрізаний» від іконки
+        p.setBrush(QColor(color("accent")))
+        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 7.5, 7.5)
+        p.setPen(QColor(color("on_accent")))
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
 
 class ShellWindow(QMainWindow):
@@ -83,7 +101,8 @@ class ShellWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(APP_TITLE)
         self.watcher = PortWatcher.instance()
-        self.notifier = Notifier(self)
+        from core.app_paths import data_file
+        self.notifier = Notifier(self, history_path=data_file("notifications.json"))
         self.notifier.open_requested.connect(self._from_tray)
 
         central = QWidget()
@@ -99,24 +118,24 @@ class ShellWindow(QMainWindow):
         # ---- шапка: логотип, назва, (дзвіночок), згортання ----
         self.rail_head = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.rail_head.setContentsMargins(4, 0, 0, 0)
-        self.rail_head.setSpacing(10)
+        self.rail_head.setSpacing(2)            # дзвіночок і ☰ — щільно, щоб назві лишалось місце
         self.logo = QLabel()
         self.logo.setObjectName("logo")
         self.logo.setFixedSize(30, 30)
         from core.notifier import make_icon
         self.logo.setPixmap(make_icon().pixmap(QSize(30, 30)))
         self.rail_head.addWidget(self.logo, 0, Qt.AlignmentFlag.AlignCenter)
+        self.rail_head.addSpacing(8)
         self.brand = QLabel()
         self.brand.setObjectName("brand")
         self.rail_head.addWidget(self.brand, 1)
-        # Місце для центру сповіщень (етап 3): кнопка-дзвіночок з лічильником непрочитаних. Поки прихована —
-        # центр сповіщень покаже її й підключить clicked та лічильник.
-        self.btn_bell = NavButton("notifications", _T("Сповіщення"), FIF.RINGER)
+        # дзвіночок центру сповіщень з лічильником непрочитаних (видно й у згорнутій панелі)
+        self.btn_bell = NavButton("notifications", _T("Сповіщення (Ctrl+Shift+N)"), FIF.RINGER)
         self.btn_bell.setCheckable(False)
         self.btn_bell.setObjectName("railicon")
         self.btn_bell.setFixedSize(32, 32)
         self.btn_bell.set_collapsed(True)
-        self.btn_bell.hide()
+        self.btn_bell.clicked.connect(self.toggle_notifications)
         self.rail_head.addWidget(self.btn_bell, 0, Qt.AlignmentFlag.AlignCenter)
         self.btn_collapse = NavButton("collapse", _T("Згорнути панель"), FIF.MENU)
         self.btn_collapse.setCheckable(False)
@@ -191,8 +210,7 @@ class ShellWindow(QMainWindow):
         self.btn_sessions.clicked.connect(self.open_sessions_menu)
         rl.addWidget(self.btn_sessions)
         self.btn_settings = NavButton("settings", _T("Налаштування"), FIF.SETTING)
-        self.btn_settings.setCheckable(False)
-        self.btn_settings.clicked.connect(self.open_settings)
+        self.btn_settings.clicked.connect(lambda: self.open_settings())
         rl.addWidget(self.btn_settings)
         rl.addSpacing(8)
         self.theme_toggle = ThemeToggle()
@@ -210,6 +228,14 @@ class ShellWindow(QMainWindow):
         hints.hub().suggest.connect(self._reference_hint)
         for seq in ("Ctrl+K", "Ctrl+Shift+K"):
             QShortcut(QKeySequence(seq), self, activated=self.open_palette)
+        QShortcut(QKeySequence("Ctrl+Shift+N"), self, activated=self.toggle_notifications)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=lambda: self.open_settings())
+        from shell.notification_center import NotificationCenter
+        self.notification_center = NotificationCenter(self, self.notifier)
+        self.notification_center.open_source.connect(self.go)
+        self.notification_center.open_settings.connect(lambda: self.open_settings("notifications"))
+        self.notifier.history_changed.connect(self._update_bell)
+        self._update_bell()
         self.home = HomePage(self._status)
         self.pages = LazyPages(self, {"home": self.home})
         self._holders = {}
@@ -297,7 +323,7 @@ class ShellWindow(QMainWindow):
         page = self.ssh._current_page()
         if page is None or not page.terminal_ready():
             self.notifier.show_message(_T("Довідник"), _T("Немає відкритої SSH-сесії: спочатку підключіться в розділі SSH. "
-                                                         "Команду скопійовано в буфер."), "warn")
+                                                         "Команду скопійовано в буфер."), "warn", source="ssh")
             from core.ui import copy_text
             copy_text(cmd)
             return
@@ -311,8 +337,9 @@ class ShellWindow(QMainWindow):
         self.stack.setCurrentWidget(self._holders[key])
         for k, b in self.nav.items():
             b.setChecked(k == key)
+        self.btn_settings.setChecked(key == "settings")
         settings.put(last_page=key)
-        title = next((t for k, _, t in NAV if k == key), "")
+        title = next((t for k, _, t in NAV if k == key), _T("Налаштування") if key == "settings" else "")
         self.setWindowTitle(f"{title} — {APP_TITLE}" if key != "home" else APP_TITLE)
 
     def open_serial(self, device, baud=None):
@@ -384,7 +411,8 @@ class ShellWindow(QMainWindow):
         self._upd = UpdateChecker(self)
         self._upd.found.connect(lambda *a, m=manual: self._on_update(*a, manual=m))
         if manual:
-            self._upd.checked.connect(lambda msg: self.notifier.show_message(_T("Оновлення"), msg, "info"))
+            self._upd.checked.connect(lambda msg: self.notifier.show_message(_T("Оновлення"), msg, "info",
+                                                                             source="settings"))
         self._upd.start()
 
     def _reference_hint(self, url, title, why):
@@ -497,8 +525,24 @@ class ShellWindow(QMainWindow):
         b = self.btn_sessions
         self.sessions_menu.exec(b.mapToGlobal(QPoint(b.width(), 0)))
 
-    def open_settings(self):
-        self.ssh.show_settings()
+    def open_settings(self, category=None):
+        """Відкрити сторінку «Налаштування»; category — ключ категорії (shell.settings_page.CATEGORY_KEYS)."""
+        self.go("settings")
+        if category:
+            self.settings_page.show_category(category)
+
+    def open_notifications(self):
+        self.notification_center.open_panel()
+
+    def toggle_notifications(self):
+        self.notification_center.toggle()
+
+    def _update_bell(self):
+        n = self.notifier.unread_count()
+        self.btn_bell.badge_count = n
+        self.btn_bell.label = _TF("Сповіщення: {0} нових (Ctrl+Shift+N)", n) if n else _T("Сповіщення (Ctrl+Shift+N)")
+        self.btn_bell.setToolTip(self.btn_bell.label)
+        self.btn_bell.update()
 
     def _from_tray(self):
         self.showNormal()
@@ -523,6 +567,8 @@ class ShellWindow(QMainWindow):
             gl.setVisible(not c)
         self.status_box.setVisible(not c)
         self.theme_toggle.set_compact(c)
+        if getattr(self, "notification_center", None) is not None and self.notification_center.is_open():
+            self.notification_center.reposition()
         # у вузькій панелі смуга прокрутки з'їдала б половину іконок — прокрутка лишається коліщатком
         self.nav_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff if c
                                                    else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -574,13 +620,15 @@ class ShellWindow(QMainWindow):
         if settings.get("notify_usb"):
             where = p.device if not p.device.startswith("usb:") else "USB"
             self.notifier.show_message(_TF('{0} Підключено пристрій', FAMILY_ICON.get(p.family, '🔌')),
-                                       f"{p.chip or p.product or p.description or 'Serial'} — {where}", "info")
+                                       f"{p.chip or p.product or p.description or 'Serial'} — {where}", "info",
+                                       source="usb")
         self._update_rail()
 
     def _usb_removed(self, p):
         if settings.get("notify_usb"):
             where = p.device if not p.device.startswith("usb:") else "USB"
-            self.notifier.show_message(_T("Пристрій відключено"), f"{p.chip or p.description or 'Serial'} — {where}", "alert")
+            self.notifier.show_message(_T("Пристрій відключено"), f"{p.chip or p.description or 'Serial'} — {where}", "alert",
+                                       source="usb")
         self._update_rail()
 
     def _restyle(self):
@@ -621,6 +669,9 @@ class ShellWindow(QMainWindow):
             self.notifier.reposition()
         except Exception:
             pass
+        center = getattr(self, "notification_center", None)
+        if center is not None and center.is_open():
+            center.reposition()
 
     def closeEvent(self, event):
         built = self.pages.built_keys()
@@ -668,13 +719,18 @@ class ShellWindow(QMainWindow):
 PAGE_ATTR = {"home": "home", "ssh": "ssh", "serial": "serial", "ros2": "ros2", "iot": "iot", "esp32": "esp",
              "stm32": "stm32", "mcu": "mcu", "linux": "linux", "debug": "debug", "buses": "buses", "usb": "usb",
              "cameras": "cameras", "drones": "drones", "build": "build", "boards": "boards", "sim": "sim",
-             "tools": "tools", "reference": "reference"}
+             "tools": "tools", "reference": "reference", "settings": "settings_page"}
 ATTR_PAGE = {v: k for k, v in PAGE_ATTR.items()}
 
 
 def _make_page(win, key):
     """Створити сторінку й під'єднати її сигнали. Викликається один раз — при першому відкритті розділу."""
-    n = win.notifier.show_message
+    n = partial(win.notifier.show_message, source=key)       # клік у центрі сповіщень веде в цей розділ
+    if key == "settings":
+        from shell.settings_page import SettingsPage
+        page = SettingsPage()
+        page.test_notification.connect(win.notifier.test)
+        return page
     if key == "ssh":
         from ssh.workspace import SshWorkspace
         page = SshWorkspace(notifier=win.notifier)

@@ -111,6 +111,8 @@ def build_entries(win):
     entries += [
         Entry(_T("Налаштування"), "", _T("налаштування параметри мова тема settings preferences"), win.open_settings,
               icon="⚙️"),
+        Entry(_T("Центр сповіщень"), "Ctrl+Shift+N", _T("сповіщення історія події notifications center"),
+              win.open_notifications, icon="🔔"),
         Entry(_T("Світла тема") if dark else _T("Темна тема"), _T("перемкнути"), "theme light dark тема",
               lambda: settings.update(theme="light" if dark else "dark"), icon="🌓"),
         Entry(_T("Перевірити оновлення"), "", _T("оновлення версія update upgrade"),
@@ -127,8 +129,16 @@ def build_entries(win):
               lambda: _scan_lan(win), icon="🔎", hidden_until_match=True),
     ]
 
+    # ---- категорії налаштувань («Налаштування › Сповіщення»)
+    from shell.settings_page import categories
+    for key, _icon, title, desc in categories():
+        entries.append(Entry(f"{_T('Налаштування')} › {title}", desc, f"settings налаштування {key} {desc}",
+                             lambda k=key: win.open_settings(k), icon="⚙️", hidden_until_match=True))
+
     # ---- вкладки розділів («Інструменти › Калькулятори»)
     for key in win.pages:
+        if key == "settings":                 # категорії налаштувань — вище
+            continue
         title = BY_KEY.get(key, (None, key))[1]
         for idx, text in _section_tabs(win, key):
             entries.append(Entry(f"{title} › {_clean(text)}", _T("вкладка"), f"{text} {key} tab",

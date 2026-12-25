@@ -191,7 +191,8 @@ class TriggerPanel(QWidget):
         split.addWidget(lw)
         split.setSizes([260, 200])
         lay.addWidget(split, 1)
-        self.rules = [dict(r) for r in (settings.get("serial_triggers") or [])]
+        # new_rule доповнює відсутні поля (зокрема id — старі/ручні конфіги могли бути без нього)
+        self.rules = [new_rule(**r) for r in (settings.get("serial_triggers") or []) if isinstance(r, dict)]
         engine.set_rules(self.rules)
         engine.fired.connect(self._on_fired)
         self._fill()

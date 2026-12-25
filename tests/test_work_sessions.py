@@ -68,9 +68,18 @@ def test_settings_persist_keys_without_defaults():
     бо зберігалися лише ключі з DEFAULTS."""
     from core.app_settings import DEFAULTS, Settings, settings
     assert "ros2_workspace" not in DEFAULTS
-    settings.put(ros2_workspace="~/ws_regress", serial_triggers=[{"name": "t"}])
-    settings.put(ros2_domain=17)
-    fresh = Settings()                                   # як після перезапуску програми
-    assert fresh.get("ros2_workspace") == "~/ws_regress"
-    assert fresh.get("serial_triggers") == [{"name": "t"}] and fresh.get("ros2_domain") == 17
-    assert fresh.get("theme") == settings.get("theme")   # звичайні ключі — як були
+    keys = ("ros2_workspace", "serial_triggers", "ros2_domain")
+    saved = {k: settings.data[k] for k in keys if k in settings.data}
+    try:
+        settings.put(ros2_workspace="~/ws_regress", serial_triggers=[{"name": "t"}])
+        settings.put(ros2_domain=17)
+        fresh = Settings()                                   # як після перезапуску програми
+        assert fresh.get("ros2_workspace") == "~/ws_regress"
+        assert fresh.get("serial_triggers") == [{"name": "t"}] and fresh.get("ros2_domain") == 17
+        assert fresh.get("theme") == settings.get("theme")   # звичайні ключі — як були
+    finally:
+        # не залишати тестові значення наступним тестам (Serial-монітор читає serial_triggers)
+        for k in keys:
+            settings.data.pop(k, None)
+        settings.data.update(saved)
+        settings.save()

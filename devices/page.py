@@ -193,9 +193,13 @@ class UsbPage(QWidget):
         self._timer.setInterval(400)
         self._timer.timeout.connect(self.refresh)
         w = PortWatcher.instance()
-        w.changed.connect(lambda *_: self._timer.start())
-        w.usb_changed.connect(lambda *_: self._timer.start())
+        # метод, а не lambda: PyQt від'єднає його, коли сторінку знищать (PortWatcher — глобальний)
+        w.changed.connect(self._schedule_refresh)
+        w.usb_changed.connect(self._schedule_refresh)
         self.refresh()
+
+    def _schedule_refresh(self, *_):
+        self._timer.start()
 
     # ------------------------------ дані ------------------------------
     def showEvent(self, e):

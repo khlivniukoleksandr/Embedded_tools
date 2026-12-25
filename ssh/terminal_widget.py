@@ -581,6 +581,14 @@ class TerminalView(QWidget):
         if (IS_MAC and cmd and key == K.Key_K) or (not IS_MAC and ctrl and shift and ctrl_letter(e) == "k"):
             self.app_shortcut.emit("switcher")
             return
+        # глобальні комбінації вікна, які термінал інакше «з'їв» би (ShortcutOverride приймається для всіх клавіш):
+        # центр сповіщень (Ctrl+Shift+N / Cmd+Shift+N) і налаштування (Ctrl+, / Cmd+,)
+        if shift and ((IS_MAC and cmd and key == K.Key_N) or (not IS_MAC and ctrl and ctrl_letter(e) == "n")):
+            self.app_shortcut.emit("notifications")
+            return
+        if key == K.Key_Comma and ((IS_MAC and cmd) or (not IS_MAC and ctrl and not shift and not alt)):
+            self.app_shortcut.emit("settings")
+            return
 
         # --- службові комбінації терміналу
         if (cmd and key == K.Key_C) or (not IS_MAC and ctrl and shift and key == K.Key_C) or (ctrl and key == K.Key_Insert):

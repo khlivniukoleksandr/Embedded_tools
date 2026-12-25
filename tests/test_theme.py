@@ -235,7 +235,7 @@ def test_shell_rail_theme_toggle_and_collapse(qapp, restore_theme):
         assert w.nav["ssh"].toolTip() == w.nav["ssh"].label
         w.set_collapsed(False)
         assert w.rail.maximumWidth() == RAIL_EXPANDED_W and "SSH" in w.nav["ssh"].text()
-        assert w.btn_bell.isHidden()  # місце для центру сповіщень (наступний етап)
+        assert not w.btn_bell.isHidden()  # дзвіночок центру сповіщень
     finally:
         w.close()
         w.deleteLater()

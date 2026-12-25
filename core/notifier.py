@@ -5,13 +5,19 @@ Linux: напряму через D-Bus (org.freedesktop.Notifications) — сп�
 Windows / macOS: іконка в треї (QSystemTrayIcon.showMessage).
 
 Сплеск подій (десяток пристроїв зникли/з'явились за секунду) групується в одне сповіщення.
-Налаштування: notify_mode (auto|system|app|off), notify_timeout (с, 0 — не прибирати), notify_transient, notify_group."""
+Налаштування: notify_mode (auto|system|app|off), notify_timeout (с, 0 — не прибирати), notify_transient, notify_group.
+
+Історія сповіщень (для центру сповіщень) — список Notice; якщо Notifier створено з history_path, вона зберігається
+в JSON між запусками (не більше HISTORY_LIMIT записів)."""
 import html
+import json
+import os
 import sys
 import time
+from dataclasses import asdict, dataclass
 
 from core.i18n import _T, _TF
-from PyQt6.QtCore import (QEasingCurve, QObject, QPropertyAnimation, Qt, QTimer, pyqtSignal, pyqtSlot)
+from PyQt6.QtCore import (QEasingCurve, QObject, QPropertyAnimation, Qt, QThread, QTimer, pyqtSignal, pyqtSlot)
 from PyQt6.QtGui import QAction, QColor, QPainter
 from PyQt6.QtWidgets import (QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMenu,
                              QPushButton, QSystemTrayIcon, QVBoxLayout, QWidget)
@@ -28,6 +34,8 @@ APP_NAME = "Embedded Dev Toolkit"
 GROUP_WINDOW_MS = 1200          # події в межах цього вікна об'єднуються
 MAX_TOASTS = 4
 TIMEOUT_OPTS = [3, 5, 8, 15, 30, 0]   # секунди; 0 — поки не закриють
+HISTORY_LIMIT = 500             # скільки подій пам'ятає центр сповіщень
+SAVE_DELAY_MS = 800             # сплеск подій → один запис файлу історії
 
 # вид → (нормалізований вид, іконка, колір, freedesktop-іконка, терміновість 0..2)
 _KINDS = {
@@ -41,6 +49,62 @@ _KINDS = {
 }
 _ALIASES = {"ok": "success", "warn": "warning", "err": "error"}
 KIND_COLOR = {k: v[2] for k, v in _KINDS.items()}       # сумісність зі старим кодом
+
+
+@dataclass
+class Notice:
+    """Одна подія в історії: id — унікальний у межах історії, ts — час (с, epoch), source — ключ розділу
+    оболонки ("ssh", "usb"…), куди веде клік у центрі сповіщень ("" — нікуди), read — чи переглянута."""
+    id: int
+    ts: float
+    title: str
+    text: str
+    kind: str
+    source: str = ""
+    read: bool = False
+
+
+def load_history(path):
+    """Прочитати історію з JSON-файлу → [Notice] (старі спочатку). Немає файлу → []; пошкоджений файл чи записи
+    пропускаються з попередженням у stderr."""
+    if not path or not os.path.exists(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.stderr.write(f"notifications history unreadable ({path}): {e}\n")
+        return []
+    out = []
+    for item in raw if isinstance(raw, list) else []:
+        notice = _notice_from_json(item)
+        if notice is None:
+            sys.stderr.write(f"notifications history: bad entry skipped: {item!r:.120}\n")
+        else:
+            out.append(notice)
+    return out[-HISTORY_LIMIT:]
+
+
+def _notice_from_json(item):
+    """Запис JSON → Notice або None, якщо id/ts мають не той тип (bool теж відкидаємо — це не число)."""
+    if not isinstance(item, dict):
+        return None
+    nid, ts = item.get("id"), item.get("ts")
+    if not isinstance(nid, int) or isinstance(nid, bool) or not isinstance(ts, (int, float)) or isinstance(ts, bool):
+        return None
+    return Notice(nid, float(ts), str(item.get("title", "")), str(item.get("text", "")),
+                  str(item.get("kind", "info")), str(item.get("source") or ""), bool(item.get("read", False)))
+
+
+def save_history(path, items):
+    """Записати історію в JSON атомарно (через тимчасовий файл). OSError — у stderr, без винятку."""
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump([asdict(n) for n in items[-HISTORY_LIMIT:]], f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError as e:
+        sys.stderr.write(f"notifications history not saved ({path}): {e}\n")
 
 
 def kind_info(kind):
@@ -333,11 +397,19 @@ class _DBusNotifications(QObject):
 class Notifier(QObject):
     shown = pyqtSignal(str, str, str)
     open_requested = pyqtSignal()
+    history_changed = pyqtSignal()          # додано / прочитано / прибрано подію
+    _post = pyqtSignal(str, str, str, str)  # show_message з фонового потоку → потік GUI
 
-    def __init__(self, window):
+    def __init__(self, window, history_path=None):
+        """history_path — JSON-файл для збереження історії між запусками; None — лише в пам'яті."""
         super().__init__(window)
         self.window = window
-        self.history = []
+        self.history_path = history_path
+        self.history = load_history(history_path)
+        self._next_id = max((n.id for n in self.history), default=0) + 1
+        self._save_timer = QTimer(self, singleShot=True, interval=SAVE_DELAY_MS)
+        self._save_timer.timeout.connect(self.flush_history)
+        self._post.connect(self._show_in_gui, Qt.ConnectionType.QueuedConnection)
         self.toasts = ToastHost(window)
         self.tray = None
         self.dbus = None
@@ -382,9 +454,21 @@ class Notifier(QObject):
         return self.dbus is not None or (self.tray is not None and QSystemTrayIcon.supportsMessages())
 
     # ------------------------------------------------------------ public
-    def show_message(self, title, text, kind="info"):
-        self.history.append((time.time(), title, text, kind))
-        del self.history[:-300]
+    def show_message(self, title, text, kind="info", *, source=""):
+        """Показати сповіщення й додати його в історію. source — ключ розділу, з якого прийшла подія.
+
+        Можна викликати з будь-якого потоку: з фонового виклик передається в потік GUI через чергу подій
+        (тоді історія оновиться трохи пізніше, після обробки подій)."""
+        if QThread.currentThread() is not self.thread():
+            self._post.emit(str(title), str(text), str(kind), source or "")
+            return
+        self._show_in_gui(title, text, kind, source)
+
+    def _show_in_gui(self, title, text, kind, source=""):
+        self.history.append(Notice(self._next_id, time.time(), str(title), str(text), str(kind), source or ""))
+        self._next_id += 1
+        del self.history[:-HISTORY_LIMIT]
+        self._history_touched()
         self.shown.emit(title, text, kind)
         if settings.get("notify_mode") == "off":
             return
@@ -399,6 +483,40 @@ class Notifier(QObject):
         self._deliver(_T("Тестове сповіщення"),
                       _TF("Так виглядатимуть сповіщення. Зникне через {0} с.", timeout_ms() // 1000)
                       if timeout_ms() else _T("Так виглядатимуть сповіщення. Висить, доки не закриєте."), "success")
+
+    # ------------------------------------------------------------ історія
+    def unread_count(self):
+        return sum(1 for n in self.history if not n.read)
+
+    def mark_all_read(self):
+        if not any(not n.read for n in self.history):
+            return
+        for n in self.history:
+            n.read = True
+        self._history_touched()
+
+    def dismiss(self, notice_id):
+        """Прибрати одну подію з історії за її id."""
+        before = len(self.history)
+        self.history[:] = [n for n in self.history if n.id != notice_id]
+        if len(self.history) != before:
+            self._history_touched()
+
+    def clear_history(self):
+        if self.history:
+            self.history.clear()
+            self._history_touched()
+
+    def flush_history(self):
+        """Записати історію у файл зараз (без очікування таймера)."""
+        self._save_timer.stop()
+        if self.history_path:
+            save_history(self.history_path, self.history)
+
+    def _history_touched(self):
+        if self.history_path:
+            self._save_timer.start()
+        self.history_changed.emit()
 
     def clear_all(self):
         self.toasts.clear()
@@ -472,6 +590,8 @@ class Notifier(QObject):
         self.toasts.reposition()
 
     def shutdown(self):
+        if self._save_timer.isActive():
+            self.flush_history()
         try:
             self._flush_timer.stop()
             self.clear_all()

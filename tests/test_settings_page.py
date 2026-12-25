@@ -124,3 +124,79 @@ def test_shell_opens_settings_page_not_ssh_tab(qapp, saved_settings, monkeypatch
     finally:
         w.close()
         w.deleteLater()
+
+
+# ---- «Ідеї та відгуки» ----
+def test_idea_url_encoding_and_label():
+    import urllib.parse
+    from shell import settings_page as sp
+    url = sp.idea_url("feature", "SSH & SFTP", "Експорт  графіків & PNG", "рядок1\nрядок2 #x", True)
+    assert url.startswith("https://github.com/khlivniukoleksandr/Embedded_tools/issues/new?")
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert q["labels"] == ["idea"]
+    assert q["title"] == ["Експорт графіків & PNG"]
+    body = q["body"][0]
+    assert "**Type:** New feature" in body and "SSH & SFTP" in body and "рядок1\nрядок2 #x" in body
+    assert "\n" not in url and " " not in url
+
+
+def test_idea_url_truncates_long_text():
+    import urllib.parse
+    from shell import settings_page as sp
+    url = sp.idea_url("other", "", "Дуже довга ідея", "ж" * 20000, True)
+    assert len(urllib.parse.urlparse(url).query) <= sp.IDEA_MAX_ENCODED + 400
+    body = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["body"][0]
+    assert "truncated" in body and "**System**" in body      # довідка про систему не втрачається
+
+
+def test_idea_has_no_personal_data():
+    import getpass
+    import os
+    from shell import settings_page as sp
+    text = sp.idea_markdown("improvement", "General", "Назва ідеї", "опис", True)
+    assert "Version:" in text and "OS:" in text and "Language:" in text
+    home = os.path.expanduser("~")
+    assert home not in text and getpass.getuser() not in text.replace("Version", "")
+    off = sp.idea_markdown("improvement", "General", "Назва ідеї", "опис", False)
+    assert "**System**" not in off and "OS:" not in off
+
+
+def test_idea_buttons_enable_rule(page):
+    assert not page.idea_send.isEnabled() and not page.idea_copy.isEnabled()
+    page.idea_title.setText("abcd")
+    assert not page.idea_send.isEnabled()
+    page.idea_title.setText("  abcde ")
+    assert page.idea_send.isEnabled() and page.idea_copy.isEnabled()
+    page.idea_title.setText("ab")
+    assert not page.idea_send.isEnabled()
+
+
+def test_idea_send_opens_url_only(page, monkeypatch):
+    from PyQt6.QtGui import QDesktopServices
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda u: opened.append(u.toString()) or True)
+    page.idea_title.setText("Хочу темну тему для графіків")
+    page.idea_text.setPlainText("опис")
+    page.idea_send.click()
+    assert len(opened) == 1 and "issues/new" in opened[0] and "labels=idea" in opened[0]
+    page.idea_list.click()
+    assert opened[1].endswith("issues?q=label%3Aidea")
+
+
+def test_idea_copy_format(page):
+    from PyQt6.QtGui import QGuiApplication
+    page.idea_title.setText("Експорт у PNG")
+    page.idea_text.setPlainText("Зберігати графік у файл")
+    page.idea_env.setChecked(False)
+    page.idea_copy.click()
+    text = QGuiApplication.clipboard().text()
+    assert text.startswith("# Експорт у PNG\n\n**Type:** New feature")
+    assert "Зберігати графік у файл" in text and "**System**" not in text
+
+
+def test_idea_section_found_by_search(page):
+    counts = page.set_filter("відгук")
+    assert counts["feedback"] > 0 and page.current == "feedback"
+    for word in ("ідея", "покращення", "idea"):
+        assert page.set_filter(word)["feedback"] > 0, word
+    page.set_filter("")

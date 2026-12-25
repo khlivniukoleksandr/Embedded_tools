@@ -10,6 +10,7 @@ from PyQt6.QtGui import (
     QDesktopServices,
     QFont,
     QFontDatabase,
+    QGuiApplication,
     QIcon,
     QPainter,
     QPainterPath,
@@ -30,12 +31,17 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import (
     CaptionLabel,
+    CheckBox,
     ComboBox,
+    InfoBar,
+    InfoBarPosition,
+    LineEdit,
     PrimaryPushButton,
     PushButton,
     SearchLineEdit,
     SpinBox,
     StrongBodyLabel,
+    TextEdit,
     TitleLabel,
 )
 from qfluentwidgets import FluentIcon as FIF
@@ -57,7 +63,7 @@ from core.ui import (
 from ssh import ansi_console, profiles_io, secrets_store
 
 # ключ → (іконка, назва, опис під заголовком сторінки)
-CATEGORY_KEYS = ["appearance", "console", "notifications", "security", "files", "app"]
+CATEGORY_KEYS = ["appearance", "console", "notifications", "security", "files", "feedback", "app"]
 CONTENT_MAX_W = 900  # ширина колонки карток, px — довші рядки важко читати
 NAV_W = 264  # ширина колонки категорій, px
 THEME_TILE = QSize(176, 136)
@@ -76,8 +82,80 @@ def categories():
         ("notifications", FIF.RINGER, _T("Сповіщення"), _T("Де й як довго показувати події, про що повідомляти")),
         ("security", FIF.FINGERPRINT, _T("Безпека"), _T("Збереження паролів SSH-профілів")),
         ("files", FIF.FOLDER, _T("Файли"), _T("Поведінка файлового менеджера SFTP")),
+        ("feedback", FIF.CHAT, _T("Ідеї та відгуки"),
+         _T("Запропонуйте нову функцію або покращення")),
         ("app", FIF.APPLICATION, _T("Програма"), _T("Версія, оновлення, мова, підтримка")),
     ]
+
+
+# ---- «Ідеї та відгуки»: чистий код формування тексту й посилання (без віджетів — легко тестувати) ----
+IDEA_LABEL = "idea"
+IDEA_TITLE_MIN = 5
+IDEA_TITLE_MAX = 120
+IDEA_MAX_ENCODED = 6000  # довжина закодованого запиту; GitHub відхиляє дуже довгі URL
+IDEA_TRUNC_NOTE = "\n\n(truncated — the text was too long for a link, please paste the rest manually)"
+# ключ → назва для користувача; у тексті issue йдуть англійські назви (мейнтейнеру однаково зрозуміло)
+IDEA_TYPES = [
+    ("feature", "Нова функція", "New feature"),
+    ("improvement", "Покращення наявного", "Improvement"),
+    ("design", "Дизайн / зручність", "Design / usability"),
+    ("other", "Інше", "Other"),
+]
+
+
+def idea_sections():
+    """Назви розділів програми для вибору: «Загальне» + заголовки з core.icons.SECTIONS (без «Головна»)."""
+    from core.icons import SECTIONS
+
+    names = [_T("Загальне")]
+    for _group, items in SECTIONS:
+        names += [title for key, _i, title, _d, _c in items if key != "home"]
+    return names
+
+
+def idea_environment():
+    """Версія програми, ОС і мова — без особистих даних (ті самі рядки, що й у звіті про проблему)."""
+    from core import crash_report, i18n
+
+    return crash_report.system_info() + f"\n- Language: {i18n.LANG}"
+
+
+def idea_markdown(kind, section, title, description, with_env=True, max_encoded=None):
+    """Текст пропозиції у Markdown. max_encoded — обрізати опис, щоб закодований текст не перевищував ліміт."""
+    en = {k: e for k, _u, e in IDEA_TYPES}.get(kind, kind)
+    env = ("\n\n**System**\n" + idea_environment()) if with_env else ""
+
+    def build(desc):
+        head = f"**Type:** {en}\n**Section:** {section or 'General'}\n\n**Idea**\n"
+        return head + (desc.strip() or "<!-- describe your idea -->") + env
+
+    desc = description
+    text = build(desc)
+    if max_encoded is not None:
+        import urllib.parse
+
+        while len(urllib.parse.quote_plus(text)) > max_encoded and desc:
+            desc = desc[: int(len(desc) * 0.9) - 1]
+            text = build(desc.rstrip() + IDEA_TRUNC_NOTE)
+    return text
+
+
+def idea_url(kind, section, title, description, with_env=True):
+    """Посилання на новий issue з готовими заголовком, текстом і міткою idea."""
+    import urllib.parse
+
+    from core import crash_report
+
+    title = " ".join(title.split())[:IDEA_TITLE_MAX]
+    body = idea_markdown(kind, section, title, description, with_env, max_encoded=IDEA_MAX_ENCODED)
+    q = urllib.parse.urlencode({"title": title, "body": body, "labels": IDEA_LABEL})
+    return f"{crash_report.ISSUE_URL}?{q}"
+
+
+def ideas_list_url():
+    from core.version import REPO
+
+    return f"https://github.com/{REPO}/issues?q=label%3A{IDEA_LABEL}"
 
 
 def _circle_icon(col, size=14):
@@ -379,6 +457,7 @@ class SettingsPage(QWidget):
         self._build_notifications()
         self._build_security()
         self._build_files()
+        self._build_feedback()
         self._build_app()
         for key in CATEGORY_KEYS:
             self.pages[key].addStretch(1)
@@ -829,6 +908,126 @@ class SettingsPage(QWidget):
                 self.hold_spin,
             ),
             "drag hold sftp",
+        )
+
+    def _build_feedback(self):
+        c = "feedback"
+        kw = "idea feedback suggestion improvement feature ідея ідеї відгук пропозиція покращення функція побажання"
+        card = self._card(c, _T("Запропонувати ідею"))
+        hint = set_secondary(
+            CaptionLabel(_T("Маєте ідею або бачите, що можна зробити краще? Напишіть — ми читаємо кожну пропозицію."))
+        )
+        hint.setWordWrap(True)
+        hint_box = QWidget()
+        hb = QVBoxLayout(hint_box)
+        hb.setContentsMargins(16, 12, 16, 12)
+        hb.addWidget(hint)
+        self._add(c, card, hint_box, kw)
+
+        self.idea_type = ComboBox()
+        self.idea_type.setMinimumWidth(220)
+        for key, ua, _en in IDEA_TYPES:
+            self.idea_type.addItem(_T(ua), userData=key)
+        self._add(c, card, SettingRow(FIF.TAG, _T("Тип пропозиції"), "", self.idea_type), kw)
+        self.idea_section = ComboBox()
+        self.idea_section.setMinimumWidth(220)
+        for name in idea_sections():
+            self.idea_section.addItem(name, userData=name)
+        self._add(c, card, SettingRow(FIF.APPLICATION, _T("Розділ програми"), _T("Необов'язково"), self.idea_section), kw)
+
+        form = QWidget()
+        fl = QVBoxLayout(form)
+        fl.setContentsMargins(16, 12, 16, 12)
+        fl.setSpacing(8)
+        fl.addWidget(StrongBodyLabel(_T("Коротко: що запропонувати")))
+        self.idea_title = LineEdit()
+        self.idea_title.setMaxLength(IDEA_TITLE_MAX)
+        self.idea_title.setClearButtonEnabled(True)
+        self.idea_title.setPlaceholderText(_T("Наприклад: «Експорт графіків у PNG»"))
+        fl.addWidget(self.idea_title)
+        fl.addSpacing(4)
+        fl.addWidget(StrongBodyLabel(_T("Опис")))
+        self.idea_text = TextEdit()
+        self.idea_text.setAcceptRichText(False)
+        self.idea_text.setMinimumHeight(140)
+        self.idea_text.setPlaceholderText(
+            _T("Що ви хочете зробити? Як це має працювати? Навіщо це потрібно — яку задачу вирішує?")
+        )
+        fl.addWidget(self.idea_text)
+        self._add(c, card, form, kw)
+
+        self.idea_env = CheckBox(_T("Додати версію програми та ОС"))
+        self.idea_env.setChecked(True)
+        env_box = QWidget()
+        eb = QVBoxLayout(env_box)
+        eb.setContentsMargins(16, 10, 16, 10)
+        eb.addWidget(self.idea_env)
+        eb.addWidget(set_secondary(CaptionLabel(_T("Лише версія, система й мова — без профілів, адрес і паролів"))))
+        self._add(c, card, env_box, kw)
+
+        self.idea_send = PrimaryPushButton(FIF.GITHUB, _T("Надіслати на GitHub"))
+        self.idea_copy = PushButton(FIF.COPY, _T("Скопіювати текст"))
+        self.idea_list = PushButton(FIF.HISTORY, _T("Мої ідеї"))
+        self.idea_send.clicked.connect(self._send_idea)
+        self.idea_copy.clicked.connect(self._copy_idea)
+        self.idea_list.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(ideas_list_url())))
+        actions = QWidget()
+        al = QVBoxLayout(actions)
+        al.setContentsMargins(16, 12, 16, 12)
+        al.setSpacing(8)
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        for b in (self.idea_send, self.idea_copy, self.idea_list):
+            btns.addWidget(b)
+        btns.addStretch(1)
+        al.addLayout(btns)
+        no_gh = set_secondary(CaptionLabel(_T("Немає GitHub? Скопіюйте текст і надішліть будь-яким зручним способом")))
+        no_gh.setWordWrap(True)
+        al.addWidget(no_gh)
+        self._add(c, card, actions, kw)
+
+        self.idea_title.textChanged.connect(self._refresh_idea_buttons)
+        self._refresh_idea_buttons()
+
+    def _idea_args(self):
+        return (
+            self.idea_type.currentData(),
+            self.idea_section.currentData(),
+            self.idea_title.text(),
+            self.idea_text.toPlainText(),
+            self.idea_env.isChecked(),
+        )
+
+    def _refresh_idea_buttons(self, *_):
+        ok = len(self.idea_title.text().strip()) >= IDEA_TITLE_MIN
+        self.idea_send.setEnabled(ok)
+        self.idea_copy.setEnabled(ok)
+
+    def _send_idea(self):
+        if not self.idea_send.isEnabled():
+            return
+        QDesktopServices.openUrl(QUrl(idea_url(*self._idea_args())))
+        InfoBar.success(
+            _T("Готово"),
+            _T("Відкрито сторінку GitHub — залишилось натиснути «Submit»"),
+            duration=6000,
+            position=InfoBarPosition.BOTTOM_RIGHT,
+            parent=self.window(),
+        )
+
+    def _copy_idea(self):
+        if not self.idea_copy.isEnabled():
+            return
+        kind, section, title, desc, env = self._idea_args()
+        title = " ".join(title.split())
+        text = f"# {title}\n\n" + idea_markdown(kind, section, title, desc, env)
+        QGuiApplication.clipboard().setText(text)
+        InfoBar.success(
+            _T("Скопійовано"),
+            _T("Текст у буфері обміну"),
+            duration=3000,
+            position=InfoBarPosition.BOTTOM_RIGHT,
+            parent=self.window(),
         )
 
     def _build_app(self):

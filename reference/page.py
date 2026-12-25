@@ -169,7 +169,7 @@ class ReferencePage(QWidget):
         self.search = SearchLineEdit()
         self.search.setPlaceholderText(_T("Пошук по статтях, командах і нотатках (наприклад: i2c адреса, dd, BOOT0)"))
         self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(lambda _: self._search_timer.start())
+        self.search.textChanged.connect(self._restart_search)
         root.addWidget(self.search)
         self._search_timer = QTimer(self, singleShot=True, interval=180)
         self._search_timer.timeout.connect(self.apply_search)
@@ -180,7 +180,7 @@ class ReferencePage(QWidget):
         self.tabs.addTab(self._build_snippets(), FIF.COMMAND_PROMPT.icon(), "")
         self.tabs.addTab(self._build_notes(), FIF.EDIT.icon(), "")
         self.tabs.addTab(self._build_pinouts(), FIF.PIN.icon(), _T("Розпіновки"))
-        self.tabs.currentChanged.connect(lambda i: i == 3 and self.pin_view.set_dark(is_dark()))
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         root.addWidget(self.tabs, 1)
         self._style_sig = (is_dark(), settings.get("accent"))
         self._restyle()
@@ -189,6 +189,58 @@ class ReferencePage(QWidget):
         self.apply_search()
         self._select_first(self.tree_s)
         self.show_home()
+
+    # Слоти замість lambda у connect: lambda тримає сильне посилання на сторінку, і та переживає тест/закриття,
+    # а потім руйнується посеред чужої обробки подій (на macOS — segfault). Зв'язаний метод PyQt від'єднає сам.
+    def _restart_search(self, *_):
+        self._search_timer.start()
+
+    def _on_tab_changed(self, i):
+        if i == 3:
+            self.pin_view.set_dark(is_dark())
+
+    def _expand_all_on(self, *_):
+        self._expand_all(True)
+
+    def _expand_all_off(self, *_):
+        self._expand_all(False)
+
+    def _on_article_current(self, cur, _prev=None):
+        self._show_article(cur)
+
+    def _on_item_expanded(self, it):
+        self._remember_expanded(it, True)
+
+    def _on_item_collapsed(self, it):
+        self._remember_expanded(it, False)
+
+    def _zoom_out(self, *_):
+        self._zoom(-1)
+
+    def _zoom_in(self, *_):
+        self._zoom(+1)
+
+    def _on_snippet_current(self, cur, _prev=None):
+        self._show_snippet(cur)
+
+    def _new_snippet(self, *_):
+        self._snippet_from("")
+
+    def _on_snippet_lang(self, *_):
+        self._hl.set_lang(self.s_lang.currentData())
+
+    def _copy_filled(self, *_):
+        copy_text(self.filled_code())
+        self.notify.emit(_T("Довідник"), _T("Скопійовано"), "success")
+
+    def _insert_filled(self, *_):
+        self.send_to_terminal.emit(self.filled_code(), False)
+
+    def _run_filled(self, *_):
+        self.send_to_terminal.emit(self.filled_code(), True)
+
+    def _on_note_current(self, cur, _prev=None):
+        self._show_note(cur)
 
     # ================================================================ статті
     def _build_articles(self):
@@ -208,12 +260,12 @@ class ReferencePage(QWidget):
         b_exp = TransparentToolButton(FIF.DOWN)
         b_exp.setToolTip(_T("Розгорнути всі категорії"))
         b_exp.setFixedSize(26, 26)
-        b_exp.clicked.connect(lambda: self._expand_all(True))
+        b_exp.clicked.connect(self._expand_all_on)
         head.addWidget(b_exp)
         b_col = TransparentToolButton(FIF.UP)
         b_col.setToolTip(_T("Згорнути всі категорії"))
         b_col.setFixedSize(26, 26)
-        b_col.clicked.connect(lambda: self._expand_all(False))
+        b_col.clicked.connect(self._expand_all_off)
         head.addWidget(b_col)
         ll.addLayout(head)
         self.tree_a = QTreeWidget()
@@ -227,10 +279,10 @@ class ReferencePage(QWidget):
         self.tree_a.setAnimated(True)
         self.tree_a.setUniformRowHeights(True)
         self.tree_a.setSelectionBehavior(QTreeWidget.SelectionBehavior.SelectItems)
-        self.tree_a.currentItemChanged.connect(lambda cur, _p: self._show_article(cur))
+        self.tree_a.currentItemChanged.connect(self._on_article_current)
         self.tree_a.itemClicked.connect(self._tree_clicked)
-        self.tree_a.itemExpanded.connect(lambda it: self._remember_expanded(it, True))
-        self.tree_a.itemCollapsed.connect(lambda it: self._remember_expanded(it, False))
+        self.tree_a.itemExpanded.connect(self._on_item_expanded)
+        self.tree_a.itemCollapsed.connect(self._on_item_collapsed)
         ll.addWidget(self.tree_a, 1)
         w.addWidget(left)
 
@@ -283,11 +335,11 @@ class ReferencePage(QWidget):
         bar.addWidget(self.b_fav)
         b_minus = TransparentToolButton(FIF.ZOOM_OUT)
         b_minus.setToolTip(_T("Дрібніший шрифт"))
-        b_minus.clicked.connect(lambda: self._zoom(-1))
+        b_minus.clicked.connect(self._zoom_out)
         bar.addWidget(b_minus)
         b_plus = TransparentToolButton(FIF.ZOOM_IN)
         b_plus.setToolTip(_T("Більший шрифт"))
-        b_plus.clicked.connect(lambda: self._zoom(+1))
+        b_plus.clicked.connect(self._zoom_in)
         bar.addWidget(b_plus)
         self.b_pdf = TransparentToolButton(FIF.SAVE_AS)
         self.b_pdf.setToolTip(_T("Зберегти статтю в PDF"))
@@ -307,7 +359,7 @@ class ReferencePage(QWidget):
         self.view_a.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view_a.customContextMenuRequested.connect(self._article_menu)
         self.view_a.verticalScrollBar().valueChanged.connect(self._on_scroll)
-        self.view_a.verticalScrollBar().rangeChanged.connect(lambda *_: self._on_scroll())
+        self.view_a.verticalScrollBar().rangeChanged.connect(self._on_scroll)
         body = QSplitter()
         body.setChildrenCollapsible(False)
         body.addWidget(self.view_a)
@@ -816,11 +868,11 @@ class ReferencePage(QWidget):
         self.tree_s.setHeaderHidden(True)
         self.tree_s.setIndentation(12)
         self.tree_s.setMinimumWidth(230)
-        self.tree_s.currentItemChanged.connect(lambda cur, _p: self._show_snippet(cur))
+        self.tree_s.currentItemChanged.connect(self._on_snippet_current)
         ll.addWidget(self.tree_s, 1)
         row = QHBoxLayout()
         b_new = PushButton(FIF.ADD, _T("Нова"))
-        b_new.clicked.connect(lambda: self._snippet_from(""))
+        b_new.clicked.connect(self._new_snippet)
         row.addWidget(b_new)
         self.b_del = PushButton(FIF.DELETE, _T("Видалити"))
         self.b_del.clicked.connect(self._delete_snippet)
@@ -838,7 +890,7 @@ class ReferencePage(QWidget):
         self.s_lang = ComboBox()
         for code, name in LANGS:
             self.s_lang.addItem(name, userData=code)
-        self.s_lang.currentIndexChanged.connect(lambda _: self._hl.set_lang(self.s_lang.currentData()))
+        self.s_lang.currentIndexChanged.connect(self._on_snippet_lang)
         form.addRow(_T("Назва"), self.s_title)
         form.addRow(_T("Категорія"), self.s_cat)
         form.addRow(_T("Мова"), self.s_lang)
@@ -858,15 +910,14 @@ class ReferencePage(QWidget):
         rl.addWidget(self.s_note)
         btns = QHBoxLayout()
         b_copy = PushButton(FIF.COPY, _T("Копіювати"))
-        b_copy.clicked.connect(lambda: (copy_text(self.filled_code()),
-                                        self.notify.emit(_T("Довідник"), _T("Скопійовано"), "success")))
+        b_copy.clicked.connect(self._copy_filled)
         btns.addWidget(b_copy)
         b_ins = PushButton(FIF.COMMAND_PROMPT, _T("Вставити в термінал"))
         b_ins.setToolTip(_T("Вставити в поточний SSH-термінал без запуску — можна ще відредагувати"))
-        b_ins.clicked.connect(lambda: self.send_to_terminal.emit(self.filled_code(), False))
+        b_ins.clicked.connect(self._insert_filled)
         btns.addWidget(b_ins)
         b_run = PrimaryPushButton(FIF.PLAY, _T("Виконати в терміналі"))
-        b_run.clicked.connect(lambda: self.send_to_terminal.emit(self.filled_code(), True))
+        b_run.clicked.connect(self._run_filled)
         btns.addWidget(b_run)
         btns.addStretch()
         self.b_save = PushButton(FIF.SAVE, _T("Зберегти"))
@@ -1076,7 +1127,7 @@ class ReferencePage(QWidget):
         ll.setContentsMargins(6, 6, 6, 6)
         self.list_n = QListWidget()
         self.list_n.setMinimumWidth(230)
-        self.list_n.currentItemChanged.connect(lambda cur, _p: self._show_note(cur))
+        self.list_n.currentItemChanged.connect(self._on_note_current)
         ll.addWidget(self.list_n, 1)
         row = QHBoxLayout()
         b_new = PushButton(FIF.ADD, _T("Нова"))
@@ -1098,7 +1149,7 @@ class ReferencePage(QWidget):
         top = QHBoxLayout()
         self.n_title = LineEdit()
         self.n_title.setPlaceholderText(_T("Назва нотатки"))
-        self.n_title.textEdited.connect(lambda _: self._note_changed())
+        self.n_title.textEdited.connect(self._note_changed)
         top.addWidget(self.n_title, 1)
         self.b_preview = PushButton(FIF.VIEW, _T("Перегляд"))
         self.b_preview.setCheckable(True)
@@ -1113,15 +1164,15 @@ class ReferencePage(QWidget):
         self.n_cat = EditableComboBox()
         self.n_cat.setPlaceholderText(_T("Категорія"))
         self.n_cat.setMinimumWidth(200)
-        self.n_cat.currentTextChanged.connect(lambda _t: self._note_changed())
+        self.n_cat.currentTextChanged.connect(self._note_changed)
         art.addWidget(self.n_cat)
         self.n_tags = LineEdit()
         self.n_tags.setPlaceholderText(_T("теги через пробіл"))
-        self.n_tags.textEdited.connect(lambda _: self._note_changed())
+        self.n_tags.textEdited.connect(self._note_changed)
         art.addWidget(self.n_tags, 1)
         self.n_summary = LineEdit()
         self.n_summary.setPlaceholderText(_T("Опис одним реченням (для огляду)"))
-        self.n_summary.textEdited.connect(lambda _: self._note_changed())
+        self.n_summary.textEdited.connect(self._note_changed)
         art.addWidget(self.n_summary, 2)
         self.b_open_art = PushButton(_T("Відкрити як статтю"))
         self.b_open_art.clicked.connect(self._open_note_article)
@@ -1291,7 +1342,7 @@ class ReferencePage(QWidget):
         else:
             QDesktopServices.openUrl(url)
 
-    def _note_changed(self):
+    def _note_changed(self, *_):
         if self._loading_note or not self._cur_note:
             return
         n = self._cur_note

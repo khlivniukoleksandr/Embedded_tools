@@ -1,4 +1,4 @@
-"""Вкладка «🔀 Кілька портів»: 2–4 порти одночасно на одній шкалі часу.
+"""Вкладка «Кілька портів»: 2–4 порти одночасно на одній шкалі часу.
 
 Основний порт монітора показується тут автоматично; додаткові відкриваються прямо з вкладки. Кожен рядок —
 час прийому, кольорова мітка порту, текст. Режим сніфера: два USB-UART на RX і TX однієї лінії — видно, хто кому
@@ -8,15 +8,28 @@ import time
 
 from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QColor, QTextCharFormat, QTextCursor
-from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout, QWidget
-from qfluentwidgets import CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton
+from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
+from qfluentwidgets import (
+    CaptionLabel, CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton, ToolButton,
+    TransparentPushButton,
+)
+from qfluentwidgets import FluentIcon as FIF
+from core.app_settings import settings
+from core.ui import escape_text_to_bytes, is_dark, kind_color, mono_font, set_secondary, theme_changed
 
-from core.ui import escape_text_to_bytes, kind_color, mono_font
 from . import timefmt
 from .ports import PortRegistry, PortWatcher
 from .serial_io import BAUD_RATES, LINE_ENDINGS, SerialWorker
 
 COLORS = ["#38bdf8", "#f472b6", "#a3e635", "#fbbf24", "#c084fc", "#2dd4bf"]
+# ті самі відтінки, притемнені для світлої теми (контраст AA на білому)
+COLORS_LIGHT = {"#38bdf8": "#0369a1", "#f472b6": "#be185d", "#a3e635": "#4d7c0f", "#fbbf24": "#b45309",
+                "#c084fc": "#7e22ce", "#2dd4bf": "#0f766e"}
+
+
+def display_color(col):
+    """Колір порту для поточної теми (у даних зберігається варіант для темної)."""
+    return col if is_dark() else COLORS_LIGHT.get(col, col)
 OWNER = "multiport"
 
 
@@ -81,7 +94,7 @@ class MultiPortPanel(QWidget):
         self.alias.setPlaceholderText(_T("мітка, напр. GPS"))
         self.alias.setMaximumWidth(140)
         bar.addWidget(self.alias)
-        b = PrimaryPushButton(_T("➕ Відкрити"))
+        b = PrimaryPushButton(FIF.ADD, _T("Відкрити"))
         b.clicked.connect(self.add_from_ui)
         bar.addWidget(b)
         self.chk_main = CheckBox(_T("основний порт"))
@@ -92,11 +105,11 @@ class MultiPortPanel(QWidget):
         self.chk_tx.setChecked(True)
         bar.addWidget(self.chk_tx)
         bar.addStretch(1)
-        b = PushButton(_T("🧹"))
+        b = ToolButton(FIF.BROOM)
         b.setToolTip(_T("Очистити"))
         b.clicked.connect(self.clear)
         bar.addWidget(b)
-        b = PushButton(_T("💾 Зберегти"))
+        b = PushButton(FIF.SAVE, _T("Зберегти"))
         b.setToolTip(_T("Усі рядки з датою, часом і портом"))
         b.clicked.connect(self.save)
         bar.addWidget(b)
@@ -126,14 +139,20 @@ class MultiPortPanel(QWidget):
         b.clicked.connect(self.send_current)
         send.addWidget(b)
         lay.addLayout(send)
-        self.hint = QLabel(_T("Сніфер UART: під'єднайте RX одного адаптера до лінії TX пристрою А, а RX другого — до TX "
+        self.hint = CaptionLabel(_T("Сніфер UART: під'єднайте RX одного адаптера до лінії TX пристрою А, а RX другого — до TX "
                               "пристрою Б (спільна земля) — тут буде видно розмову обох сторін з точним часом."))
         self.hint.setWordWrap(True)
-        self.hint.setStyleSheet("color: gray;")
+        set_secondary(self.hint)
         lay.addWidget(self.hint)
         self._pending = []
         self._timer = QTimer(self, interval=60, timeout=self._flush)
         self._timer.start()
+        theme_changed(self)
+        settings.changed.connect(self._on_theme)
+
+    def _on_theme(self):
+        if theme_changed(self):
+            self._refresh_chips()
         PortWatcher.instance().changed.connect(self._on_ports)
         self._on_ports(PortWatcher.instance().ports)
         self._refresh_targets()
@@ -215,9 +234,10 @@ class MultiPortPanel(QWidget):
             if it.widget():
                 it.widget().deleteLater()
         for name, e in self.ports.items():
-            b = PushButton(f"● {name}  ✖")
+            b = TransparentPushButton(FIF.CLOSE, f"● {name}")
             b.setToolTip(_TF("{0} — закрити", e["device"]))
-            b.setStyleSheet(f"PushButton {{ color: {e['color']}; font-weight: 600; }}")
+            b.setStyleSheet(f"PushButton {{ color: {display_color(e['color'])}; font-weight: 600; background: transparent;"
+                            f" border: none; padding: 4px 10px 4px 32px; }}")
             b.clicked.connect(lambda _=False, n=name: self.remove_port(n))
             self.chips.addWidget(b)
         self.chips.addStretch(1)
@@ -291,9 +311,9 @@ class MultiPortPanel(QWidget):
     def _name_color(self, name):
         e = self.ports.get(name)
         if e:
-            return e["color"]
+            return display_color(e["color"])
         if name == self.main_name:
-            return "#94a3b8"
+            return kind_color("dim")
         return kind_color("dim") or "gray"
 
     def _sys(self, text, kind="sys"):

@@ -10,9 +10,10 @@ from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog,
                              QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QSplitter, QTableWidget,
                              QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
-from qfluentwidgets import CheckBox, ComboBox, LineEdit, PushButton, StrongBodyLabel
+from qfluentwidgets import CaptionLabel, CheckBox, ComboBox, LineEdit, PushButton, StrongBodyLabel
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import Card, copy_text, kind_color, set_secondary, theme_icon
 
-from core.ui import Card, copy_text, kind_color
 from .gnss import CONST_COLOR
 from .mavlink import SEVERITY_KIND, enum_name
 from .widgets import ChannelBars, Horizon, SkyPlot, SnrBars, Sticks, Tile, TrackView, age_text
@@ -46,7 +47,7 @@ class _View(QWidget):
         pass
 
     def _cmd_button(self, title, cmds):
-        b = PushButton(title)
+        b = PushButton(FIF.SEND, title)
         m = QMenu(self)
         for name, data, tip in cmds:
             a = m.addAction(name, lambda d=data, n=name: self.send.emit(d, n))
@@ -77,17 +78,17 @@ class GnssView(_View):
         ])
         lay.addLayout(grid)
         bar = QHBoxLayout()
-        b = PushButton(_T("📋 Копіювати координати"))
+        b = PushButton(FIF.COPY, _T("Копіювати координати"))
         b.clicked.connect(self._copy)
         bar.addWidget(b)
-        b = PushButton(_T("🗺 Відкрити на карті"))
+        b = PushButton(FIF.GLOBE, _T("Відкрити на карті"))
         b.setToolTip(_T("OpenStreetMap у браузері"))
         b.clicked.connect(self._map)
         bar.addWidget(b)
-        b = PushButton(_T("🧹 Очистити трек"))
+        b = PushButton(FIF.BROOM, _T("Очистити трек"))
         b.clicked.connect(lambda: self.dec and self.dec.state["track"].clear())
         bar.addWidget(b)
-        b = PushButton(_T("💾 Трек…"))
+        b = PushButton(FIF.SAVE, _T("Трек…"))
         m = QMenu(self)
         m.addAction("GPX (Strava, OsmAnd, Garmin, QGIS)", lambda: self._export("gpx"))
         m.addAction("KML (Google Earth / Maps)", lambda: self._export("kml"))
@@ -95,19 +96,19 @@ class GnssView(_View):
         b.setMenu(m)
         bar.addWidget(b)
         from .gnss import GnssDecoder
-        bar.addWidget(self._cmd_button(_T("⚙ Команди u-blox"), GnssDecoder.commands()))
+        bar.addWidget(self._cmd_button(_T("Команди u-blox"), GnssDecoder.commands()))
         bar.addStretch(1)
         self.lbl_const = StrongBodyLabel("")
         bar.addWidget(self.lbl_const)
         lay.addLayout(bar)
         split = QSplitter(Qt.Orientation.Horizontal)
-        c1 = Card(_T("🛰 Небосхил"), _T("зеніт у центрі, горизонт по колу; заливка — супутник у фіксі"))
+        c1 = Card(_T("Небосхил"), _T("зеніт у центрі, горизонт по колу; заливка — супутник у фіксі"))
         self.sky = SkyPlot()
         c1.body.addWidget(self.sky, 1)
-        c2 = Card(_T("📶 Рівні сигналів"))
+        c2 = Card(_T("Рівні сигналів"))
         self.snr = SnrBars()
         c2.body.addWidget(self.snr, 1)
-        c3 = Card(_T("📍 Трек"))
+        c3 = Card(_T("Трек"))
         self.track = TrackView()
         c3.body.addWidget(self.track, 1)
         for c in (c1, c2, c3):
@@ -218,7 +219,7 @@ class RcView(_View):
         bar.addStretch(1)
         lay.addLayout(bar)
         split = QSplitter(Qt.Orientation.Horizontal)
-        left = Card(_T("🎮 Стіки та канали"), _T("Mode 2, порядок AETR (як у ELRS/Betaflight за замовчуванням)"))
+        left = Card(_T("Стіки та канали"), _T("Mode 2, порядок AETR (як у ELRS/Betaflight за замовчуванням)"))
         self.sticks = Sticks()
         left.body.addWidget(self.sticks)
         self.bars = ChannelBars(16)
@@ -228,7 +229,7 @@ class RcView(_View):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        self.tele = Card(_T("📡 Телеметрія (від польотника)"), _T("CRSF-телеметрія: батарея, GPS, орієнтація, режим"))
+        self.tele = Card(_T("Телеметрія (від польотника)"), _T("CRSF-телеметрія: батарея, GPS, орієнтація, режим"))
         tg = QGridLayout()
         tg.setSpacing(6)
         self.tt = _tiles(tg, [("bat", _T("Батарея"), ""), ("cur", _T("Струм / спожито"), ""), ("mode", _T("Режим польоту"), ""),
@@ -246,7 +247,7 @@ class RcView(_View):
             self.cmd_btn.setParent(None)
             self.cmd_btn = None
         if hasattr(dec, "commands"):
-            self.cmd_btn = self._cmd_button(_T("⚙ Команди ") + ("MSP" if dec.key == "msp" else "CRSF"), dec.commands())
+            self.cmd_btn = self._cmd_button(_T("Команди ") + ("MSP" if dec.key == "msp" else "CRSF"), dec.commands())
             self.bar.insertWidget(0, self.cmd_btn)
         ibus = dec.key in ("ibus", "msp")
         self.bars.set_range(1000, 2000) if ibus else self.bars.set_range(988, 2012)
@@ -333,11 +334,11 @@ class MavlinkView(_View):
         self.chk_hb.setToolTip(_T("Надсилати HEARTBEAT від імені наземної станції (sysid 255).\nArduPilot по USB без цього "
                                "часто не шле телеметрію, а деякі перевірки (failsafe GCS) його вимагають."))
         bar.addWidget(self.chk_hb)
-        b = PushButton(_T("📥 Запросити потоки"))
+        b = PushButton(FIF.DOWNLOAD, _T("Запросити потоки"))
         b.setToolTip(_T("REQUEST_DATA_STREAM: усі потоки на 4 Гц (ArduPilot)"))
         b.clicked.connect(lambda: self.dec and self.send.emit(self.dec.request_streams(), "MAVLink: REQUEST_DATA_STREAM"))
         bar.addWidget(b)
-        b = PushButton(_T("📜 Параметри"))
+        b = PushButton(FIF.DOCUMENT, _T("Параметри"))
         b.setToolTip(_T("PARAM_REQUEST_LIST — польотник надішле всі параметри (див. вкладку «Повідомлення» → PARAM_VALUE)"))
         b.clicked.connect(lambda: self.dec and self.send.emit(self.dec.request_params(), "MAVLink: PARAM_REQUEST_LIST"))
         bar.addWidget(b)
@@ -354,25 +355,25 @@ class MavlinkView(_View):
         ])
         lay.addLayout(grid)
         split = QSplitter(Qt.Orientation.Horizontal)
-        c1 = Card(_T("🧭 Орієнтація"))
+        c1 = Card(_T("Орієнтація"))
         self.horizon = Horizon()
         c1.body.addWidget(self.horizon, 1)
         split.addWidget(c1)
-        c2 = Card(_T("🎮 RC-канали / виходи серво"))
+        c2 = Card(_T("RC-канали / виходи серво"))
         self.rc = ChannelBars(16, 1000, 2000)
         self.rc.names = {}
         c2.body.addWidget(self.rc)
         c2.body.addStretch(1)
         split.addWidget(c2)
-        c3 = Card(_T("💬 Повідомлення апарата (STATUSTEXT)"))
+        c3 = Card(_T("Повідомлення апарата (STATUSTEXT)"))
         self.texts = QListWidget()
         c3.body.addWidget(self.texts, 1)
         split.addWidget(c3)
         split.setSizes([280, 380, 420])
         self.subtabs = QTabWidget()
         self.subtabs.setDocumentMode(True)
-        self.subtabs.addTab(split, _T("🧭 Огляд"))
-        self.subtabs.addTab(self._build_params(), _T("⚙ Параметри"))
+        self.subtabs.addTab(split, theme_icon(FIF.LAYOUT), _T("Огляд"))
+        self.subtabs.addTab(self._build_params(), theme_icon(FIF.SETTING), _T("Параметри"))
         lay.addWidget(self.subtabs, 1)
         self._n_texts = 0
         self._n_params = -1
@@ -392,18 +393,18 @@ class MavlinkView(_View):
         self.p_search.setPlaceholderText(_T("Пошук: BATT_, SERIAL, ARMING…"))
         self.p_search.textChanged.connect(self._fill_params)
         r.addWidget(self.p_search, 1)
-        b = PushButton(_T("📥 Отримати всі"))
+        b = PushButton(FIF.DOWNLOAD, _T("Отримати всі"))
         b.clicked.connect(lambda: self.dec and self.send.emit(self.dec.request_params(), "MAVLink: PARAM_REQUEST_LIST"))
         r.addWidget(b)
-        b = PushButton(_T("💾 Зберегти .param"))
+        b = PushButton(FIF.SAVE, _T("Зберегти .param"))
         b.clicked.connect(self._save_params)
         r.addWidget(b)
-        b = PushButton(_T("📂 Порівняти / записати з файлу…"))
+        b = PushButton(FIF.FOLDER, _T("Порівняти / записати з файлу…"))
         b.setToolTip(_T("Mission Planner (NAME,VALUE) або QGroundControl (.params) — покаже різницю й запише змінені"))
         b.clicked.connect(self._load_params)
         r.addWidget(b)
-        self.p_status = QLabel("")
-        self.p_status.setStyleSheet("color: gray;")
+        self.p_status = CaptionLabel("")
+        set_secondary(self.p_status)
         r.addWidget(self.p_status)
         l.addLayout(r)
         self.ptable = QTableWidget(0, 4)
@@ -416,9 +417,9 @@ class MavlinkView(_View):
         self.ptable.setColumnWidth(1, 180)
         self.ptable.cellDoubleClicked.connect(self._edit_param)
         l.addWidget(self.ptable, 1)
-        hint = QLabel(_T("Подвійний клік — змінити значення (PARAM_SET). Польотник підтвердить новим PARAM_VALUE; "
+        hint = CaptionLabel(_T("Подвійний клік — змінити значення (PARAM_SET). Польотник підтвердить новим PARAM_VALUE; "
                       "у ArduPilot значення одразу зберігається в EEPROM."))
-        hint.setStyleSheet("color: gray;")
+        set_secondary(hint)
         hint.setWordWrap(True)
         l.addWidget(hint)
         return w
@@ -455,7 +456,7 @@ class MavlinkView(_View):
 
     def _save_params(self):
         if not self.dec or not self.dec.state["params"]:
-            QMessageBox.information(self, _T("Параметри"), _T("Спершу отримайте параметри («📥 Отримати всі»)."))
+            QMessageBox.information(self, _T("Параметри"), _T("Спершу отримайте параметри («Отримати всі»)."))
             return
         path, _ = QFileDialog.getSaveFileName(self, _T("Зберегти параметри"), time.strftime("params_%Y%m%d_%H%M.param"),
                                               _T("Mission Planner (*.param);;Усі файли (*)"))
@@ -611,13 +612,13 @@ class ModbusView(_View):
                                ("crc", _T("Помилки CRC"), ""), ("regs", _T("Регістрів відомо"), ""), ("rate", _T("Кадрів/с"), "")])
         lay.addLayout(grid)
         split = QSplitter(Qt.Orientation.Horizontal)
-        c1 = Card(_T("🔁 Транзакції"))
+        c1 = Card(_T("Транзакції"))
         self.tx = QTableWidget(0, 6)
         self.tx.setHorizontalHeaderLabels([_T("Час"), "Slave", _T("Функція"), _T("Адреса"), _T("К-сть"), _T("Дані / результат")])
         self._table(self.tx)
         c1.body.addWidget(self.tx, 1)
         split.addWidget(c1)
-        c2 = Card(_T("🗂 Карта регістрів"), _T("останні значення, зібрані з відповідей і записів; жовтим — щойно змінені"))
+        c2 = Card(_T("Карта регістрів"), _T("останні значення, зібрані з відповідей і записів; жовтим — щойно змінені"))
         self.regs = QTableWidget(0, 7)
         self.regs.setHorizontalHeaderLabels(["Slave", _T("Тип"), _T("Адреса"), _T("Значення"), "HEX", "int16", _T("Змін")])
         self._table(self.regs)
@@ -699,21 +700,21 @@ class GenericView(_View):
         lay.addLayout(self.grid)
         self.tiles = {}
         bar = QHBoxLayout()
-        self.lbl = QLabel("")
-        self.lbl.setStyleSheet("color: gray;")
+        self.lbl = CaptionLabel("")
+        set_secondary(self.lbl)
         bar.addWidget(self.lbl, 1)
         self.cmd_row = QHBoxLayout()
         self.cmd_row.setSpacing(6)
         bar.addLayout(self.cmd_row)
-        b = PushButton(_T("📌 Плитки…"))
+        b = PushButton(FIF.PIN, _T("Плитки…"))
         b.setToolTip(_T("Обрати, які значення показувати великими плитками вгорі"))
         b.clicked.connect(self._choose_tiles)
         bar.addWidget(b)
-        b = PushButton(_T("↺ Мін/макс"))
+        b = PushButton(FIF.CANCEL, _T("Мін/макс"))
         b.clicked.connect(self._reset_minmax)
         bar.addWidget(b)
         lay.addLayout(bar)
-        card = Card(_T("📋 Усі значення"), _T("щоб бачити поле на вкладці «Графік» — поставте галочку біля нього у «🔎 Повідомлення»"))
+        card = Card(_T("Усі значення"), _T("щоб бачити поле на вкладці «Графік» — поставте галочку біля нього у «Повідомлення»"))
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels([_T("Поле"), _T("Значення"), _T("Од."), _T("Мін"), _T("Макс"), _T("Оновлень"), _T("Давність")])
         self.table.verticalHeader().setVisible(False)
@@ -840,7 +841,7 @@ class CanView(_View):
         lay.addLayout(grid)
         bar = QHBoxLayout()
         from .can import BITRATES, SlcanDecoder
-        bar.addWidget(self._cmd_button(_T("⚙ Команди SLCAN"), SlcanDecoder.commands()))
+        bar.addWidget(self._cmd_button(_T("Команди SLCAN"), SlcanDecoder.commands()))
         bar.addWidget(QLabel(_T("Шина:")))
         self.rate = ComboBox()
         for n, s in BITRATES:
@@ -856,12 +857,12 @@ class CanView(_View):
         self.tx_data = LineEdit()
         self.tx_data.setPlaceholderText(_T("дані HEX: 01 02 03 (до 8 байт)"))
         bar.addWidget(self.tx_data, 1)
-        b = PushButton(_T("➤ Кадр"))
+        b = PushButton(FIF.SEND, _T("Кадр"))
         b.clicked.connect(self._send_frame)
         bar.addWidget(b)
         lay.addLayout(bar)
         split = QSplitter(Qt.Orientation.Vertical)
-        c1 = Card(_T("🆔 Кадри за ID"), _T("оновлюється на місці; жовтим — байти, що щойно змінились (зручно шукати сигнали)"))
+        c1 = Card(_T("Кадри за ID"), _T("оновлюється на місці; жовтим — байти, що щойно змінились (зручно шукати сигнали)"))
         self.ids = QTableWidget(0, 7)
         self.ids.setHorizontalHeaderLabels(["ID", "DLC", _T("Дані"), "ASCII", _T("К-сть"), _T("Гц"), _T("Період")])
         self.ids.verticalHeader().setVisible(False)
@@ -871,7 +872,7 @@ class CanView(_View):
         self.ids.setFont(mono_font(10))
         c1.body.addWidget(self.ids, 1)
         split.addWidget(c1)
-        c2 = Card(_T("📜 Потік кадрів"))
+        c2 = Card(_T("Потік кадрів"))
         self.log = QListWidget()
         self.log.setFont(mono_font(9))
         c2.body.addWidget(self.log, 1)

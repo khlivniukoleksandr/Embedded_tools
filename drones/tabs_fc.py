@@ -7,12 +7,13 @@ import time
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QGridLayout,
-                             QHBoxLayout, QHeaderView, QLabel, QMessageBox, QProgressBar, QSlider, QSpinBox, QSplitter,
+                             QHBoxLayout, QHeaderView, QFrame, QLabel, QMenu, QMessageBox, QProgressBar, QScrollArea, QSlider, QSpinBox, QSplitter,
                              QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import CaptionLabel, ComboBox, LineEdit, PrimaryPushButton, PushButton, TransparentPushButton
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import Card, Chip, LogView, kind_color, mono_font, set_secondary
 
 from core.app_settings import settings
-from core.ui import Card, Chip, LogView, mono_font
 from .widgets import Gauge, SeriesPlot
 
 
@@ -51,12 +52,22 @@ class BetaflightTab(QWidget):
             grid.addWidget(w, i // 3, i % 3)
         st.body.addLayout(grid)
         r = QHBoxLayout()
-        for t, fn, ask in ((_T("↻ Перезавантажити"), self.ses.reboot, True),
-                           (_T("Калібрувати акселерометр"), self.ses.calibrate_acc, True),
-                           (_T("Калібрувати компас"), self.ses.calibrate_mag, True)):
-            b = PushButton(t)
-            b.clicked.connect(lambda _=False, f=fn, tt=t: self._confirm(_TF("{0}? Польотник має лежати рівно й нерухомо.", tt), f))
-            r.addWidget(b)
+        # перезавантаження — окрема кнопка, калібрування — у меню: колонка вужча, вкладка вміщається в 1366 px
+        def ask(title, fn):
+            return lambda _=False: self._confirm(_TF("{0}? Польотник має лежати рівно й нерухомо.", title), fn)
+
+        reboot = _T("↻ Перезавантажити")
+        b = PushButton(FIF.SYNC, reboot.replace("↻ ", ""))
+        b.clicked.connect(ask(reboot, self.ses.reboot))
+        r.addWidget(b)
+        cal_menu = QMenu(self)
+        for t, fn in ((_T("Калібрувати акселерометр"), self.ses.calibrate_acc),
+                      (_T("Калібрувати компас"), self.ses.calibrate_mag)):
+            cal_menu.addAction(t, ask(t, fn))
+        b = PushButton(FIF.SEND, _T("Калібрування"))
+        b.setMenu(cal_menu)
+        r.addWidget(b)
+        r.addStretch(1)
         st.body.addLayout(r)
         ll.addWidget(st)
         mc = Card(_T("Мотори"), _T("Тест моторів — ЛИШЕ БЕЗ ПРОПЕЛЕРІВ. Після зняття галочки мотори зупиняються."))
@@ -91,13 +102,18 @@ class BetaflightTab(QWidget):
         r.addWidget(self.slider, 1)
         self.slider_lbl = QLabel("1000")
         r.addWidget(self.slider_lbl)
-        b = PushButton(_T("⏹ Стоп"))
+        b = PushButton(FIF.CLOSE, _T("Стоп"))
         b.clicked.connect(lambda: self.props_off.setChecked(False))
         r.addWidget(b)
         mc.body.addLayout(r)
         ll.addWidget(mc)
         ll.addStretch(1)
-        sp.addWidget(left)
+        left_scroll = QScrollArea()
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        left_scroll.setWidget(left)
+        left_scroll.setMinimumWidth(left.minimumSizeHint().width() + 12)
+        sp.addWidget(left_scroll)
         # ---------- права колонка: CLI ----------
         right = QWidget()
         rl = QVBoxLayout(right)
@@ -107,30 +123,35 @@ class BetaflightTab(QWidget):
         r.addWidget(self.cli_chip)
         for t, cmd in (("diff all", "diff all"), ("dump", "dump"), ("status", "status"), ("version", "version"),
                        ("get", "get "), ("tasks", "tasks")):
-            b = PushButton(t)
+            b = TransparentPushButton(t)
+            b.setToolTip(_TF("Надіслати в CLI: {0}", cmd.strip()))
             b.clicked.connect(lambda _=False, c=cmd: self._quick(c))
             r.addWidget(b)
         r.addStretch(1)
         rl.addLayout(r)
         r = QHBoxLayout()
-        b = PrimaryPushButton(_T("💾 Резервна копія (diff all)"))
+        b = PrimaryPushButton(FIF.SAVE, _T("Резервна копія"))
+        b.setToolTip(_T("Зберегти diff all у файл"))
         b.clicked.connect(self._backup)
         r.addWidget(b)
-        b = PushButton(_T("⚖ Порівняти…"))
+        b = PushButton(FIF.SCROLL, _T("Порівняти…"))
         b.setToolTip(_T("Порівняти поточний diff all з файлом або два файли між собою"))
         b.clicked.connect(self._compare)
         r.addWidget(b)
-        b = PushButton(_T("📂 Відновити з файлу…"))
+        b = PushButton(FIF.FOLDER, _T("Відновити…"))
         b.setToolTip(_T("Надіслати команди з файлу diff/dump у CLI (потім — save)"))
         b.clicked.connect(self._restore)
         r.addWidget(b)
         r.addStretch(1)
-        b = PushButton(_T("💾 save + перезапуск"))
-        b.clicked.connect(lambda: self._confirm(_T("Зберегти зміни (save) і перезавантажити польотник?"),
-                                                lambda: self.ses.exit_cli(save=True)))
-        r.addWidget(b)
-        b = PushButton(_T("exit без збереження"))
-        b.clicked.connect(lambda: self.ses.exit_cli(save=False))
+        exit_menu = QMenu(self)
+        exit_menu.addAction(_T("save + перезапуск"),
+                            lambda: self._confirm(_T("Зберегти зміни (save) і перезавантажити польотник?"),
+                                                  lambda: self.ses.exit_cli(save=True)))
+        exit_menu.addAction(_T("exit без збереження"),
+                            lambda: self._confirm(_T("Вийти з CLI без збереження? Незбережені зміни буде втрачено."),
+                                                  lambda: self.ses.exit_cli(save=False)))
+        b = PushButton(FIF.RETURN, _T("Вийти з CLI"))
+        b.setMenu(exit_menu)
         r.addWidget(b)
         rl.addLayout(r)
         self.cli_out = LogView(20000)
@@ -316,7 +337,7 @@ def show_cfg_diff(parent, a, b, labels):
         for c, v in ((1, va), (2, vb)):
             it = QTableWidgetItem(v if v is not None else "—")
             if v is None:
-                it.setForeground(QColor("#9ca3af"))
+                it.setForeground(QColor(kind_color("dim")))
             t.setItem(i, c, it)
     lay.addWidget(t, 1)
     d.exec()
@@ -334,7 +355,7 @@ class ElrsTab(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         r = QHBoxLayout()
-        b = PrimaryPushButton(_T("📡 Знайти пристрої (ping)"))
+        b = PrimaryPushButton(FIF.WIFI, _T("Знайти пристрої (ping)"))
         b.clicked.connect(self._ping)
         r.addWidget(b)
         r.addWidget(QLabel(_T("Синхробайт")))
@@ -348,7 +369,7 @@ class ElrsTab(QWidget):
         self.dev.setMinimumWidth(260)
         self.dev.currentIndexChanged.connect(self._dev_changed)
         r.addWidget(self.dev)
-        self.b_load = PushButton(_T("⬇ Прочитати параметри"))
+        self.b_load = PushButton(FIF.DOWNLOAD, _T("Прочитати параметри"))
         self.b_load.clicked.connect(self._load)
         r.addWidget(self.b_load)
         r.addStretch(1)
@@ -373,9 +394,9 @@ class ElrsTab(QWidget):
         rl.addLayout(grid)
         self.plot = SeriesPlot()
         rl.addWidget(self.plot, 1)
-        self.dev_info = QLabel("")
+        self.dev_info = CaptionLabel("")
         self.dev_info.setWordWrap(True)
-        self.dev_info.setStyleSheet("color: gray;")
+        set_secondary(self.dev_info)
         rl.addWidget(self.dev_info)
         sp.addWidget(right)
         sp.setSizes([560, 520])
@@ -458,11 +479,11 @@ class ElrsTab(QWidget):
                 sb.editingFinished.connect(lambda s=sb, ff=f: self.cf.write(self.addr, ff, s.value()))
                 self.tree.setItemWidget(it, 1, sb)
             elif t == T_COMMAND:
-                b = PushButton(_T("▶ Виконати"))
+                b = PushButton(FIF.PLAY, _T("Виконати"))
                 b.clicked.connect(lambda _=False, ff=f: self._command(ff))
                 self.tree.setItemWidget(it, 2, b)
             elif t in (T_INFO, T_STRING):
-                it.setForeground(1, QColor("#9ca3af"))
+                it.setForeground(1, QColor(kind_color("dim")))
 
     def _command(self, f):
         if QMessageBox.question(self, "ELRS", _TF("Виконати «{0}»?", f["name"])) == QMessageBox.StandardButton.Yes:
@@ -549,11 +570,11 @@ class DroneCanTab(QWidget):
         dl = QVBoxLayout(det)
         dl.setContentsMargins(6, 0, 0, 0)
         r = QHBoxLayout()
-        for t, fn in ((_T("ℹ Інфо"), lambda n: self.bus.get_node_info(n)),
-                      (_T("⚙ Параметри"), self._read_params),
-                      (_T("💾 Зберегти у вузлі"), lambda n: self.bus.param_save(n)),
-                      (_T("↻ Перезапуск"), self._restart)):
-            b = PushButton(t)
+        for icon, t, fn in ((FIF.INFO, _T("Інфо"), lambda n: self.bus.get_node_info(n)),
+                            (FIF.SETTING, _T("Параметри"), self._read_params),
+                            (FIF.SAVE, _T("Зберегти у вузлі"), lambda n: self.bus.param_save(n)),
+                            (FIF.SYNC, _T("Перезапуск"), self._restart)):
+            b = PushButton(icon, t)
             b.clicked.connect(lambda _=False, f=fn: self._act(f))
             r.addWidget(b)
         dl.addLayout(r)
@@ -700,12 +721,12 @@ class DroneCanTab(QWidget):
                     self.nodes.setItem(i, c, it)
                 if it.text() != v:
                     it.setText(v)
-            col = {"OK": "#22c55e", "WARNING": "#f59e0b", "ERROR": "#ef4444", "CRITICAL": "#ef4444"}.get(r["health"])
+            col = kind_color({"OK": "ok", "WARNING": "warn", "ERROR": "err", "CRITICAL": "err"}.get(r["health"], ""))
             if col:
                 self.nodes.item(i, 2).setForeground(QColor(col))
             if r["age"] > 3:
                 for c in range(7):
-                    self.nodes.item(i, c).setForeground(QColor("#9ca3af"))
+                    self.nodes.item(i, c).setForeground(QColor(kind_color("dim")))
         if sel is not None:
             for i, r in enumerate(rows):
                 if r["id"] == sel and self.nodes.currentRow() != i:

@@ -390,7 +390,7 @@ class CustomDecoder(Decoder):
         self.spec = spec
         self.key = "custom:" + spec["id"]
         self.title = "🛠 " + spec["name"]
-        self.hint = spec.get("notes") or _T("Власний протокол. Змінити формат: «🛠 Власні протоколи…».")
+        self.hint = spec.get("notes") or _T("Власний протокол. Змінити формат: «Власні…».")
         self.port = {"baud": int(spec.get("baud") or 115200), "parity": "N", "stop": 1}
         self.kind = spec.get("kind") or "binary"
         self.text_based = self.kind != "binary"

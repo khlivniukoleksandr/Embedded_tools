@@ -1,15 +1,16 @@
-"""Вкладка «📊 Статистика» Serial-монітора: плитки, графіки швидкості й рядків, паузи між даними, рівні логів,
+"""Вкладка «Статистика» Serial-монітора: плитки, графіки швидкості й рядків, паузи між даними, рівні логів,
 найчастіші байти, пакети / CRC, протокол, з'єднання."""
 import time
 
 from PyQt6.QtCore import QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter
 from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget, QFrame
-from qfluentwidgets import CaptionLabel, PushButton, StrongBodyLabel
+from qfluentwidgets import CaptionLabel, StrongBodyLabel, TransparentPushButton
+from qfluentwidgets import FluentIcon as FIF
 
 from core.charts import LineChart
 from core.i18n import _T, _TF
-from core.ui import copy_text, human_size, kind_color
+from core.ui import copy_text, human_size, kind_color, set_secondary
 from .protocols.widgets import Tile, _fg, _grid, _muted
 from .stats import GAP_BUCKETS, fmt_dur, fmt_rate
 
@@ -72,13 +73,12 @@ class StatsView(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 8, 0, 0)
         bar = QHBoxLayout()
-        self.since = CaptionLabel("")
-        self.since.setStyleSheet("color: gray;")
+        self.since = set_secondary(CaptionLabel(""))
         bar.addWidget(self.since, 1)
-        b = PushButton(_T("📋 Копіювати звіт"))
+        b = TransparentPushButton(FIF.COPY, _T("Копіювати звіт"))
         b.clicked.connect(lambda: copy_text(self.report()))
         bar.addWidget(b)
-        b = PushButton(_T("↺ Скинути статистику"))
+        b = TransparentPushButton(FIF.CANCEL, _T("Скинути статистику"))
         b.clicked.connect(self.reset_requested.emit)
         bar.addWidget(b)
         outer.addLayout(bar)
@@ -118,10 +118,9 @@ class StatsView(QWidget):
         charts.addWidget(self.b_gaps, 1, 0)
         charts.addWidget(self.b_levels, 1, 1)
         charts.addWidget(self.b_bytes, 2, 0)
-        hint = StrongBodyLabel(_T("💡 Що помічено"))
-        self.hint = CaptionLabel("")
+        hint = StrongBodyLabel(_T("Що помічено"))
+        self.hint = set_secondary(CaptionLabel(""))
         self.hint.setWordWrap(True)
-        self.hint.setStyleSheet("color: gray;")
         hv = QVBoxLayout()
         hv.addWidget(hint)
         hv.addWidget(self.hint)

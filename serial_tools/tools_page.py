@@ -9,14 +9,18 @@ import os
 import struct
 
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                              QMessageBox, QPlainTextEdit, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
                              QVBoxLayout, QWidget)
-from qfluentwidgets import CheckBox, ComboBox, LineEdit, PrimaryPushButton, PushButton, SpinBox
+from qfluentwidgets import (
+    CaptionLabel, CheckBox, ComboBox, LineEdit, PrimaryPushButton, PushButton, SpinBox, ToolButton,
+)
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import (
+    Card, PageHeader, copy_text, escape_text_to_bytes, field, human_size, mono_font, parse_hex_bytes, parse_int,
+    set_kind_color, set_secondary, theme_icon,
+)
 
-from core.ui import (Card, PageHeader, copy_text, escape_text_to_bytes, field, human_size, kind_color, mono_font,
-                     parse_hex_bytes, parse_int)
 from . import crc as crcmod
 
 
@@ -83,7 +87,7 @@ class CrcTab(QWidget):
             self.mode.addItem(v, userData=k)
         self.mode.currentIndexChanged.connect(self._schedule)
         r.addLayout(field(_T("Вхідні дані"), self.mode))
-        b_file = PushButton(_T("📄 Файл…"))
+        b_file = PushButton(FIF.DOCUMENT, _T("Файл…"))
         b_file.clicked.connect(self._pick_file)
         r.addLayout(field(" ", b_file))
         r.addStretch(1)
@@ -93,11 +97,11 @@ class CrcTab(QWidget):
         self.input.setPlaceholderText(_T("Напр.: 01 03 00 00 00 0A   або текст 123456789"))
         self.input.textChanged.connect(self._on_text)
         ll.addWidget(self.input, 1)
-        self.info = QLabel("")
-        self.info.setStyleSheet("color: gray;")
+        self.info = CaptionLabel("")
+        set_secondary(self.info)
         ll.addWidget(self.info)
 
-        rev = Card(_T("🔎 Який це CRC?"), _T("Вставте дані і значення CRC з пакета — знайду алгоритми, що дають саме його "
+        rev = Card(_T("Який це CRC?"), _T("Вставте дані і значення CRC з пакета — знайду алгоритми, що дають саме його "
                                      "(перевіряю обидва порядки байтів)."))
         rr = QHBoxLayout()
         self.expected = LineEdit()
@@ -113,7 +117,7 @@ class CrcTab(QWidget):
         rev.body.addWidget(self.rev_result)
         ll.addWidget(rev)
 
-        cust = Card(_T("⚙ Власний CRC"))
+        cust = Card(_T("Власний CRC"))
         g = QGridLayout()
         self.c_width = SpinBox()
         self.c_width.setRange(8, 64)
@@ -202,9 +206,9 @@ class CrcTab(QWidget):
             data = self.data()
         except (ValueError, binascii.Error) as e:
             self.info.setText(f"⚠ {e}")
-            self.info.setStyleSheet(f"color: {kind_color('err')};")
+            set_kind_color(self.info, "err")
             return
-        self.info.setStyleSheet("color: gray;")
+        set_secondary(self.info)
         self.info.setText(_TF('{0} байт', len(data)) + (f"  ·  {human_size(len(data))}" if len(data) > 1024 else ""))
         self._custom(data)
         if len(data) > 256 * 1024:
@@ -421,13 +425,14 @@ class ConvertTab(QWidget):
         self.src.setCurrentIndex(0)
         self.dst.setCurrentIndex(2)
         r.addLayout(field(_T("З формату"), self.src))
-        b_sw = PushButton("⇄")
+        b_sw = ToolButton(FIF.SYNC)
+        b_sw.setToolTip(_T("Поміняти формати місцями"))
         b_sw.clicked.connect(self._swap)
         r.addLayout(field(" ", b_sw))
         r.addLayout(field(_T("У формат"), self.dst))
         r.addStretch(1)
-        self.lbl = QLabel("")
-        self.lbl.setStyleSheet("color: gray;")
+        self.lbl = CaptionLabel("")
+        set_secondary(self.lbl)
         r.addWidget(self.lbl)
         lay.addLayout(r)
         split = QSplitter(Qt.Orientation.Vertical)
@@ -488,17 +493,17 @@ class FileTab(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         r = QHBoxLayout()
-        b = PrimaryPushButton(_T("📂 Відкрити файл…"))
+        b = PrimaryPushButton(FIF.FOLDER, _T("Відкрити файл…"))
         b.clicked.connect(self.pick)
         r.addWidget(b)
-        self.lbl = QLabel(_T("Перетягніть або оберіть бінарник / прошивку"))
-        self.lbl.setStyleSheet("color: gray;")
+        self.lbl = CaptionLabel(_T("Перетягніть або оберіть бінарник / прошивку"))
+        set_secondary(self.lbl)
         r.addWidget(self.lbl, 1)
         self.name = LineEdit()
         self.name.setText("firmware_bin")
         self.name.setFixedWidth(180)
         r.addLayout(field(_T("Ім'я C-масиву"), self.name))
-        b2 = PushButton(_T("💾 Зберегти .h"))
+        b2 = PushButton(FIF.SAVE, _T("Зберегти .h"))
         b2.clicked.connect(self.save_header)
         r.addLayout(field(" ", b2))
         lay.addLayout(r)
@@ -584,19 +589,24 @@ class ToolsPage(QWidget):
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.crc = CrcTab()
-        self.tabs.addTab(self.crc, _T("🔢 CRC / контрольні суми"))
-        self.tabs.addTab(NumberTab(), _T("🔁 Конвертер чисел"))
-        self.tabs.addTab(ConvertTab(), _T("🔤 Перетворення даних"))
+        self.tabs.addTab(self.crc, theme_icon(FIF.FINGERPRINT), _T("CRC / контрольні суми"))
+        self.tabs.addTab(NumberTab(), theme_icon(FIF.SYNC), _T("Конвертер чисел"))
+        self.tabs.addTab(ConvertTab(), theme_icon(FIF.FONT), _T("Перетворення даних"))
         self.file_tab = FileTab()
-        self.tabs.addTab(self.file_tab, _T("📄 Файл / C-масив"))
+        self.tabs.addTab(self.file_tab, theme_icon(FIF.DOCUMENT), _T("Файл / C-масив"))
         from .devtools.calc_tab import CalcTab
         from .devtools.elf_size import ElfSizeTab
         from .devtools.tabs import CodecTab, StructTab, TableGenTab, TextToolsTab
-        self.tabs.addTab(CalcTab(), _T("🧮 Калькулятори"))
-        self.tabs.addTab(StructTab(), _T("🧱 C-структури"))
-        self.tabs.addTab(CodecTab(), _T("📦 Кодування кадрів"))
-        self.tabs.addTab(TextToolsTab(), "🔍 Regex / printf")
-        self.tabs.addTab(TableGenTab(), _T("📈 Генератор таблиць"))
+        self.tabs.addTab(CalcTab(), theme_icon(FIF.UNIT), _T("Калькулятори"))
+        self.tabs.addTab(StructTab(), theme_icon(FIF.LAYOUT), _T("C-структури"))
+        self.tabs.addTab(CodecTab(), theme_icon(FIF.ZIP_FOLDER), _T("Кодування кадрів"))
+        self.tabs.addTab(TextToolsTab(), theme_icon(FIF.SEARCH), "Regex / printf")
+        self.tabs.addTab(TableGenTab(), theme_icon(FIF.MARKET), _T("Генератор таблиць"))
         self.elf_tab = ElfSizeTab()
-        self.tabs.addTab(self.elf_tab, _T("📊 Розмір прошивки"))
+        self.tabs.addTab(self.elf_tab, theme_icon(FIF.PIE_SINGLE), _T("Розмір прошивки"))
         lay.addWidget(self.tabs, 1)
+
+    def heightForWidth(self, width):
+        # оболонка кладе сторінку в QScrollArea, а та бере висоту з heightForWidth («бажана» висота з
+        # перенесенням рядків) — сторінка ставала вищою за вікно; беремо мінімальну висоту
+        return self.minimumSizeHint().height()

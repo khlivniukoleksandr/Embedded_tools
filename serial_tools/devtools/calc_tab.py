@@ -4,9 +4,9 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QListWidget, QSplitter,
                              QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit
+from qfluentwidgets import CaptionLabel, ComboBox, LineEdit, SubtitleLabel
+from core.ui import copy_text, kind_color, mono_font, set_secondary
 
-from core.ui import copy_text, kind_color, mono_font
 from .calcs import CALCS
 
 
@@ -24,15 +24,13 @@ class CalcTab(QWidget):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(8, 0, 0, 0)
-        self.title = QLabel("")
-        self.title.setStyleSheet("font-weight: 700; font-size: 15px;")
+        self.title = SubtitleLabel("")
         rl.addWidget(self.title)
         self.form_box = QWidget()
         self.form = QFormLayout(self.form_box)
         self.form.setContentsMargins(0, 0, 0, 0)
         rl.addWidget(self.form_box)
-        hint = QLabel(_T("Можна писати з префіксами: 4.7k, 4k7, 100n, 16M, 2.2u. Подвійний клік по результату — копіювати."))
-        hint.setStyleSheet("color: gray; font-size: 11px;")
+        hint = set_secondary(CaptionLabel(_T("Можна писати з префіксами: 4.7k, 4k7, 100n, 16M, 2.2u. Подвійний клік по результату — копіювати.")))
         rl.addWidget(hint)
         self.out = QTableWidget(0, 2)
         self.out.setHorizontalHeaderLabels([_T("Величина"), _T("Результат")])
@@ -46,9 +44,9 @@ class CalcTab(QWidget):
         self.swatch = QLabel("")
         self.swatch.setTextFormat(Qt.TextFormat.RichText)
         rl.addWidget(self.swatch)
-        self.note = QLabel("")
+        self.note = CaptionLabel("")
         self.note.setWordWrap(True)
-        self.note.setStyleSheet("color: gray;")
+        set_secondary(self.note)
         rl.addWidget(self.note)
         sp.addWidget(right)
         sp.setSizes([280, 800])

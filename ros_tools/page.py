@@ -9,12 +9,16 @@ from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout,
                              QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox,
-                             QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget,
+                             QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTableWidget,
                              QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit, PushButton
+from qfluentwidgets import BodyLabel, CaptionLabel, ComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import (
+    Card, Chip, EmptyState, LogView, PageHeader, StatusBadge, copy_text, kind_color, mono_font,
+    set_secondary, theme_icon,
+)
 
 from core.app_settings import settings
-from core.ui import Card, Chip, LogView, PageHeader, copy_text, is_dark, kind_color, mono_font
 from .client import DISTROS, RMWS, RosLink
 
 HIDDEN_TOPICS = ("/parameter_events", "/rosout")
@@ -150,7 +154,7 @@ class GraphView(QWidget):
         fg = self.palette().windowText().color()
         w, h = self.width(), self.height()
         if not getattr(self, "_e", None):
-            p.setPen(QColor("gray"))
+            p.setPen(QColor(kind_color("dim")))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, _T("Зв'язків вузол ↔ тема ще немає (оновіть граф)"))
             return
         xs = [w * 0.17, w * 0.5, w * 0.83]
@@ -193,7 +197,7 @@ class GraphView(QWidget):
             p.setPen(fg)
             p.drawText(r.adjusted(6, 0, -6, 0), Qt.AlignmentFlag.AlignCenter,
                        p.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, int(r.width() - 12)))
-        p.setPen(QColor("gray"))
+        p.setPen(QColor(kind_color("dim")))
         for c, t in enumerate((_T("видавці"), _T("теми"), _T("підписники"))):
             p.drawText(QRectF(xs[c] - 60, -2, 120, 14), Qt.AlignmentFlag.AlignCenter, t)
 
@@ -228,12 +232,12 @@ class GraphTab(_Tab):
         self.chk_sys = QCheckBox(_T("службові теми"))
         self.chk_sys.toggled.connect(self._sys_toggled)
         bar.addWidget(self.chk_sys)
-        b = PushButton(_T("📈 Виміряти частоти"))
+        b = PushButton(FIF.MARKET, _T("Виміряти частоти"))
         b.setToolTip(_T("Підписатися на всі теми на 2 с і виміряти частоту й потік даних"))
         b.clicked.connect(self._measure)
         self.btn_hz = b
         bar.addWidget(b)
-        b = PushButton(_T("🔄 Оновити"))
+        b = PushButton(FIF.SYNC, _T("Оновити"))
         b.clicked.connect(lambda: self.page.refresh_graph(full=True))
         bar.addWidget(b)
         lay.addLayout(bar)
@@ -324,11 +328,12 @@ class GraphTab(_Tab):
 
     def _measure(self):
         self.btn_hz.setEnabled(False)
-        self.btn_hz.setText(_T("⏳ вимірювання…"))
+        self.btn_hz.setText(_T("вимірювання…"))
 
         def done(ok, res):
             self.btn_hz.setEnabled(True)
-            self.btn_hz.setText(_T("📈 Виміряти частоти"))
+            self.btn_hz.setText(_T("Виміряти частоти"))
+            self.btn_hz.setIcon(FIF.MARKET)
             if ok:
                 self.hz = res
                 self._fill()
@@ -381,7 +386,7 @@ class GraphTab(_Tab):
             subs = res.get("subscribers", [])
             if any(p["reliability"] == "best_effort" for p in pubs) and any(s["reliability"] == "reliable" for s in subs
                                                                             if s["node"] != "/edt_ros_agent"):
-                lines.append("<br><span style='color:#d68910'>⚠ " + _T(
+                lines.append(f"<br><span style='color:{kind_color('warn')}'>⚠ " + _T(
                     "Видавець best_effort, а підписник reliable — QoS несумісні, повідомлення не доходять.") + "</span>")
             QMessageBox.information(self, _T("Тема"), "<br>".join(lines))
         self.link.request("topic_info", done, topic=name)
@@ -422,7 +427,7 @@ class EchoTab(_Tab):
         self.topic.setMinimumWidth(220)
         bar.addWidget(QLabel(_T("Тема:")))
         bar.addWidget(self.topic, 1)
-        b = PushButton(_T("➕ Підписатися"))
+        b = PushButton(FIF.ADD, _T("Підписатися"))
         b.clicked.connect(lambda: self.add(self.topic.currentText()))
         bar.addWidget(b)
         bar.addWidget(QLabel(_T("показувати до")))
@@ -433,7 +438,7 @@ class EchoTab(_Tab):
         self.max_hz.setToolTip(_T("Частота оновлення перегляду (частота й потік рахуються за всіма повідомленнями)"))
         self.max_hz.valueChanged.connect(self._set_rate)
         bar.addWidget(self.max_hz)
-        self.btn_pause = PushButton(_T("⏸ Пауза"))
+        self.btn_pause = PushButton(FIF.PAUSE, _T("Пауза"))
         self.btn_pause.setCheckable(True)
         bar.addWidget(self.btn_pause)
         lay.addLayout(bar)
@@ -446,7 +451,7 @@ class EchoTab(_Tab):
         self.subs_list.currentTextChanged.connect(self._show)
         ll.addWidget(QLabel(_T("<b>Підписки</b>")))
         ll.addWidget(self.subs_list, 1)
-        b = PushButton(_T("✖ Відписатися"))
+        b = PushButton(FIF.CLOSE, _T("Відписатися"))
         b.clicked.connect(self._remove)
         ll.addWidget(b)
         split.addWidget(left)
@@ -479,10 +484,10 @@ class EchoTab(_Tab):
         self.plot = LivePlot(max_points=600)
         rl.addWidget(self.plot, 1)
         pb = QHBoxLayout()
-        b = PushButton(_T("🧹 Очистити"))
+        b = PushButton(FIF.BROOM, _T("Очистити"))
         b.clicked.connect(self.plot.clear)
         pb.addWidget(b)
-        b = PushButton(_T("💾 CSV"))
+        b = PushButton(FIF.SAVE, _T("CSV"))
         b.clicked.connect(self._save_csv)
         pb.addWidget(b)
         pb.addStretch(1)
@@ -678,16 +683,15 @@ class Teleop(QWidget):
         self.tab = tab
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         lay = QVBoxLayout(self)
-        row = QHBoxLayout()
+        # поля в сітці «підпис — значення»: картка лишається вузькою, і вкладка вміщається в 1366 px
+        form = QGridLayout()
+        form.setHorizontalSpacing(8)
         self.topic = LineEdit()
         self.topic.setText(settings.get("ros2_teleop_topic") or "/cmd_vel")
-        row.addWidget(QLabel(_T("Тема:")))
-        row.addWidget(self.topic, 1)
+        form.addWidget(QLabel(_T("Тема:")), 0, 0)
+        form.addWidget(self.topic, 0, 1)
         self.stamped = QCheckBox("TwistStamped")
         self.stamped.setToolTip(_T("Новіші драйвери (ros2_control, Nav2 у Jazzy) очікують geometry_msgs/TwistStamped"))
-        row.addWidget(self.stamped)
-        lay.addLayout(row)
-        row = QHBoxLayout()
         self.lin = QDoubleSpinBox()
         self.lin.setRange(0.01, 10)
         self.lin.setValue(float(settings.get("ros2_teleop_lin") or 0.3))
@@ -696,12 +700,12 @@ class Teleop(QWidget):
         self.ang.setRange(0.01, 10)
         self.ang.setValue(float(settings.get("ros2_teleop_ang") or 1.0))
         self.ang.setSuffix(" rad/s")
-        row.addWidget(QLabel(_T("лінійна")))
-        row.addWidget(self.lin)
-        row.addWidget(QLabel(_T("кутова")))
-        row.addWidget(self.ang)
-        row.addStretch(1)
-        lay.addLayout(row)
+        form.addWidget(QLabel(_T("лінійна")), 1, 0)
+        form.addWidget(self.lin, 1, 1)
+        form.addWidget(QLabel(_T("кутова")), 2, 0)
+        form.addWidget(self.ang, 2, 1)
+        form.addWidget(self.stamped, 3, 1)
+        lay.addLayout(form)
         grid = QGridLayout()
         self.moves = {}
         spec = [("↖", 0, 0, 1, 1), ("↑", 0, 1, 1, 0), ("↗", 0, 2, 1, -1), ("←", 1, 0, 0, 1), ("■", 1, 1, 0, 0),
@@ -721,8 +725,8 @@ class Teleop(QWidget):
         g = QWidget()
         g.setLayout(grid)
         lay.addWidget(g, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.lbl = QLabel(_T("Клацніть сюди й керуйте клавішами W/A/S/D або стрілками; пробіл — стоп."))
-        self.lbl.setStyleSheet("color: gray;")
+        self.lbl = CaptionLabel(_T("Клацніть сюди й керуйте клавішами W/A/S/D або стрілками; пробіл — стоп."))
+        set_secondary(self.lbl)
         self.lbl.setWordWrap(True)
         lay.addWidget(self.lbl)
         self.active = False
@@ -822,7 +826,7 @@ class PublishTab(_Tab):
     def __init__(self, page):
         super().__init__(page)
         lay = QHBoxLayout(self)
-        left = Card(_T("📤 Публікація"), _T("JSON або YAML, як у «ros2 topic pub»; «Шаблон» підставляє всі поля типу"))
+        left = Card(_T("Публікація"), _T("JSON або YAML, як у «ros2 topic pub»; «Шаблон» підставляє всі поля типу"))
         f = QGridLayout()
         self.topic = ComboBox()
         self.topic.setMinimumWidth(200)
@@ -845,7 +849,7 @@ class PublishTab(_Tab):
         self.editor.setPlaceholderText('{"data": "hello"}\n\nабо YAML:\nlinear: {x: 0.5}\nangular: {z: 0.3}')
         left.body.addWidget(self.editor, 1)
         row = QHBoxLayout()
-        b = PushButton(_T("🧩 Шаблон"))
+        b = PushButton(FIF.APPLICATION, _T("Шаблон"))
         b.clicked.connect(self._template)
         row.addWidget(b)
         row.addWidget(QLabel(_T("частота")))
@@ -862,7 +866,7 @@ class PublishTab(_Tab):
         self.auto_hdr.setToolTip(_T("Заповнювати header.stamp поточним часом при кожній публікації"))
         row.addWidget(self.auto_hdr)
         row.addStretch(1)
-        b = PushButton(_T("▶ Публікувати"))
+        b = PrimaryPushButton(FIF.PLAY, _T("Публікувати"))
         b.clicked.connect(self._publish)
         row.addWidget(b)
         left.body.addLayout(row)
@@ -870,11 +874,11 @@ class PublishTab(_Tab):
         self.active.setMaximumHeight(150)
         left.body.addWidget(QLabel(_T("<b>Активні видавці</b>")))
         left.body.addWidget(self.active)
-        b = PushButton(_T("⏹ Зупинити вибраного"))
+        b = PushButton(FIF.CLOSE, _T("Зупинити вибраного"))
         b.clicked.connect(self._stop_sel)
         left.body.addWidget(b)
         lay.addWidget(left, 3)
-        right = Card(_T("🎮 Телекерування"), _T("Twist для мобільного робота: кнопки або клавіатура"))
+        right = Card(_T("Телекерування"), _T("Twist для мобільного робота: кнопки або клавіатура"))
         self.teleop = Teleop(self)
         right.body.addWidget(self.teleop)
         right.body.addStretch(1)
@@ -1012,7 +1016,7 @@ class ServicesTab(_Tab):
         self.table.itemSelectionChanged.connect(self._selected)
         ll.addWidget(self.table, 1)
         lay.addWidget(left, 1)
-        right = Card(_T("🔧 Виклик сервісу"), _T("Запит — JSON або YAML; поля підставляються автоматично"))
+        right = Card(_T("Виклик сервісу"), _T("Запит — JSON або YAML; поля підставляються автоматично"))
         self.name = QLabel("—")
         self.name.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         right.body.addWidget(self.name)
@@ -1027,7 +1031,7 @@ class ServicesTab(_Tab):
         self.timeout.setSuffix(" s")
         row.addWidget(self.timeout)
         row.addStretch(1)
-        b = PushButton(_T("📞 Викликати"))
+        b = PushButton(FIF.PHONE, _T("Викликати"))
         b.clicked.connect(self._call)
         row.addWidget(b)
         right.body.addLayout(row)
@@ -1104,14 +1108,14 @@ class ParamsTab(_Tab):
         self.node = ComboBox()
         self.node.setMinimumWidth(220)
         bar.addWidget(self.node)
-        b = PushButton(_T("📥 Завантажити"))
+        b = PushButton(FIF.DOWNLOAD, _T("Завантажити"))
         b.clicked.connect(self.load)
         bar.addWidget(b)
         self.filter = LineEdit()
         self.filter.setPlaceholderText(_T("фільтр…"))
         self.filter.textChanged.connect(self._apply_filter)
         bar.addWidget(self.filter, 1)
-        b = PushButton(_T("💾 YAML…"))
+        b = PushButton(FIF.SAVE, _T("YAML…"))
         b.setToolTip(_T("Зберегти параметри у форматі ros2 param dump (для --params-file)"))
         b.clicked.connect(self._dump)
         bar.addWidget(b)
@@ -1120,8 +1124,8 @@ class ParamsTab(_Tab):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.table.itemChanged.connect(self._edited)
         lay.addWidget(self.table, 1)
-        self.hint = QLabel(_T("Двічі клацніть значення, щоб змінити — нове значення одразу надсилається вузлу (set_parameters)."))
-        self.hint.setStyleSheet("color: gray;")
+        self.hint = CaptionLabel(_T("Двічі клацніть значення, щоб змінити — нове значення одразу надсилається вузлу (set_parameters)."))
+        set_secondary(self.hint)
         lay.addWidget(self.hint)
         self.params = []
 
@@ -1165,7 +1169,7 @@ class ParamsTab(_Tab):
             it = QTableWidgetItem(json.dumps(v, ensure_ascii=False) if isinstance(v, (list, bool)) else str(v))
             if p.get("read_only"):
                 it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                it.setForeground(QColor("gray"))
+                it.setForeground(QColor(kind_color("dim")))
             self.table.setItem(r, 2, it)
             d = p.get("description") or ""
             if p.get("range"):
@@ -1227,7 +1231,7 @@ class LogTab(_Tab):
         super().__init__(page)
         lay = QVBoxLayout(self)
         bar = QHBoxLayout()
-        self.btn = PushButton(_T("▶ Слухати /rosout"))
+        self.btn = PushButton(FIF.PLAY, _T("Слухати /rosout"))
         self.btn.setCheckable(True)
         self.btn.toggled.connect(self._toggle)
         bar.addWidget(self.btn)
@@ -1268,7 +1272,8 @@ class LogTab(_Tab):
             self._toggle(True)
 
     def _toggle(self, on):
-        self.btn.setText(_T("⏸ Зупинити") if on else _T("▶ Слухати /rosout"))
+        self.btn.setText(_T("Зупинити") if on else _T("Слухати /rosout"))
+        self.btn.setIcon(FIF.PAUSE if on else FIF.PLAY)
         if on:
             self.link.request("sub", lambda ok, r: ok or self.error(r), topic="/rosout", type="rcl_interfaces/msg/Log",
                               sid="rosout", max_hz=10000, depth=1000, trunc=4096)
@@ -1347,7 +1352,7 @@ class TfTab(_Tab):
         super().__init__(page)
         lay = QVBoxLayout(self)
         bar = QHBoxLayout()
-        self.btn = PushButton(_T("▶ Слухати /tf і /tf_static"))
+        self.btn = PushButton(FIF.PLAY, _T("Слухати /tf і /tf_static"))
         self.btn.setCheckable(True)
         self.btn.toggled.connect(self._toggle)
         bar.addWidget(self.btn)
@@ -1366,7 +1371,8 @@ class TfTab(_Tab):
             self._toggle(True)
 
     def _toggle(self, on):
-        self.btn.setText(_T("⏸ Зупинити") if on else _T("▶ Слухати /tf і /tf_static"))
+        self.btn.setText(_T("Зупинити") if on else _T("Слухати /tf і /tf_static"))
+        self.btn.setIcon(FIF.PAUSE if on else FIF.PLAY)
         self.link.request("tf", lambda ok, r: ok or self.error(r), on=on, reset=on)
         if on:
             self.tree.clear()
@@ -1436,11 +1442,11 @@ class ImageTab(_Tab):
             self.width_box.addItem(f"{w}px", w)
         self.width_box.setCurrentIndex(1)
         bar.addWidget(self.width_box)
-        self.btn = PushButton(_T("▶ Показати"))
+        self.btn = PushButton(FIF.PLAY, _T("Показати"))
         self.btn.setCheckable(True)
         self.btn.toggled.connect(self._toggle)
         bar.addWidget(self.btn)
-        b = PushButton(_T("📸 Зберегти кадр"))
+        b = PushButton(FIF.CAMERA, _T("Зберегти кадр"))
         b.clicked.connect(self._snapshot)
         bar.addWidget(b)
         lay.addLayout(bar)
@@ -1477,7 +1483,8 @@ class ImageTab(_Tab):
             self.btn.setChecked(True)
 
     def _toggle(self, on):
-        self.btn.setText(_T("⏹ Зупинити") if on else _T("▶ Показати"))
+        self.btn.setText(_T("Зупинити") if on else _T("Показати"))
+        self.btn.setIcon(FIF.CLOSE if on else FIF.PLAY)
         if on:
             self.link.request("sub", lambda ok, r: ok or self.error(r), topic=self.topic.currentText(), sid="img",
                               mode="image", max_hz=self.fps.value(), img_w=self.width_box.currentData(), depth=2)
@@ -1518,7 +1525,7 @@ class BagTab(_Tab):
     def __init__(self, page):
         super().__init__(page)
         lay = QHBoxLayout(self)
-        rec = Card(_T("⏺ Запис"), _T("ros2 bag record на машині, де працює ROS (локально або на роботі)"))
+        rec = Card(_T("Запис"), _T("ros2 bag record на машині, де працює ROS (локально або на роботі)"))
         self.all = QCheckBox(_T("усі теми (-a)"))
         self.all.setChecked(True)
         rec.body.addWidget(self.all)
@@ -1537,17 +1544,17 @@ class BagTab(_Tab):
             self.storage.addItem(t, s)
         row.addWidget(self.storage)
         rec.body.addLayout(row)
-        self.btn_rec = PushButton(_T("⏺ Почати запис"))
+        self.btn_rec = PushButton(FIF.VIDEO, _T("Почати запис"))
         self.btn_rec.setCheckable(True)
         self.btn_rec.toggled.connect(self._record)
         rec.body.addWidget(self.btn_rec)
         lay.addWidget(rec, 1)
-        play = Card(_T("▶ Відтворення та інформація"), _T("Шлях до каталогу bag на машині з ROS"))
+        play = Card(_T("Відтворення та інформація"), _T("Шлях до каталогу bag на машині з ROS"))
         row = QHBoxLayout()
         self.path = LineEdit()
         self.path.setPlaceholderText("~/bags/rec_…")
         row.addWidget(self.path, 1)
-        b = PushButton(_T("📂 Обрати…"))
+        b = PushButton(FIF.FOLDER, _T("Обрати…"))
         b.clicked.connect(self._browse)
         row.addWidget(b)
         play.body.addLayout(row)
@@ -1563,7 +1570,7 @@ class BagTab(_Tab):
         row.addWidget(self.rate)
         self.loop = QCheckBox(_T("по колу"))
         row.addWidget(self.loop)
-        self.btn_play = PushButton(_T("▶ Відтворити"))
+        self.btn_play = PushButton(FIF.PLAY, _T("Відтворити"))
         self.btn_play.setCheckable(True)
         self.btn_play.toggled.connect(self._play)
         row.addWidget(self.btn_play)
@@ -1590,8 +1597,10 @@ class BagTab(_Tab):
                 b.blockSignals(True)
                 b.setChecked(False)
                 b.blockSignals(False)
-            self.btn_rec.setText(_T("⏺ Почати запис"))
-            self.btn_play.setText(_T("▶ Відтворити"))
+            self.btn_rec.setText(_T("Почати запис"))
+            self.btn_rec.setIcon(FIF.VIDEO)
+            self.btn_play.setText(_T("Відтворити"))
+            self.btn_play.setIcon(FIF.PLAY)
 
     def preselect(self, topics):
         self.all.setChecked(False)
@@ -1634,10 +1643,12 @@ class BagTab(_Tab):
             # каталог bag створює сам ros2 bag; батьківський — створюємо
             self.link.request("run", None, cmd=["mkdir", "-p", base], any=True, rid="mk")
             self.path.setText(path)
-            self.btn_rec.setText(_T("⏹ Зупинити запис"))
+            self.btn_rec.setText(_T("Зупинити запис"))
+            self.btn_rec.setIcon(FIF.CLOSE)
             self._run(cmd, "rec")
         else:
-            self.btn_rec.setText(_T("⏺ Почати запис"))
+            self.btn_rec.setText(_T("Почати запис"))
+            self.btn_rec.setIcon(FIF.VIDEO)
             if self.rec_rid:
                 self.link.request("stop", lambda ok, r: self.log.log(_T("запис зупинено"), "ok"), rid=self.rec_rid)
                 self.rec_rid = None
@@ -1649,10 +1660,12 @@ class BagTab(_Tab):
                 self.btn_play.setChecked(False)
                 return
             cmd = ["ros2", "bag", "play", path, "-r", f"{self.rate.value():g}"] + (["-l"] if self.loop.isChecked() else [])
-            self.btn_play.setText(_T("⏹ Зупинити"))
+            self.btn_play.setText(_T("Зупинити"))
+            self.btn_play.setIcon(FIF.CLOSE)
             self._run(cmd, "play")
         else:
-            self.btn_play.setText(_T("▶ Відтворити"))
+            self.btn_play.setText(_T("Відтворити"))
+            self.btn_play.setIcon(FIF.PLAY)
             if self.play_rid:
                 self.link.request("stop", None, rid=self.play_rid)
                 self.play_rid = None
@@ -1692,13 +1705,15 @@ class BagTab(_Tab):
                 self.btn_rec.blockSignals(True)
                 self.btn_rec.setChecked(False)
                 self.btn_rec.blockSignals(False)
-                self.btn_rec.setText(_T("⏺ Почати запис"))
+                self.btn_rec.setText(_T("Почати запис"))
+                self.btn_rec.setIcon(FIF.VIDEO)
             if rid == self.play_rid:
                 self.play_rid = None
                 self.btn_play.blockSignals(True)
                 self.btn_play.setChecked(False)
                 self.btn_play.blockSignals(False)
-                self.btn_play.setText(_T("▶ Відтворити"))
+                self.btn_play.setText(_T("Відтворити"))
+                self.btn_play.setIcon(FIF.PLAY)
 
 
 # ================================ діагностика ================================
@@ -1762,15 +1777,20 @@ class Ros2Page(QWidget):
         self.link = RosLink(self)
         self.graph = {}
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 12)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(10)
         header = PageHeader("🐢", "ROS 2", _T("Робот і карта, граф, теми й графіки, публікація, сервіси, actions, lifecycle, "
                                               "launch, TF, камера, rosbag, micro-ROS, міст із Serial — локально або на роботі через SSH"))
+        self.chip = StatusBadge(_T("не підключено"), "neutral")
+        header.right.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(header)
+        conn = Card()
         bar = QHBoxLayout()
+        bar.setSpacing(8)
         self.target = ComboBox()
-        self.target.setMinimumWidth(190)
+        self.target.setMinimumWidth(170)
         self._fill_targets()
-        bar.addWidget(QLabel(_T("Де:")))
+        bar.addWidget(BodyLabel(_T("Де:")))
         bar.addWidget(self.target)
         self.distro = QComboBox()
         self.distro.addItems(DISTROS)
@@ -1782,7 +1802,7 @@ class Ros2Page(QWidget):
         self.ws.setText(settings.get("ros2_workspace") or "")
         self.ws.setToolTip(_T("Каталог workspace або його install/setup.bash — щоб бачити власні типи повідомлень"))
         bar.addWidget(self.ws, 1)
-        bar.addWidget(QLabel("DOMAIN"))
+        bar.addWidget(BodyLabel("DOMAIN"))
         self.domain = QSpinBox()
         self.domain.setRange(-1, 232)
         self.domain.setSpecialValueText(_T("як є"))
@@ -1797,16 +1817,17 @@ class Ros2Page(QWidget):
         self.local_only = QCheckBox(_T("лише localhost"))
         self.local_only.setChecked(bool(settings.get("ros2_localhost")))
         bar.addWidget(self.local_only)
-        self.btn = PushButton(_T("🔌 Підключитися"))
+        self.btn = PrimaryPushButton(FIF.CONNECT, _T("Підключитися"))
+        self.btn.setMinimumWidth(150)
         self.btn.clicked.connect(self._toggle)
         bar.addWidget(self.btn)
-        self.chip = Chip(_T("не підключено"), "dim")
-        bar.addWidget(self.chip)
-        lay.addLayout(bar)
-        self.msg = QLabel("")
+        conn.body.addLayout(bar)
+        self.msg = CaptionLabel("")
         self.msg.setWordWrap(True)
-        self.msg.setStyleSheet("color: gray;")
-        lay.addWidget(self.msg)
+        set_secondary(self.msg)
+        self.msg.setVisible(False)
+        conn.body.addWidget(self.msg)
+        lay.addWidget(conn)
 
         self.tabs = QTabWidget()
         self.t_graph = GraphTab(self)
@@ -1830,14 +1851,26 @@ class Ros2Page(QWidget):
         self.all_tabs = [self.t_robot, self.t_graph, self.t_map, self.t_echo, self.t_pub, self.t_srv, self.t_act,
                          self.t_par, self.t_lc, self.t_log, self.t_tf, self.t_img, self.t_bag, self.t_bagv, self.t_uros,
                          self.t_bridge, self.t_doc]
-        for w, t in zip(self.all_tabs, (_T("🤖 Робот"), _T("🗺 Граф"), _T("🧭 Карта"), _T("👁 Теми й графіки"),
-                                        _T("📤 Публікація"), _T("🔧 Сервіси"), "🎯 Actions", _T("⚙ Параметри"),
-                                        _T("♻ Lifecycle і launch"), "📜 /rosout", "🌳 TF", _T("🖼 Камера"), "🎞 rosbag",
-                                        _T("📊 Перегляд bag"), "🔌 micro-ROS", _T("🔁 Міст Serial"),
-                                        _T("🩺 Діагностика"))):
-            self.tabs.addTab(w, t)
-        lay.addWidget(self.tabs, 1)
+        titles = ((FIF.ROBOT, _T("Робот")), (FIF.IOT, _T("Граф")), (FIF.GLOBE, _T("Карта")),
+                  (FIF.VIEW, _T("Теми й графіки")), (FIF.SEND, _T("Публікація")), (FIF.DEVELOPER_TOOLS, _T("Сервіси")),
+                  (FIF.FLAG, "Actions"), (FIF.SETTING, _T("Параметри")), (FIF.SYNC, _T("Lifecycle і launch")),
+                  (FIF.DOCUMENT, "/rosout"), (FIF.LAYOUT, "TF"), (FIF.CAMERA, _T("Камера")), (FIF.MOVIE, "rosbag"),
+                  (FIF.PIE_SINGLE, _T("Перегляд bag")), (FIF.CONNECT, "micro-ROS"), (FIF.SCROLL, _T("Міст Serial")),
+                  (FIF.HEART, _T("Діагностика")))
+        for w, (ic, t) in zip(self.all_tabs, titles):
+            self.tabs.addTab(w, theme_icon(ic), t)
+        self.tabs.setUsesScrollButtons(True)
         self.tabs.setEnabled(False)
+        # поки агент не запущено — порожній стан замість сірих вимкнених вкладок
+        self.offline = EmptyState(FIF.ROBOT, _T("Не підключено до ROS 2"),
+                                  _T("Оберіть, де працює ROS 2 — цей комп'ютер або робот із розділу SSH — і натисніть "
+                                     "«Підключитися». На роботі нічого не встановлюється: агент запускається через "
+                                     "source /opt/ros/…/setup.bash."), _T("Підключитися"))
+        self.offline.action_clicked.connect(self._toggle)
+        self.body = QStackedWidget()
+        self.body.addWidget(self.offline)
+        self.body.addWidget(self.tabs)
+        lay.addWidget(self.body, 1)
 
         self.link.connected.connect(self._on_connected)
         self.link.disconnected.connect(self._on_disconnected)
@@ -1847,14 +1880,19 @@ class Ros2Page(QWidget):
         self._graph_busy = False
         self._full_every = 0
 
+    def heightForWidth(self, width):
+        # оболонка кладе сторінку в QScrollArea, а та бере висоту з heightForWidth («бажана» висота з
+        # перенесенням рядків) — сторінка ставала вищою за вікно; беремо мінімальну висоту
+        return self.minimumSizeHint().height()
+
     def _fill_targets(self):
         cur = self.target.currentData() if self.target.count() else settings.get("ros2_target") or "local"
         self.target.clear()
-        self.target.addItem(_T("💻 Цей комп'ютер"), userData="local")
+        self.target.addItem(_T("Цей комп'ютер"), FIF.HOME, userData="local")
         try:
             from ssh import profiles_io
             for name in sorted(profiles_io.load_profiles()):
-                self.target.addItem("🖥 " + name, userData=name)
+                self.target.addItem(name, FIF.COMMAND_PROMPT, userData=name)
         except Exception:
             pass
         i = self.target.findData(cur)
@@ -1876,17 +1914,25 @@ class Ros2Page(QWidget):
                      ros2_domain=dom if dom >= 0 else None, ros2_rmw=self.rmw.currentData(),
                      ros2_localhost=self.local_only.isChecked())
         self.chip.set(_T("підключення…"), "warn")
-        self.btn.setText(_T("✖ Скасувати"))
+        self._set_conn_button(_T("Скасувати"), FIF.CLOSE)
+        self.msg.setVisible(True)
         self.msg.setText(_T("Запуск агента: source /opt/ros/…/setup.bash → python3 (на роботі нічого не встановлюється)…"))
         self.link.start(target, distro=self.distro.currentText(), workspace=self.ws.text().strip(),
                         domain=dom if dom >= 0 else None, rmw=self.rmw.currentData(),
                         localhost_only=self.local_only.isChecked())
 
+    def _set_conn_button(self, text, icon):
+        """Кнопка підключення в панелі й у порожньому стані показують одну й ту саму дію."""
+        for b in (self.btn, self.offline.button):
+            b.setText(text)
+            b.setIcon(icon)
+
     def _on_connected(self, info):
         self.chip.set(f"ROS 2 {info.get('distro')} · {info.get('host')}", "ok")
-        self.btn.setText(_T("⏏ Відключитися"))
+        self._set_conn_button(_T("Відключитися"), FIF.POWER_BUTTON)
         self.msg.setText(_TF("RMW {0} · ROS_DOMAIN_ID={1} · Python {2}", info.get("rmw"), info.get("domain"), info.get("python")))
         self.tabs.setEnabled(True)
+        self.body.setCurrentWidget(self.tabs)
         for t in self.all_tabs:
             t.on_connected(True)
         self.refresh_graph(full=True)
@@ -1897,11 +1943,13 @@ class Ros2Page(QWidget):
     def _on_disconnected(self, why):
         self._graph_timer.stop()
         self._graph_busy = False
-        self.chip.set(_T("не підключено"), "err" if why else "dim")
-        self.btn.setText(_T("🔌 Підключитися"))
+        self.chip.set(_T("не підключено"), "err" if why else "neutral")
+        self._set_conn_button(_T("Підключитися"), FIF.CONNECT)
+        self.msg.setVisible(bool(why))
         if why:
             self.msg.setText("✗ " + why + self._hint(why))
         self.tabs.setEnabled(False)
+        self.body.setCurrentWidget(self.offline)
         for t in self.all_tabs:
             t.on_connected(False)
         self.t_doc.update_summary({}, {})

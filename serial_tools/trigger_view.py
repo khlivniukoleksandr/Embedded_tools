@@ -1,4 +1,4 @@
-"""Вкладка «⚡ Тригери»: список правил, редактор, журнал спрацювань."""
+"""Вкладка «Тригери»: список правил, редактор, журнал спрацювань."""
 from core.i18n import _T, _TF
 import time
 
@@ -6,10 +6,11 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
                              QHBoxLayout, QHeaderView, QLabel, QListWidget, QSplitter, QTableWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit, PushButton
+from qfluentwidgets import CaptionLabel, ComboBox, LineEdit, PushButton
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import mono_font, set_secondary
 
 from core.app_settings import settings
-from core.ui import mono_font
 from . import timefmt
 from .triggers import ACTION_KINDS, COND_KINDS, OPS, describe_action, describe_cond, new_rule
 
@@ -150,22 +151,22 @@ class TriggerPanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         bar = QHBoxLayout()
-        b = PushButton(_T("➕ Тригер"))
+        b = PushButton(FIF.ADD, _T("Тригер"))
         b.clicked.connect(self.add)
         bar.addWidget(b)
-        self.btn_preset = PushButton(_T("📋 З шаблону"))
+        self.btn_preset = PushButton(FIF.COPY, _T("З шаблону"))
         self.btn_preset.clicked.connect(self._preset_menu)
         bar.addWidget(self.btn_preset)
-        b = PushButton(_T("✎ Змінити"))
+        b = PushButton(FIF.EDIT, _T("Змінити"))
         b.clicked.connect(self.edit)
         bar.addWidget(b)
-        b = PushButton(_T("🗑 Видалити"))
+        b = PushButton(FIF.DELETE, _T("Видалити"))
         b.clicked.connect(self.remove)
         bar.addWidget(b)
         bar.addStretch(1)
-        hint = QLabel(_T("Правила перевіряються для кожного прийнятого рядка, повідомлення протоколу й пакета — "
+        hint = CaptionLabel(_T("Правила перевіряються для кожного прийнятого рядка, повідомлення протоколу й пакета — "
                          "навіть коли відкрита інша вкладка."))
-        hint.setStyleSheet("color: gray;")
+        set_secondary(hint)
         hint.setWordWrap(True)
         bar.addWidget(hint, 2)
         lay.addLayout(bar)
@@ -273,4 +274,4 @@ class TriggerPanel(QWidget):
 
     def count_text(self):
         n = len([r for r in self.rules if r.get("enabled", True)])
-        return _TF("⚡ Тригери ({0})", n) if n else _T("⚡ Тригери")
+        return _TF("Тригери ({0})", n) if n else _T("Тригери")

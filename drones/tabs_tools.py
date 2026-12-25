@@ -8,10 +8,12 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
                              QHeaderView, QLabel, QProgressBar, QScrollArea, QSpinBox, QSplitter, QTableWidget,
                              QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import CaptionLabel, ComboBox, LineEdit, PrimaryPushButton, PushButton, ToolButton
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import Card, Chip, LogView, copy_text, kind_color, mono_font, set_secondary, theme_changed
+from core.theme import RADIUS, color
 
 from core.app_settings import settings
-from core.ui import Card, Chip, LogView, copy_text, mono_font
 from . import calc
 from .widgets import GeoMap, SeriesPlot, SpectrumPlot
 
@@ -50,25 +52,25 @@ class LogsTab(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         r = QHBoxLayout()
-        b = PrimaryPushButton(_T("📂 Відкрити лог…"))
+        b = PrimaryPushButton(FIF.FOLDER, _T("Відкрити лог…"))
         b.clicked.connect(self._open)
         r.addWidget(b)
         self.prog = QProgressBar()
         self.prog.setMaximumWidth(200)
         self.prog.setVisible(False)
         r.addWidget(self.prog)
-        self.title = QLabel(_T("ArduPilot .bin · PX4 .ulg · MAVLink .tlog · Betaflight/INAV .bbl/.bfl · CSV"))
-        self.title.setStyleSheet("color: gray;")
+        self.title = CaptionLabel(_T("ArduPilot .bin · PX4 .ulg · MAVLink .tlog · Betaflight/INAV .bbl/.bfl · CSV"))
+        set_secondary(self.title)
         r.addWidget(self.title, 1)
-        self.b_fc = PushButton(_T("📥 З апарата…"))
+        self.b_fc = PushButton(FIF.DOWNLOAD, _T("З апарата…"))
         self.b_fc.setToolTip(_T("Завантажити лог із SD-картки польотного контролера по MAVLink (ArduPilot / PX4)"))
         self.b_fc.clicked.connect(self._from_vehicle)
         r.addWidget(self.b_fc)
-        self.b_fft = PushButton(_T("〰 Спектр (FFT)"))
+        self.b_fft = PushButton(FIF.MARKET, _T("Спектр (FFT)"))
         self.b_fft.setToolTip(_T("Спектр вібрацій позначених полів на видимому відрізку часу + підказка для notch-фільтра"))
         self.b_fft.clicked.connect(self._spectrum)
         r.addWidget(self.b_fft)
-        self.b_csv = PushButton(_T("⤓ CSV вибраних рядів"))
+        self.b_csv = PushButton(FIF.DOWNLOAD, _T("CSV вибраних рядів"))
         self.b_csv.clicked.connect(self._export)
         r.addWidget(self.b_csv)
         lay.addLayout(r)
@@ -157,7 +159,7 @@ class LogsTab(QWidget):
             parts.append(_TF("<b>Мін. напруга</b> {0:.2f} В", s["min_volt"]))
         if s.get("max_curr") is not None:
             parts.append(_TF("<b>Макс. струм</b> {0:.1f} А", s["max_curr"]))
-        parts.append(_TF("<b>Помилок</b> <span style='color:{0}'>{1}</span>", "#ef4444" if s["errors"] else "#22c55e",
+        parts.append(_TF("<b>Помилок</b> <span style='color:{0}'>{1}</span>", kind_color("err") if s["errors"] else kind_color("ok"),
                          s["errors"]))
         if log.modes:
             parts.append(_TF("<b>Режими</b> {0}", " → ".join(dict.fromkeys(m for _t, m in log.modes))))
@@ -256,11 +258,11 @@ class LogsTab(QWidget):
             for c, v in enumerate((f"{t:.2f}", lv, txt)):
                 it = QTableWidgetItem(v)
                 if lv in ("ERROR", "CRIT", "ALERT", "EMERG"):
-                    it.setForeground(QColor("#ef4444"))
+                    it.setForeground(QColor(kind_color("err")))
                 elif lv in ("WARN",):
-                    it.setForeground(QColor("#f59e0b"))
+                    it.setForeground(QColor(kind_color("warn")))
                 elif lv == "MODE":
-                    it.setForeground(QColor("#38bdf8"))
+                    it.setForeground(QColor(kind_color("info")))
                 self.msgs.setItem(i, c, it)
 
     def _jump(self, row, _col):
@@ -326,7 +328,7 @@ class LogsTab(QWidget):
                              n, r["fs"], r["nfft"], r["segments"], pk))
         best = max(res, key=lambda x: x[1]["peaks"][0][1] if x[1]["peaks"] else 0)[1]
         lines.append("💡 " + fft.notch_advice(best["peaks"], self.log.kind))
-        lines += [f"<span style='color:#f59e0b'>{e}</span>" for e in errs]
+        lines += [f"<span style='color:{kind_color('warn')}'>{e}</span>" for e in errs]
         info = QLabel("<br>".join(lines))
         info.setWordWrap(True)
         info.setTextFormat(Qt.TextFormat.RichText)
@@ -382,11 +384,11 @@ class LogDownloadDialog(QDialog):
         self.prog.setVisible(False)
         v.addWidget(self.prog)
         r = QHBoxLayout()
-        self.b_list = PushButton(_T("↻ Оновити список"))
+        self.b_list = PushButton(FIF.SYNC, _T("Оновити список"))
         self.b_list.clicked.connect(self.refresh)
-        self.b_dl = PrimaryPushButton(_T("📥 Завантажити й відкрити"))
+        self.b_dl = PrimaryPushButton(FIF.DOWNLOAD, _T("Завантажити й відкрити"))
         self.b_dl.clicked.connect(self._download)
-        self.b_erase = PushButton(_T("🗑 Стерти всі"))
+        self.b_erase = PushButton(FIF.DELETE, _T("Стерти всі"))
         self.b_erase.clicked.connect(self._erase)
         self.b_close = PushButton(_T("Закрити"))
         self.b_close.clicked.connect(self.reject)
@@ -510,7 +512,7 @@ class SitlTab(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         top = QHBoxLayout()
-        c = Card(_T("🧪 SITL — польотник на комп'ютері"),
+        c = Card(_T("SITL — польотник на комп'ютері"),
                  _T("Справжня прошивка ArduPilot або PX4 у симуляції. Після старту програма підключиться як GCS на UDP 14550."))
         f = self.form = QFormLayout()
         self.ap = ComboBox()
@@ -524,7 +526,8 @@ class SitlTab(QWidget):
         self.root.setPlaceholderText(_T("каталог з кодом: ~/ardupilot або ~/PX4-Autopilot"))
         self.root.setText(settings.get("sitl_root") or "")
         dr.addWidget(self.root, 1)
-        b = PushButton("…")
+        b = ToolButton(FIF.FOLDER)
+        b.setToolTip(_T("Обрати каталог…"))
         b.clicked.connect(self._pick)
         dr.addWidget(b)
         f.addRow(_T("Код"), dr)
@@ -559,21 +562,21 @@ class SitlTab(QWidget):
         self.preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         c.body.addWidget(self.preview)
         r = QHBoxLayout()
-        self.b_run = PrimaryPushButton(_T("▶ Запустити SITL"))
+        self.b_run = PrimaryPushButton(FIF.PLAY, _T("Запустити SITL"))
         self.b_run.clicked.connect(self._toggle)
         r.addWidget(self.b_run)
         self.chip = Chip(_T("зупинено"), "dim")
         r.addWidget(self.chip)
-        b = PushButton(_T("📋 Команда"))
+        b = PushButton(FIF.COPY, _T("Команда"))
         b.clicked.connect(lambda: copy_text(self.preview.text()))
         r.addWidget(b)
-        b = PushButton(_T("🔌 Підключитися (UDP 14550)"))
+        b = PushButton(FIF.CONNECT, _T("Підключитися (UDP 14550)"))
         b.clicked.connect(lambda: self.page.connect_udp(14550))
         r.addWidget(b)
         r.addStretch(1)
         c.body.addLayout(r)
         top.addWidget(c, 3)
-        ros = Card(_T("🐢 Польотник ↔ ROS 2"),
+        ros = Card(_T("Польотник ↔ ROS 2"),
                    _T("PX4 (uXRCE-DDS) і ArduPilot (AP_DDS) публікують теми ROS 2 через агента XRCE-DDS. Агент запускається "
                       "в розділі ROS 2 → micro-ROS з готовим профілем."))
         for k, t in (("px4", _T("Відкрити агента: профіль PX4")), ("ardupilot", _T("Відкрити агента: профіль ArduPilot"))):
@@ -668,7 +671,8 @@ class SitlTab(QWidget):
         settings.put(sitl_ap=self.ap.currentData(), sitl_root=self.root.text().strip(), sitl_custom=self.custom.text())
         self.out.log("$ " + self.preview.text(), "dim")
         self.runner.start(args, cwd, env)
-        self.b_run.setText(_T("⏹ Зупинити SITL"))
+        self.b_run.setText(_T("Зупинити SITL"))
+        self.b_run.setIcon(FIF.CLOSE)
 
     def _ready(self):
         self.chip.set(_T("готовий ✓"), "ok")
@@ -677,7 +681,8 @@ class SitlTab(QWidget):
 
     def _finished(self, code):
         self.chip.set(_TF("завершено (код {0})", code), "dim" if code == 0 else "err")
-        self.b_run.setText(_T("▶ Запустити SITL"))
+        self.b_run.setText(_T("Запустити SITL"))
+        self.b_run.setIcon(FIF.PLAY)
 
 
 # =============================================== Калькулятори ===============================================
@@ -720,12 +725,20 @@ class _CalcCard(Card):
         self.out.setTextFormat(Qt.TextFormat.RichText)
         self.out.setWordWrap(True)
         self.out.setMinimumWidth(240)
-        self.out.setStyleSheet("QLabel { background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.25);"
-                               " border-radius: 8px; padding: 10px 12px; }")
         self.out.setAlignment(Qt.AlignmentFlag.AlignTop)
         row.addWidget(self.out, 1)
         self.body.addLayout(row)
         self.fn = fn
+        self._restyle_out()
+        settings.changed.connect(self._restyle_out)
+
+    def _restyle_out(self):
+        """Блок результату — кольори з теми; HTML результату теж перебудовується (кольори рівнів)."""
+        if not theme_changed(self.out):
+            return
+        self.out.setStyleSheet(f"QLabel {{ color: {color('text')}; background: {color('accent_soft')};"
+                               f" border: 1px solid {color('border')}; border-radius: {RADIUS['md'] + 2}px;"
+                               f" padding: 10px 12px; }}")
         self.update_result()
 
     def v(self, k):
@@ -736,7 +749,7 @@ class _CalcCard(Card):
         try:
             self.out.setText(self.fn(self))
         except (ValueError, ZeroDivisionError) as e:
-            self.out.setText(f"<span style='color:#ef4444'>{e}</span>")
+            self.out.setText(f"<span style='color:{kind_color('err')}'>{e}</span>")
 
 
 def _chem():
@@ -747,9 +760,10 @@ def _chem():
 
 
 def _row(label, value, kind=None):
-    col = {"ok": "#22c55e", "warn": "#f59e0b", "err": "#ef4444"}.get(kind, "")
+    col = kind_color(kind) if kind in ("ok", "warn", "err") else ""
     st = f" style='color:{col}'" if col else ""
-    return f"<tr><td style='padding-right:12px;color:gray'>{label}</td><td><b{st}>{value}</b></td></tr>"
+    return (f"<tr><td style='padding-right:12px;color:{color('text_secondary')}'>{label}</td>"
+            f"<td><b{st}>{value}</b></td></tr>")
 
 
 def _table(rows):
@@ -766,11 +780,30 @@ class CalcTab(QScrollArea):
         g = QGridLayout(inner)
         g.setContentsMargins(0, 8, 8, 8)
         g.setSpacing(12)
-        cards = [self._pack(), self._time(), self._twr(), self._prop(), self._c(), self._range(), self._link()]
-        for i, c in enumerate(cards):
-            g.addWidget(c, i // 2, i % 2)
-        g.setRowStretch(len(cards) // 2 + 1, 1)
+        self.cards = [self._pack(), self._time(), self._twr(), self._prop(), self._c(), self._range(), self._link()]
+        self.grid = g
+        self._cols = 0
+        self._layout_cards(2)
         self.setWidget(inner)
+
+    def _layout_cards(self, cols):
+        """Картки в cols стовпців; на вузькому вікні — один стовпець замість горизонтальної прокрутки."""
+        if cols == self._cols:
+            return
+        self._cols = cols
+        for c in self.cards:
+            self.grid.removeWidget(c)
+        for i, c in enumerate(self.cards):
+            self.grid.addWidget(c, i // cols, i % cols)
+        for r in range(len(self.cards) + 1):
+            self.grid.setRowStretch(r, 0)
+        self.grid.setRowStretch((len(self.cards) + cols - 1) // cols, 1)
+
+    def resizeEvent(self, e):
+        # два стовпці, лише коли обидві картки вміщаються без обрізання
+        two = max(c.minimumSizeHint().width() for c in self.cards) * 2 + 32
+        self._layout_cards(2 if self.viewport().width() >= two else 1)
+        super().resizeEvent(e)
 
     def _pack(self):
         def fn(c):
@@ -780,9 +813,9 @@ class CalcTab(QScrollArea):
                            _row(_T("Ємність"), f"{p['capacity_mah']:.0f} mAh"), _row(_T("Енергія"), f"{p['energy_wh']:.1f} Wh",
                                                                                      "warn" if p["energy_wh"] > 100 else None),
                            _row(_T("Макс. струм (C)"), f"{p.get('max_current_a', 0):.0f} A")]) + \
-                ("<p style='color:#f59e0b'>" + _T("> 100 Wh: обмеження авіаперевезень (IATA)") + "</p>"
+                (f"<p style='color:{kind_color('warn')}'>" + _T("> 100 Wh: обмеження авіаперевезень (IATA)") + "</p>"
                  if p["energy_wh"] > 100 else "")
-        return _CalcCard(_T("🔋 Збірка батареї"), _T("Конфігурація SxP: напруга, ємність, енергія"),
+        return _CalcCard(_T("Збірка батареї"), _T("Конфігурація SxP: напруга, ємність, енергія"),
                          [("chem", _T("Хімія"), _chem()), ("s", _T("Банок послідовно (S)"), _ispin(1, 14, 4)),
                           ("p", _T("Паралельно (P)"), _ispin(1, 10, 1)), ("cap", _T("Ємність банки"), _ispin(100, 50000, 1500, "mAh")),
                           ("c", _T("C-рейтинг"), _ispin(0, 200, 100))], fn)
@@ -792,9 +825,9 @@ class CalcTab(QScrollArea):
             t = calc.flight_time(c.v("cap"), c.v("cur"), c.v("use") / 100)
             return _table([_row(_T("Час польоту"), f"{int(t)}:{int(t * 60 % 60):02d}" if t else "—"),
                            _row(_T("Використано"), f"{c.v('cap') * c.v('use') / 100:.0f} mAh")]) + \
-                "<p style='color:gray'>" + _T("Середній струм: зависання ~ ⅓–½ від струму на повному газі; "
+                f"<p style='color:{color('text_secondary')}'>" + _T("Середній струм: зависання ~ ⅓–½ від струму на повному газі; "
                                               "фрістайл — більше. Залишайте 20 % ємності (LiPo не любить глибокого розряду).") + "</p>"
-        return _CalcCard(_T("⏱ Час польоту"), _T("За ємністю й середнім струмом"),
+        return _CalcCard(_T("Час польоту"), _T("За ємністю й середнім струмом"),
                          [("cap", _T("Ємність"), _ispin(100, 100000, 1500, "mAh")),
                           ("cur", _T("Середній струм"), _dspin(0.1, 500, 18, 1, "A")),
                           ("use", _T("Використовувана частка"), _ispin(50, 100, 80, "%"))], fn)
@@ -813,7 +846,7 @@ class CalcTab(QScrollArea):
                 rows += [_row(_T("Потужність висіння"), f"{h['hover_power_w']:.0f} W"),
                          _row(_T("Струм висіння"), f"{h['hover_current_a']:.1f} A")]
             return _table(rows)
-        return _CalcCard(_T("🚀 Тяга й висіння"), _T("Тяга мотора — з таблиць виробника для вашого пропелера й напруги"),
+        return _CalcCard(_T("Тяга й висіння"), _T("Тяга мотора — з таблиць виробника для вашого пропелера й напруги"),
                          [("auw", _T("Злітна маса (AUW)"), _ispin(50, 50000, 650, "g")), ("m", _T("Моторів"), _ispin(1, 16, 4)),
                           ("thr", _T("Макс. тяга мотора"), _ispin(50, 50000, 1100, "g")), ("s", _T("Банок (S)"), _ispin(1, 14, 6)),
                           ("eff", _T("ККД у висінні (0 — не рахувати)"), _dspin(0, 30, 6, 1, "g/W"))], fn)
@@ -828,9 +861,9 @@ class CalcTab(QScrollArea):
                     _row(_T("Число Маха"), f"{p['mach']:.2f}", mk)]
             if "pitch_speed_kmh" in p:
                 rows.append(_row(_T("Швидкість кроку"), f"{p['pitch_speed_kmh']:.0f} km/h"))
-            return _table(rows) + ("<p style='color:#f59e0b'>" + _T("> 0.8 Маха: різко падає ККД і росте шум — менший KV "
+            return _table(rows) + (f"<p style='color:{kind_color('warn')}'>" + _T("> 0.8 Маха: різко падає ККД і росте шум — менший KV "
                                                                     "або пропелер") + "</p>" if p["mach"] >= 0.8 else "")
-        return _CalcCard(_T("🌀 Мотор і пропелер"), _T("KV × напруга → оберти; швидкість кінця лопаті"),
+        return _CalcCard(_T("Мотор і пропелер"), _T("KV × напруга → оберти; швидкість кінця лопаті"),
                          [("kv", "KV", _ispin(100, 10000, 1950, "rpm/V")), ("s", _T("Банок (S)"), _ispin(1, 14, 6)),
                           ("d", _T("Діаметр"), _dspin(1, 40, 5.1, 1, "in", 0.1)),
                           ("pitch", _T("Крок (0 — не рахувати)"), _dspin(0, 20, 4.3, 1, "in", 0.1))], fn)
@@ -844,7 +877,7 @@ class CalcTab(QScrollArea):
                            _row(_T("Потрібний C-рейтинг"), f"{need:.0f} C"),
                            _row(_T("Реалістично (½ від заявленого)"), f"{allowed / 2:.0f} A",
                                 "ok" if allowed / 2 >= c.v("i") else "warn")])
-        return _CalcCard(_T("⚡ C-рейтинг"), _T("Чи витримає батарея піковий струм"),
+        return _CalcCard(_T("C-рейтинг"), _T("Чи витримає батарея піковий струм"),
                          [("cap", _T("Ємність"), _ispin(100, 100000, 1500, "mAh")), ("c", _T("C-рейтинг"), _ispin(1, 300, 100)),
                           ("i", _T("Піковий струм"), _dspin(1, 1000, 120, 0, "A"))], fn)
 
@@ -853,7 +886,7 @@ class CalcTab(QScrollArea):
             r = calc.range_km(c.v("t"), c.v("v"), c.v("res") / 100)
             return _table([_row(_T("Радіус (туди й назад)"), f"{r:.1f} km"),
                            _row(_T("Шлях в один бік без повернення"), f"{c.v('t') / 60 * c.v('v') * (1 - c.v('res') / 100):.1f} km")])
-        return _CalcCard(_T("🧭 Дальність"), _T("Радіус дії з поверненням і резервом"),
+        return _CalcCard(_T("Дальність"), _T("Радіус дії з поверненням і резервом"),
                          [("t", _T("Час польоту"), _dspin(1, 600, 20, 0, "min")), ("v", _T("Крейсерська швидкість"),
                                                                                     _dspin(5, 300, 50, 0, "km/h")),
                           ("res", _T("Резерв"), _ispin(0, 60, 20, "%"))], fn)
@@ -863,11 +896,11 @@ class CalcTab(QScrollArea):
             km = calc.link_budget(calc.mw_to_dbm(c.v("mw")), c.v("sens"), c.v("f"), c.v("g"), c.v("m"))
             return _table([_row(_T("Потужність"), f"{calc.mw_to_dbm(c.v('mw')):.1f} dBm"),
                            _row(_T("Теоретична дальність"), f"{km:.1f} km")]) + \
-                "<p style='color:gray'>" + _T("Вільний простір, пряма видимість. Реально — у 2–5 разів менше через зону Френеля, "
+                f"<p style='color:{color('text_secondary')}'>" + _T("Вільний простір, пряма видимість. Реально — у 2–5 разів менше через зону Френеля, "
                                               "перешкоди й орієнтацію антен.") + "</p>"
         sens = _dspin(-150, -50, -105, 0, "dBm")
         sens.setToolTip(_T("ELRS 2.4 ГГц: 500 Гц ≈ −105, 250 Гц ≈ −108, 50 Гц ≈ −115 dBm; 900 МГц 25 Гц ≈ −123 dBm"))
-        return _CalcCard(_T("📡 Бюджет радіолінії"), _T("Оцінка дальності за потужністю й чутливістю приймача"),
+        return _CalcCard(_T("Бюджет радіолінії"), _T("Оцінка дальності за потужністю й чутливістю приймача"),
                          [("mw", _T("Потужність TX"), _ispin(1, 10000, 250, "mW")), ("sens", _T("Чутливість RX"), sens),
                           ("f", _T("Частота"), _ispin(100, 6000, 2440, "MHz")), ("g", _T("Підсилення антен (сума)"),
                                                                                 _dspin(-10, 30, 4, 1, "dBi")),

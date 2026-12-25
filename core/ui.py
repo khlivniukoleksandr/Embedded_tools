@@ -675,3 +675,21 @@ def escape_text_to_bytes(text):
         out += ch.encode("utf-8")
         i += 1
     return bytes(out)
+
+
+def theme_icon(fluent_icon):
+    """FluentIcon → QIcon, що перемальовується в кольорі поточної теми (для вкладок QTabWidget, пунктів меню,
+    QListWidget), — без ручного оновлення при перемиканні світла/темна."""
+    from qfluentwidgets.common.icon import FluentIconEngine
+    return QIcon(FluentIconEngine(fluent_icon))
+
+
+def set_kind_color(label, kind):
+    """Колір тексту Fluent-мітки (CaptionLabel, BodyLabel…) за станом логу: ok | err | warn | info | dim…
+    Варіанти для світлої й темної теми задаються одразу — мітка перефарбовується сама. Невідомий стан /
+    None → другорядний колір тексту. Повертає ту саму мітку."""
+    light, dark = KIND_COLORS_LIGHT.get(kind), KIND_COLORS_DARK.get(kind)
+    if not light or not dark:
+        return set_secondary(label)
+    label.setTextColor(QColor(light), QColor(dark))
+    return label

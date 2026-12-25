@@ -676,14 +676,14 @@ class Gauge(QWidget):
         from core.ui import kind_color
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        fg = _fg(self)
-        dark = self.palette().window().color().lightness() < 128
-        p.setBrush(QColor(255, 255, 255, 12) if dark else QColor(0, 0, 0, 8))
-        p.setPen(QPen(QColor(255, 255, 255, 30) if dark else QColor(0, 0, 0, 30), 1))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 9, 9)
+        from core.theme import RADIUS, color
+        fg = QColor(color("text"))
+        # плитка як картка дизайн-системи: тло surface, рамка border, підписи — другорядний текст
+        p.setBrush(QColor(color("surface")))
+        p.setPen(QPen(QColor(color("border")), 1))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), RADIUS["lg"], RADIUS["lg"])
         col = QColor(kind_color(self.kind) or fg.name())
-        sub = QColor(fg)
-        sub.setAlpha(150)
+        sub = QColor(color("text_secondary"))
         f = QFont(self.font())
         f.setPointSize(max(7, f.pointSize() - 1))
         p.setFont(f)

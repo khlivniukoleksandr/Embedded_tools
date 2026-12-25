@@ -4,11 +4,12 @@ import re
 
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import (QAbstractItemView, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit,
+from PyQt6.QtWidgets import (QFormLayout, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit,
                              QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import CheckBox, ComboBox, LineEdit, PrimaryPushButton, PushButton, SpinBox
+from qfluentwidgets import CaptionLabel, CheckBox, ComboBox, LineEdit, PrimaryPushButton, PushButton, SpinBox
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import copy_text, field, mono_font, parse_hex_bytes, set_kind_color, set_secondary
 
-from core.ui import copy_text, field, kind_color, mono_font, parse_hex_bytes
 from . import coding
 
 
@@ -25,8 +26,7 @@ def _table(cols, stretch=-1):
 
 def _status(lbl, text, kind="dim"):
     lbl.setText(text)
-    col = kind_color(kind)
-    lbl.setStyleSheet(f"color: {col};" if col else "color: gray;")
+    set_kind_color(lbl, kind)
 
 
 def _input_bytes(text, mode):
@@ -72,7 +72,7 @@ class StructTab(QWidget):
         self.endian.currentIndexChanged.connect(self._parse)
         r.addWidget(self.endian)
         ll.addLayout(r)
-        self.info = QLabel("")
+        self.info = CaptionLabel("")
         self.info.setWordWrap(True)
         self.info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         ll.addWidget(self.info)
@@ -89,16 +89,16 @@ class StructTab(QWidget):
         self.table.itemChanged.connect(self._edited)
         rl.addWidget(self.table, 1)
         r = QHBoxLayout()
-        b = PrimaryPushButton(_T("⬆ Поля → байти"))
+        b = PrimaryPushButton(FIF.UP, _T("Поля → байти"))
         b.setToolTip(_T("Відредагуйте колонку «Значення» (масив — через кому) і зберіть пакет"))
         b.clicked.connect(self._encode)
         r.addWidget(b)
-        b = PushButton("📋 Python struct")
+        b = PushButton(FIF.COPY, "Python struct")
         b.clicked.connect(lambda: copy_text(self._pyfmt))
         r.addWidget(b)
         r.addStretch(1)
         rl.addLayout(r)
-        self.status = QLabel("")
+        self.status = CaptionLabel("")
         rl.addWidget(self.status)
         sp.addWidget(right)
         sp.setSizes([420, 700])
@@ -196,20 +196,20 @@ class CodecTab(QWidget):
         self.inp.setPlainText("11 22 00 33 C0 7E")
         lay.addWidget(self.inp, 1)
         r = QHBoxLayout()
-        b = PrimaryPushButton(_T("⬇ Кодувати"))
+        b = PrimaryPushButton(FIF.DOWNLOAD, _T("Кодувати"))
         b.clicked.connect(lambda: self._run(True))
         r.addWidget(b)
-        b = PushButton(_T("⬆ Декодувати"))
+        b = PushButton(FIF.UP, _T("Декодувати"))
         b.clicked.connect(lambda: self._run(False))
         r.addWidget(b)
-        b = PushButton(_T("⇅ Результат → вхід"))
+        b = PushButton(FIF.SCROLL, _T("Результат → вхід"))
         b.clicked.connect(self._swap)
         r.addWidget(b)
-        b = PushButton(_T("📋 Копіювати"))
+        b = PushButton(FIF.COPY, _T("Копіювати"))
         b.clicked.connect(lambda: copy_text(self.out.toPlainText()))
         r.addWidget(b)
         r.addStretch(1)
-        self.status = QLabel("")
+        self.status = CaptionLabel("")
         r.addWidget(self.status)
         lay.addLayout(r)
         self.out = QPlainTextEdit()
@@ -289,7 +289,7 @@ class TextToolsTab(QWidget):
         rl.addWidget(self.rx_text, 1)
         self.rx_out = _table(["#", _T("Збіг"), _T("Групи")])
         rl.addWidget(self.rx_out, 1)
-        self.rx_status = QLabel("")
+        self.rx_status = CaptionLabel("")
         rl.addWidget(self.rx_status)
         sp.addWidget(w)
         # printf
@@ -313,12 +313,12 @@ class TextToolsTab(QWidget):
         pl.addLayout(field(_T("Результат"), self.pf_out))
         self.pf_specs = _table([_T("Специфікатор"), _T("Очікуваний тип")])
         pl.addWidget(self.pf_specs, 1)
-        cheat = QLabel(_T("Пам'ятка: %d int · %u unsigned · %ld/%lu long (uint32_t на ARM/ESP = long!) · %lld int64 · "
+        cheat = CaptionLabel(_T("Пам'ятка: %d int · %u unsigned · %ld/%lu long (uint32_t на ARM/ESP = long!) · %lld int64 · "
                        "%x hex · %08X з нулями · %f double · %.2f 2 знаки · %e експонента · %s рядок · %c символ · "
                        "%p вказівник · %zu size_t · %% знак %. Для uint32_t переносно: \"%\" PRIu32 з <inttypes.h>. "
                        "У newlib-nano %f вимкнено — додайте -u _printf_float."))
         cheat.setWordWrap(True)
-        cheat.setStyleSheet("color: gray; font-size: 11px;")
+        set_secondary(cheat)
         pl.addWidget(cheat)
         sp.addWidget(w)
         lay.addWidget(sp)
@@ -352,10 +352,10 @@ class TextToolsTab(QWidget):
         args = [a for a in re.findall(r'"[^"]*"|\'.\'|[^,]+', self.pa.text()) if a.strip()]
         try:
             self.pf_out.setText(coding.c_printf(self.pf.text(), args))
-            self.pf_out.setStyleSheet("")
+            self.pf_out.setError(False)
         except Exception as e:
             self.pf_out.setText(f"⚠ {e}")
-            self.pf_out.setStyleSheet(f"color: {kind_color('err')};")
+            self.pf_out.setError(True)
 
 
 # ============================== генератор таблиць ==============================
@@ -411,8 +411,7 @@ class TableGenTab(QWidget):
         f.addRow(_T("Максимум:"), self.hi)
         self.extra = LineEdit()
         f.addRow(_T("Параметри:"), self.extra)
-        self.extra_hint = QLabel("")
-        self.extra_hint.setStyleSheet("color: gray; font-size: 11px;")
+        self.extra_hint = set_secondary(CaptionLabel(""))
         self.extra_hint.setWordWrap(True)
         f.addRow("", self.extra_hint)
         self.ctype = ComboBox()
@@ -434,9 +433,9 @@ class TableGenTab(QWidget):
         self.ctype.currentIndexChanged.connect(self._gen)
         self.hexfmt.toggled.connect(self._gen)
         r = QHBoxLayout()
-        self.status = QLabel("")
+        self.status = CaptionLabel("")
         r.addWidget(self.status, 1)
-        b = PushButton(_T("📋 Копіювати"))
+        b = PushButton(FIF.COPY, _T("Копіювати"))
         b.clicked.connect(lambda: copy_text(self.out.toPlainText()))
         r.addWidget(b)
         lay.addLayout(r)

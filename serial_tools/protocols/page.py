@@ -7,18 +7,69 @@ from collections import deque
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
-                             QPlainTextEdit, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget,
-                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import CheckBox, ComboBox, LineEdit, PushButton
+from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QMessageBox, QPlainTextEdit, QScrollArea, QSplitter, QStackedWidget, QTableWidget,
+                             QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, LineEdit, PushButton, StrongBodyLabel,
+                            TransparentPushButton, TransparentToolButton)
+from qfluentwidgets import FluentIcon as FIF
 
 from core.app_settings import settings
-from core.ui import Card, Chip, kind_color, mono_font
+from core.ui import EmptyState, StatusBadge, kind_color, mono_font, set_secondary, theme_icon
 from . import PROTOCOLS
 from .custom import CustomDecoder
 from .views import CanView, GenericView, GnssView, MavlinkView, ModbusView, RcView
 
 PARITY_NAME = {"N": "8N", "E": "8E", "O": "8O"}
+
+
+def _protocol_items():
+    """(назва, опис) підтримуваних протоколів для порожнього стану вкладки."""
+    return [
+        ("NMEA / GNSS", _T("GPS-модулі: координати, супутники, точність, трек")),
+        ("CRSF", _T("ExpressLRS / Crossfire: канали, стіки, якість зв'язку, телеметрія")),
+        ("MAVLink", _T("ArduPilot / PX4: режим, орієнтація, батарея, GPS, повідомлення")),
+        ("SBUS / iBUS", _T("канали приймачів RC")),
+        ("MSP", _T("Betaflight / INAV: режим, батарея, орієнтація, канали")),
+        ("SmartPort", _T("телеметрія FrSky: напруга, банки, RSSI, GPS")),
+        ("Modbus RTU", _T("аналізатор шини RS-485: транзакції й карта регістрів")),
+        ("CAN (SLCAN)", _T("кадри шини через CANable/USBtin: ID, частоти, зміни байтів")),
+        ("rosserial, Dynamixel 2.0", _T("роботи: теми ROS на Arduino/STM32, сервоприводи ROBOTIS")),
+        (_T("Інші"), _T("Modbus ASCII, AT-команди (модеми), JSON Lines, MIDI, лідари TFmini, PMS5003, RTCM 3")),
+        (_T("Власні"), _T("опишіть формат свого пакета, і він розбиратиметься так само")),
+    ]
+
+
+def _protocols_overview():
+    """Порожній стан «протокол не вибрано»: заклик + сітка підтримуваних протоколів у два стовпці."""
+    box = QWidget()
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(0, 8, 0, 8)
+    lay.setSpacing(12)
+    head = EmptyState(FIF.APPLICATION, _T("Оберіть протокол угорі"),
+                      _T("Дані з порту буде розібрано й показано тут. Термінал і графік працюють паралельно."))
+    head.layout().setContentsMargins(16, 8, 16, 0)
+    lay.addWidget(head)
+    grid = QGridLayout()
+    grid.setHorizontalSpacing(24)
+    grid.setVerticalSpacing(6)
+    for i, (name, desc) in enumerate(_protocol_items()):
+        cell = QVBoxLayout()
+        cell.setSpacing(0)
+        cell.addWidget(StrongBodyLabel(name))
+        d = set_secondary(CaptionLabel(desc))
+        d.setWordWrap(True)
+        cell.addWidget(d)
+        grid.addLayout(cell, i // 2, i % 2, Qt.AlignmentFlag.AlignTop)
+    row = QHBoxLayout()
+    row.addStretch(1)
+    holder = QWidget()
+    holder.setMaximumWidth(760)
+    holder.setLayout(grid)
+    row.addWidget(holder, 3)
+    row.addStretch(1)
+    lay.addLayout(row)
+    lay.addStretch(1)
+    return box
 
 
 class ProtocolPage(QWidget):
@@ -43,77 +94,66 @@ class ProtocolPage(QWidget):
         lay.setContentsMargins(0, 6, 0, 0)
         lay.setSpacing(8)
         top = QHBoxLayout()
-        top.addWidget(QLabel(_T("Протокол:")))
+        top.addWidget(BodyLabel(_T("Протокол:")))
         self.combo = ComboBox()
         self.combo.setMinimumWidth(240)
         self._fill_combo()
         self.combo.currentIndexChanged.connect(self._on_proto)
         top.addWidget(self.combo)
-        b = PushButton(_T("🛠 Власні…"))
+        b = PushButton(FIF.DEVELOPER_TOOLS, _T("Власні…"))
         b.setToolTip(_T("Описати свій бінарний або текстовий протокол: sync, довжина, тип, поля, CRC"))
         b.clicked.connect(self._edit_custom)
         top.addWidget(b)
-        self.chk_poll = CheckBox(_T("🔁 Опитування"))
+        self.chk_poll = CheckBox(_T("Опитування"))
         self.chk_poll.setToolTip(_T("Протокол «запит-відповідь» (MSP): періодично надсилати запити телеметрії"))
         self.chk_poll.toggled.connect(self._toggle_poll)
         self.chk_poll.setVisible(False)
         top.addWidget(self.chk_poll)
-        self.btn_port = PushButton(_T("⚙ Порт"))
+        self.btn_port = PushButton(FIF.SETTING, _T("Порт"))
         self.btn_port.setToolTip(_T("Виставити рекомендовану для протоколу швидкість/парність/стоп-біти й перепідключитись"))
         self.btn_port.clicked.connect(self._apply_port)
         top.addWidget(self.btn_port)
-        self.btn_pause = PushButton(_T("⏸ Пауза"))
+        self.btn_pause = PushButton(FIF.PAUSE, _T("Пауза"))
         self.btn_pause.setCheckable(True)
         self.btn_pause.toggled.connect(self._pause)
         top.addWidget(self.btn_pause)
-        b = PushButton(_T("🧹 Скинути"))
+        b = TransparentToolButton(FIF.BROOM)
+        b.setToolTip(_T("Скинути лічильники й журнал"))
         b.clicked.connect(self.reset)
         top.addWidget(b)
-        b = PushButton(_T("📂 Файл…"))
+        b = TransparentPushButton(FIF.FOLDER, _T("Файл…"))
         b.setToolTip(_T("Декодувати файл: розібрати збережений бінарний запис (.bin з Serial-монітора, .ubx, .tlog…)"))
         b.clicked.connect(self._open_file)
         top.addWidget(b)
-        b = PushButton("💾 CSV")
+        b = TransparentPushButton(FIF.SAVE, "CSV")
         b.setToolTip(_T("Зберегти журнал розібраних повідомлень"))
         b.clicked.connect(self._export_csv)
         top.addWidget(b)
         top.addStretch(1)
-        self.chip = Chip(_T("вимкнено"), "dim")
+        self.chip = StatusBadge(_T("вимкнено"), "neutral")
         top.addWidget(self.chip)
         lay.addLayout(top)
-        self.hint = QLabel("")
+        self.hint = set_secondary(CaptionLabel(""))
         self.hint.setWordWrap(True)
-        self.hint.setStyleSheet("color: gray;")
         lay.addWidget(self.hint)
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.stack = QStackedWidget()
-        empty = QLabel(_T("Оберіть протокол угорі — дані з порту будуть розібрані й показані тут.\n\n"
-                       "• NMEA / GNSS — GPS-модулі: координати, супутники, точність, трек\n"
-                       "• CRSF — ExpressLRS / Crossfire: канали, стіки, якість зв'язку, телеметрія\n"
-                       "• MAVLink — ArduPilot / PX4: режим, орієнтація, батарея, GPS, повідомлення\n"
-                       "• SBUS / iBUS — канали приймачів RC\n"
-                       "• MSP — Betaflight / INAV: режим, батарея, орієнтація, канали\n"
-                       "• SmartPort — телеметрія FrSky: напруга, банки, RSSI, GPS\n"
-                       "• Modbus RTU — аналізатор шини RS-485: транзакції й карта регістрів\n"
-                       "• CAN (SLCAN) — кадри шини через CANable/USBtin: ID, частоти, зміни байтів\n"
-                       "• rosserial, Dynamixel 2.0 — роботи: теми ROS на Arduino/STM32, сервоприводи ROBOTIS\n"
-                       "• Modbus ASCII, AT-команди (модеми), JSON Lines, MIDI\n"
-                       "• Датчики: лідари TFmini / TF-Luna, пил PMS5003; RTCM 3 — поправки RTK GNSS\n"
-                       "• 🛠 Власні — опишіть формат свого пакета, і він розбиратиметься так само\n\n"
-                       "Термінал і графік продовжують працювати паралельно."))
-        empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty.setStyleSheet("color: gray;")
-        self.stack.addWidget(empty)
+        self.stack.addWidget(_protocols_overview())
         self.views = {"gnss": GnssView(), "rc": RcView(), "mavlink": MavlinkView(), "modbus": ModbusView(),
                       "generic": GenericView(), "can": CanView()}
         for v in self.views.values():
             self.stack.addWidget(v)
             v.send.connect(self.send_bytes)
-        self.tabs.addTab(self.stack, _T("📊 Панель"))
-        self.tabs.addTab(self._build_inspector(), _T("🔎 Повідомлення"))
-        self.tabs.addTab(self._build_log(), _T("📜 Журнал"))
+        # панелі протоколів високі (RC, MAVLink) — прокрутка, щоб сторінка вміщалась у 1366×768
+        stack_scroll = QScrollArea()
+        stack_scroll.setWidgetResizable(True)
+        stack_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        stack_scroll.setWidget(self.stack)
+        self.tabs.addTab(stack_scroll, theme_icon(FIF.PIE_SINGLE), _T("Панель"))
+        self.tabs.addTab(self._build_inspector(), theme_icon(FIF.SEARCH), _T("Повідомлення"))
+        self.tabs.addTab(self._build_log(), theme_icon(FIF.DOCUMENT), _T("Журнал"))
         lay.addWidget(self.tabs, 1)
 
         self._timer = QTimer(self)
@@ -149,21 +189,19 @@ class ProtocolPage(QWidget):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        self.fields_title = QLabel(_T("Оберіть тип повідомлення зліва"))
-        self.fields_title.setStyleSheet("font-weight: 600;")
+        self.fields_title = StrongBodyLabel(_T("Оберіть тип повідомлення зліва"))
         rl.addWidget(self.fields_title)
         self.fields = QTreeWidget()
         self.fields.setHeaderLabels([_T("Поле"), _T("Значення")])
-        self.fields.setToolTip(_T("Галочка біля числового поля — показувати його на вкладці «📈 Графік»"))
+        self.fields.setToolTip(_T("Галочка біля числового поля — показувати його на вкладці «Графік»"))
         self.fields.itemChanged.connect(self._on_field_check)
         self.fields.setColumnWidth(0, 220)
         self.fields.setFont(mono_font(9.5))
         rl.addWidget(self.fields, 1)
-        self.raw = QLabel("")
+        self.raw = set_secondary(CaptionLabel(""))
         self.raw.setFont(mono_font(9))
         self.raw.setWordWrap(True)
         self.raw.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.raw.setStyleSheet("color: gray;")
         self.raw.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.raw.customContextMenuRequested.connect(self._raw_menu)
         self.raw.setToolTip(_T("Права кнопка — скопіювати кадр (HEX, C-масив, Python…) або надіслати його знову"))
@@ -252,8 +290,8 @@ class ProtocolPage(QWidget):
         settings.put(serial_protocol=key)
         p = dec.port
         self.btn_port.setEnabled(bool(p))
-        self.btn_port.setText(_TF('⚙ Порт: {0} {1}{2}', p['baud'], f"{p.get('bits', 8)}{p['parity']}", p['stop']) if p else _T("⚙ Порт"))
-        self.hint.setText("ℹ️ " + dec.hint)
+        self.btn_port.setText(_TF('Порт: {0} {1}{2}', p['baud'], f"{p.get('bits', 8)}{p['parity']}", p['stop']) if p else _T("Порт"))
+        self.hint.setText(dec.hint)
         self.chk_poll.setVisible(hasattr(dec, "poll"))
         if self.chk_poll.isChecked() and hasattr(dec, "poll"):
             self._toggle_poll(True)
@@ -296,7 +334,8 @@ class ProtocolPage(QWidget):
 
     def _pause(self, on):
         self.paused = on
-        self.btn_pause.setText(_T("▶ Продовжити") if on else _T("⏸ Пауза"))
+        self.btn_pause.setText(_T("Продовжити") if on else _T("Пауза"))
+        self.btn_pause.setIcon(FIF.PLAY if on else FIF.PAUSE)
 
     def reset(self):
         if self.dec:
@@ -315,7 +354,7 @@ class ProtocolPage(QWidget):
     CAPTURE_MAX = 65536
 
     def capture(self, data):
-        """Кільце останніх прийнятих байтів — для автопідбору формату у «🛠 Власні протоколи»."""
+        """Кільце останніх прийнятих байтів — для автопідбору формату у «Власні протоколи»."""
         cap = self._capture
         cap += data
         if len(cap) > self.CAPTURE_MAX * 2:
@@ -334,7 +373,7 @@ class ProtocolPage(QWidget):
             self.dec.buf.clear()
             self.dec.bad += 1
             msgs = []
-            self.hint.setText(_TF('⚠️ Помилка декодера: {0}: {1}', type(e).__name__, e))
+            self.hint.setText(_TF('⚠ Помилка декодера: {0}: {1}', type(e).__name__, e))
         if msgs:
             self.log.extend(msgs)
             for cb in self.listeners:
@@ -390,9 +429,9 @@ class ProtocolPage(QWidget):
             kind = "ok" if rate > 0 else "warn"
             err = f" · CRC ✗ {d.bad}" if d.bad else ""
             if self._file_mode:
-                self.chip.set(_TF('📂 файл: ✓ {0} кадрів{1}', d.ok, err), "ok" if not d.bad or d.ok > d.bad * 20 else "warn")
+                self.chip.set(_TF('файл: {0} кадрів{1}', d.ok, err), "ok" if not d.bad or d.ok > d.bad * 20 else "warn")
             else:
-                self.chip.set(_TF('✓ {0} кадрів · {1:.0f}/с{2}', d.ok, rate, err), kind if not d.bad or d.ok > d.bad * 20 else "warn")
+                self.chip.set(_TF('{0} кадрів · {1:.0f}/с{2}', d.ok, rate, err), kind if not d.bad or d.ok > d.bad * 20 else "warn")
         if not self.isVisible():
             return
         tab = self.tabs.currentIndex()
@@ -552,7 +591,7 @@ class ProtocolPage(QWidget):
         self._file_mode = True
         self.paused = was
         self._dirty_types = self._dirty_log = True
-        self.hint.setText(_TF('📂 {0}: розібрано {1} кадрів, помилок CRC {2}, пропущено {3} байт за {4:.1f} с', path, self.dec.ok, self.dec.bad, self.dec.skipped, time.time() - t0))
+        self.hint.setText(_TF('{0}: розібрано {1} кадрів, помилок CRC {2}, пропущено {3} байт за {4:.1f} с', path, self.dec.ok, self.dec.bad, self.dec.skipped, time.time() - t0))
 
     def _export_csv(self):
         if not self.log:

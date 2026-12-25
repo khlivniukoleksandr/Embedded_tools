@@ -472,7 +472,7 @@ class MavlinkGen(Gen):
     key = "mavlink"
     name = _T("✈ MAVLink (ArduPilot / PX4 дрон)")
     descr = (_T("HEARTBEAT, SYS_STATUS, ATTITUDE, GLOBAL_POSITION_INT, GPS_RAW_INT, VFR_HUD, STATUSTEXT. Відповідає на "
-             "запит параметрів і PARAM_SET — можна перевірити вкладку «⚙ Параметри»."))
+             "запит параметрів і PARAM_SET — можна перевірити вкладку «Параметри»."))
     decoder = "mavlink"
     baud = 57600
     rate = 10.0
@@ -731,7 +731,7 @@ def msp_resp(cmd, payload):
 class MspGen(Gen):
     key = "msp"
     name = _T("🛸 MSP (Betaflight / iNav польотник)")
-    descr = _T("Відповідає на запити MSP (ідентифікація, статус, положення, батарея, GPS, RC). Увімкніть «🔁 Опитування» в моніторі.")
+    descr = _T("Відповідає на запити MSP (ідентифікація, статус, положення, батарея, GPS, RC). Увімкніть «Опитування» в моніторі.")
     decoder = "msp"
     rate = 1.0
     PARAMS = [P("variant", _T("Прошивка"), "choice", "BTFL", [("BTFL", "Betaflight"), ("INAV", "iNav")]),
@@ -1272,7 +1272,7 @@ class CustomGen(Gen):
     """Кадри за описом «Власного протоколу»: sync, довжина, тип, поля (значення — вирази), CRC."""
     key = "custom"
     name = _T("🛠 Власний протокол")
-    descr = _T("Формат береться з «🛠 Власні протоколи» Serial-монітора. Для кожного поля задайте вираз (ім'я = вираз).")
+    descr = _T("Формат береться з «Власні протоколи» Serial-монітора. Для кожного поля задайте вираз (ім'я = вираз).")
     rate = 5.0
     PARAMS = [P("proto", _T("Протокол"), "custom_proto", ""),
               P("values", _T("Значення полів (ім'я = вираз)"), "text", "temp = 22 + 3*sin(t/10)\nvolt = 3.7 + 0.2*sin(t/30)"),

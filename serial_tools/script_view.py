@@ -1,4 +1,4 @@
-"""Вкладка «📜 Скрипти»: збережені скрипти, редактор, запуск (у т.ч. N разів), журнал кроків з PASS/FAIL."""
+"""Вкладка «Скрипти»: збережені скрипти, редактор, запуск (у т.ч. N разів), журнал кроків з PASS/FAIL."""
 from core.i18n import _T, _TF
 import uuid
 
@@ -6,10 +6,12 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QSpinBox,
                              QSplitter, QVBoxLayout, QWidget)
-from qfluentwidgets import LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import CaptionLabel, LineEdit, PrimaryPushButton, PushButton, ToolButton
+from qfluentwidgets import FluentIcon as FIF
 
 from core.app_settings import settings
-from core.ui import kind_color, mono_font
+from core.theme import tok
+from core.ui import kind_color, mono_font, set_secondary
 from . import timefmt
 from .scripts import EXAMPLES, ScriptError, ScriptRunner, compile_script, __doc__ as LANG_DOC
 
@@ -36,13 +38,13 @@ class ScriptPanel(QWidget):
         self.list.currentRowChanged.connect(self._select)
         ll.addWidget(self.list, 1)
         r = QHBoxLayout()
-        b = PushButton(_T("➕ Новий"))
+        b = PushButton(FIF.ADD, _T("Новий"))
         b.clicked.connect(self.new)
         r.addWidget(b)
-        self.btn_ex = PushButton(_T("📋 Приклади"))
+        self.btn_ex = PushButton(FIF.COPY, _T("Приклади"))
         self.btn_ex.clicked.connect(self._examples)
         r.addWidget(self.btn_ex)
-        b = PushButton("🗑")
+        b = ToolButton(FIF.DELETE)
         b.setToolTip(_T("Видалити скрипт"))
         b.clicked.connect(self.delete)
         r.addWidget(b)
@@ -62,16 +64,16 @@ class ScriptPanel(QWidget):
         self.times.setRange(1, 100000)
         self.times.setToolTip(_T("Прогнати скрипт кілька разів підряд (стрес-тест, заводська перевірка партії)"))
         top.addWidget(self.times)
-        self.btn_run = PrimaryPushButton(_T("▶ Запустити"))
+        self.btn_run = PrimaryPushButton(FIF.PLAY, _T("Запустити"))
         self.btn_run.setToolTip("F5")
         self.btn_run.clicked.connect(self.run)
         top.addWidget(self.btn_run)
-        b = PushButton("❓")
+        b = ToolButton(FIF.QUESTION)
         b.setToolTip(_T("Команди мови скриптів"))
         b.clicked.connect(lambda: __import__("PyQt6.QtWidgets", fromlist=["QMessageBox"]).QMessageBox.information(
             self, _T("Мова скриптів"), LANG_DOC))
         top.addWidget(b)
-        self.btn_stop = PushButton(_T("⏹ Стоп"))
+        self.btn_stop = PushButton(FIF.CLOSE, _T("Стоп"))
         self.btn_stop.clicked.connect(self.stop)
         self.btn_stop.setEnabled(False)
         top.addWidget(self.btn_stop)
@@ -82,7 +84,7 @@ class ScriptPanel(QWidget):
         self.edit.setToolTip(LANG_DOC)
         self.edit.textChanged.connect(self._store)
         ml.addWidget(self.edit, 1)
-        self.err = QLabel("")
+        self.err = CaptionLabel("")
         self.err.setWordWrap(True)
         ml.addWidget(self.err)
         split.addWidget(mid)
@@ -95,7 +97,7 @@ class ScriptPanel(QWidget):
         self.log = QListWidget()
         self.log.setFont(mono_font(9.5))
         rl.addWidget(self.log, 1)
-        b = PushButton(_T("🧹 Очистити журнал"))
+        b = PushButton(FIF.BROOM, _T("Очистити журнал"))
         b.clicked.connect(lambda: (self.log.clear(), self._results.clear(), self.summary.setText(_T("<b>Результат</b>"))))
         rl.addWidget(b)
         split.addWidget(right)
@@ -143,11 +145,11 @@ class ScriptPanel(QWidget):
         try:
             prog = compile_script(self.edit.toPlainText())
             self.err.setText(_TF("✓ {0} команд", len(prog)) if prog else "")
-            self.err.setStyleSheet("color: gray;")
+            set_secondary(self.err)
             return True
         except ScriptError as e:
             self.err.setText("⚠ " + str(e))
-            self.err.setStyleSheet(f"color: {kind_color('err')};")
+            self.err.setTextColor(QColor(tok(False)["danger"]), QColor(tok(True)["danger"]))
             return False
 
     def new(self, name=None, text=""):

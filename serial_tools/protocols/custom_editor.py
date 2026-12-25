@@ -12,10 +12,12 @@ from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButto
                              QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QMessageBox,
                              QPlainTextEdit, QSpinBox, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem,
                              QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit, PushButton
+from qfluentwidgets import CaptionLabel, ComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import mono_font, set_secondary, theme_icon
+from core.theme import color
 
 from core.app_settings import settings
-from core.ui import mono_font
 from .custom import (FIELD_TYPES, NO_CRC, annotate, checksum_names, codegen_c, codegen_py, detect, encode_frame,
                      fields_for, new_spec, parse_type_names, sample_bytes, test_parse, validate)
 
@@ -35,8 +37,8 @@ KIND_ITEMS = [("binary", _T("Бінарний кадр")), ("text", _T("Текс
 FRAMING_ITEMS = [("none", _T("немає (sync + довжина)")), ("cobs", "COBS (0x00)"), ("slip", "SLIP (0xC0)"),
                  ("hdlc", "HDLC (0x7E)"), ("delim", _T("роздільник"))]
 EXAMPLES = {
-    "binary": _T("AA 55 04 01 85 FF E4 0C xx xx   ← вставте один або кілька кадрів у HEX (або «📂 З файлу», "
-                 "«📡 Із захоплених»); зібрати правильний кадр — у вкладці «🧱 Конструктор»"),
+    "binary": _T("AA 55 04 01 85 FF E4 0C xx xx   ← вставте один або кілька кадрів у HEX (або «З файлу…», "
+                 "«Із захоплених»); зібрати правильний кадр — у вкладці «Конструктор кадру»"),
     "text": "T=21.5;H=40", "csv": "21.5,40,3.3", "kv": "temp=21.5 hum=40", "json": '{"temp": 21.5, "hum": 40}',
 }
 ROLE_COLOR = {"sync": "#8e44ad", "len": "#2980b9", "type": "#16a085", "crc": "#c0392b", "err": "#e67e22"}
@@ -80,7 +82,7 @@ def _parse_value(text):
 class CustomProtocolsDialog(QDialog):
     def __init__(self, parent=None, current=None, send=None, capture=None):
         super().__init__(parent)
-        self.setWindowTitle(_T("🛠 Власні протоколи"))
+        self.setWindowTitle(_T("Власні протоколи"))
         scr = QGuiApplication.primaryScreen()
         h = scr.availableGeometry().height() if scr else 1000
         self.resize(1320, max(760, min(1040, h - 60)))
@@ -159,9 +161,9 @@ class CustomProtocolsDialog(QDialog):
         self.ft.itemChanged.connect(lambda *_: self._vtimer.start())
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._test_tab(), _T("🧪 Перевірка"))
-        self.tabs.addTab(self._builder_tab(), _T("🧱 Конструктор кадру"))
-        self.tabs.addTab(self._code_tab(), _T("🧩 Код C / Python"))
+        self.tabs.addTab(self._test_tab(), theme_icon(FIF.ACCEPT), _T("Перевірка"))
+        self.tabs.addTab(self._builder_tab(), theme_icon(FIF.LAYOUT), _T("Конструктор кадру"))
+        self.tabs.addTab(self._code_tab(), theme_icon(FIF.CODE), _T("Код C / Python"))
         self.tabs.currentChanged.connect(self._on_tab)
 
         split = QSplitter(Qt.Orientation.Vertical)
@@ -292,9 +294,9 @@ class CustomProtocolsDialog(QDialog):
         self.e_tpl.setPlaceholderText("$DATA,{temp:.1f},{hum}")
         self.e_tpl.setToolTip(_T("Як симулятор і конструктор складають рядок: {temp} або {temp:.2f} — назви полів. Порожньо — за форматом."))
         tl.addRow(_T("Шаблон рядка (для симуляції):"), self.e_tpl)
-        self.text_help = QLabel("")
+        self.text_help = CaptionLabel("")
         self.text_help.setWordWrap(True)
-        self.text_help.setStyleSheet("color: gray;")
+        set_secondary(self.text_help)
         tl.addRow("", self.text_help)
         return tw
 
@@ -306,16 +308,19 @@ class CustomProtocolsDialog(QDialog):
         self.sample.setMaximumHeight(80)
         lay.addWidget(self.sample)
         tb = QHBoxLayout()
-        for title, fn, tip in ((_T("▶ Розібрати"), self._test, ""),
-                               (_T("📂 З файлу…"), self._load_sample, _T("Двійковий дамп (.bin) або текстовий лог")),
-                               (_T("📡 Із захоплених"), self._from_capture, _T("Останні байти, що прийшли в порт")),
-                               (_T("🔍 Автопідбір формату"), self._autodetect,
-                                _T("Знайти sync, довжину, тип, CRC і поля за байтами з прикладу"))):
-            b = PushButton(title)
+        b = PrimaryPushButton(FIF.PLAY, _T("Розібрати"))
+        b.clicked.connect(self._test)
+        tb.addWidget(b)
+        for icon, title, fn, tip in (
+                (FIF.FOLDER, _T("З файлу…"), self._load_sample, _T("Двійковий дамп (.bin) або текстовий лог")),
+                (FIF.DOWNLOAD, _T("Із захоплених"), self._from_capture, _T("Останні байти, що прийшли в порт")),
+                (FIF.SEARCH, _T("Автопідбір формату"), self._autodetect,
+                 _T("Знайти sync, довжину, тип, CRC і поля за байтами з прикладу"))):
+            b = PushButton(icon, title)
             b.setToolTip(tip)
             b.clicked.connect(fn)
             tb.addWidget(b)
-            if title == _T("📡 Із захоплених"):
+            if title == _T("Із захоплених"):
                 b.setEnabled(self._capture is not None)
         tb.addStretch(1)
         lay.addLayout(tb)
@@ -356,7 +361,7 @@ class CustomProtocolsDialog(QDialog):
             b = PushButton(title)
             b.clicked.connect(fn)
             bb.addWidget(b)
-        self.b_send = PushButton(_T("📤 Надіслати в порт"))
+        self.b_send = PushButton(FIF.SEND, _T("Надіслати в порт"))
         self.b_send.setEnabled(self._send is not None)
         self.b_send.setToolTip(_T("Відправити зібраний кадр у відкритий порт Serial-монітора"))
         self.b_send.clicked.connect(lambda: self._send and self._built and self._send(self._built))
@@ -656,10 +661,10 @@ class CustomProtocolsDialog(QDialog):
             return []
         issues = validate(sp)
         if not issues:
-            self.valid_lbl.setText("<span style='color:#27ae60'>✔ " + _T("Опис без помилок") + "</span>")
+            self.valid_lbl.setText(f"<span style='color:{color('success')}'>✔ " + _T("Опис без помилок") + "</span>")
         else:
             self.valid_lbl.setText("<br>".join(
-                f"<span style='color:{'#c0392b' if lvl == 'err' else '#d68910'}'>{'⛔' if lvl == 'err' else '⚠'} "
+                f"<span style='color:{color('danger') if lvl == 'err' else color('warning')}'>{'⛔' if lvl == 'err' else '⚠'} "
                 f"{html.escape(m)}</span>" for lvl, m in issues[:8]))
         return issues
 
@@ -671,7 +676,7 @@ class CustomProtocolsDialog(QDialog):
         try:
             msgs, d = test_parse(sp, self.sample.toPlainText())
         except Exception as e:
-            self.test_out.setHtml(f"<p style='color:#c0392b'>⚠ {html.escape(type(e).__name__)}: {html.escape(str(e))}</p>")
+            self.test_out.setHtml(f"<p style='color:{color('danger')}'>⚠ {html.escape(type(e).__name__)}: {html.escape(str(e))}</p>")
             return
         parts = []
         stat = _TF('кадрів {0}, помилок CRC {1}, пропущено байт {2}', d.ok, d.bad, d.skipped)
@@ -679,12 +684,12 @@ class CustomProtocolsDialog(QDialog):
             stat += _TF(', у буфері чекає {0} Б (неповний кадр?)', len(d.buf))
         parts.append(f"<p><b>{html.escape(stat)}</b></p>")
         if not msgs and d.bad:
-            parts.append("<p style='color:#d68910'>💡 " + html.escape(_T(
+            parts.append(f"<p style='color:{color('warning')}'>" + html.escape(_T(
                 "Кадр знайдено, але CRC не збігся — перевірте алгоритм, діапазон «з байта» і порядок байтів CRC. "
-                "Або натисніть «🔍 Автопідбір формату».")) + "</p>")
+                "Або натисніть «Автопідбір формату».")) + "</p>")
         elif not msgs:
-            parts.append("<p style='color:#d68910'>💡 " + html.escape(_T(
-                "Жодного кадру — перевірте sync / формат або спробуйте «🔍 Автопідбір формату».")) + "</p>")
+            parts.append(f"<p style='color:{color('warning')}'>" + html.escape(_T(
+                "Жодного кадру — перевірте sync / формат або спробуйте «Автопідбір формату».")) + "</p>")
         for m in msgs[:6]:
             parts.append(self._msg_html(sp, m))
         if len(msgs) > 6:
@@ -710,12 +715,12 @@ class CustomProtocolsDialog(QDialog):
             a = owner[i]
             col = ROLE_COLOR.get(a[2]) if a and a[2] != "field" else colors.get(a[3]) if a else None
             tip = html.escape(f"[{i}] {a[3]} = {a[4]}" if a else f"[{i}]")
-            style = f"background:{col};color:white;" if col else "color:gray;"
+            style = f"background:{col};color:white;" if col else f"color:{color('text_secondary')};"
             cells.append(f"<span title='{tip}' style='{style}'>&nbsp;{b:02X}</span>")
             if i % 32 == 31:
                 cells.append("<br>")
         rows = "".join(
-            f"<tr><td style='color:{ROLE_COLOR.get(a[2]) or colors.get(a[3], '#000')}'>■</td>"
+            f"<tr><td style='color:{ROLE_COLOR.get(a[2]) or colors.get(a[3], color('text'))}'>■</td>"
             f"<td>{a[0]}…{a[1] - 1}</td><td><b>{html.escape(a[3])}</b></td><td>{html.escape(a[4])}</td></tr>" for a in ann)
         return (f"<p>✓ <b>{html.escape(m.type)}</b> · {len(m.raw)} B</p><p>{''.join(cells)}</p>"
                 f"<table cellspacing=0 cellpadding=3>{rows}</table><hr>")

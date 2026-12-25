@@ -1,4 +1,4 @@
-"""Сторінка «🧪 Симулятор пристроїв»: сценарії (GPS, CRSF, MAVLink, MSP, Modbus, CAN, власний протокол…),
+"""Сторінка «Симулятор пристроїв»: сценарії (GPS, CRSF, MAVLink, MSP, Modbus, CAN, власний протокол…),
 запуск у Serial-моніторі або як TCP/UDP/віртуальний COM-порт для інших програм."""
 from core.i18n import _T, _TF
 import copy
@@ -8,11 +8,15 @@ import uuid
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QFileDialog, QFormLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
-                             QMessageBox, QPlainTextEdit, QSplitter, QVBoxLayout, QWidget)
-from qfluentwidgets import CheckBox, ComboBox, LineEdit, PrimaryPushButton, PushButton, SpinBox
+                             QFrame, QMessageBox, QPlainTextEdit, QScrollArea, QSplitter, QVBoxLayout, QWidget)
+from qfluentwidgets import (
+    CaptionLabel, CheckBox, ComboBox, LineEdit, PrimaryPushButton, PushButton, SpinBox, ToolButton,
+    TransparentToolButton,
+)
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import Card, PageHeader, StatusBadge, human_size, mono_font, set_kind_color, set_secondary
 
 from core.app_settings import settings
-from core.ui import Card, Chip, PageHeader, human_size, kind_color, mono_font
 from .engine import OUT_MODES, SimServer, new_scenario
 from .generators import BY_KEY, GENERATORS
 
@@ -43,15 +47,16 @@ class SimulatorPage(QWidget):
         hdr = PageHeader("🧪", _T("Симулятор пристроїв"),
                          _T("Віртуальні GPS, приймачі RC, польотники, Modbus-датчики, CAN-адаптери і ваш власний протокол — "
                          "без заліза. Дані йдуть у Serial-монітор або назовні: TCP, UDP, віртуальний COM-порт."))
-        self.chip = Chip("", "dim")
-        hdr.right.addWidget(self.chip)
+        self.chip = StatusBadge("", "neutral")
+        self.chip.setVisible(False)          # порожній бейдж не показуємо — лише коли щось запущено
+        hdr.right.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addWidget(hdr)
         sp = QSplitter(Qt.Orientation.Horizontal)
         # ---- список ----
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        b = PrimaryPushButton(_T("＋ Новий сценарій"))
+        b = PrimaryPushButton(FIF.ADD, _T("Новий сценарій"))
         m = QMenu(self)
         for g in GENERATORS:
             m.addAction(g.name, lambda k=g.key: self._new(k))
@@ -62,12 +67,14 @@ class SimulatorPage(QWidget):
         self.list.itemDoubleClicked.connect(lambda _: self._to_monitor())
         ll.addWidget(self.list, 1)
         r = QHBoxLayout()
-        for t, fn, tip in (("⧉", self._dup, _T("Дублювати")), ("🗑", self._delete, _T("Видалити")),
-                           ("📥", self._import, _T("Імпорт сценаріїв (JSON)")), ("📤", self._export, _T("Експорт сценарію (JSON)"))):
-            bb = PushButton(t)
+        for t, fn, tip in ((FIF.COPY, self._dup, _T("Дублювати")), (FIF.DELETE, self._delete, _T("Видалити")),
+                           (FIF.DOWNLOAD, self._import, _T("Імпорт сценаріїв (JSON)")),
+                           (FIF.SHARE, self._export, _T("Експорт сценарію (JSON)"))):
+            bb = TransparentToolButton(t)
             bb.setToolTip(tip)
             bb.clicked.connect(fn)
             r.addWidget(bb)
+        r.addStretch(1)
         ll.addLayout(r)
         sp.addWidget(left)
         # ---- редактор ----
@@ -79,9 +86,9 @@ class SimulatorPage(QWidget):
         self.name = LineEdit()
         self.name.editingFinished.connect(self._store)
         f.addRow(_T("Назва:"), self.name)
-        self.gen_lbl = QLabel("")
+        self.gen_lbl = CaptionLabel("")
         self.gen_lbl.setWordWrap(True)
-        self.gen_lbl.setStyleSheet("color: gray;")
+        set_secondary(self.gen_lbl)
         f.addRow(_T("Пристрій:"), self.gen_lbl)
         self.rate = LineEdit()
         self.rate.setToolTip(_T("Скільки разів на секунду пристрій надсилає дані (такт генератора)"))
@@ -135,17 +142,17 @@ class SimulatorPage(QWidget):
         ncard.body.addLayout(f)
         rl.addWidget(ncard)
         r = QHBoxLayout()
-        self.btn_mon = PrimaryPushButton(_T("📟 Запустити в Serial-моніторі"))
+        self.btn_mon = PrimaryPushButton(FIF.CONNECT, _T("Запустити в Serial-моніторі"))
         self.btn_mon.clicked.connect(self._to_monitor)
         r.addWidget(self.btn_mon)
-        self.btn_srv = PushButton(_T("▶ Запустити як сервер / порт"))
+        self.btn_srv = PushButton(FIF.PLAY, _T("Запустити як сервер / порт"))
         self.btn_srv.clicked.connect(self._toggle_server)
         r.addWidget(self.btn_srv)
         r.addStretch(1)
         self.stat = QLabel("")
         r.addWidget(self.stat)
         rl.addLayout(r)
-        self.status = QLabel("")
+        self.status = CaptionLabel("")
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         rl.addWidget(self.status)
@@ -155,7 +162,12 @@ class SimulatorPage(QWidget):
         self.preview.setMaximumBlockCount(200)
         self.preview.setPlaceholderText(_T("Тут видно, що пристрій надсилає (коли запущено як сервер / порт)"))
         rl.addWidget(self.preview, 1)
-        sp.addWidget(right)
+        # редактор у прокрутці: довгі форми параметрів не роблять сторінку вищою за вікно 768 px
+        right_scroll = QScrollArea()
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        right_scroll.setWidget(right)
+        sp.addWidget(right_scroll)
         sp.setSizes([280, 900])
         root.addWidget(sp, 1)
         self._preview_buf = []
@@ -166,6 +178,11 @@ class SimulatorPage(QWidget):
         self._reload()
 
     # ------------------------------ список ------------------------------
+    def heightForWidth(self, width):
+        # оболонка кладе сторінку в QScrollArea, а та бере висоту з heightForWidth («бажана» висота з
+        # перенесенням рядків) — сторінка ставала вищою за вікно; беремо мінімальну висоту
+        return self.minimumSizeHint().height()
+
     def _reload(self, select=None):
         sel = select or (self.cur or {}).get("id")
         self.list.blockSignals(True)
@@ -179,7 +196,8 @@ class SimulatorPage(QWidget):
         self.list.blockSignals(False)
         ids = [s["id"] for s in _scenarios()]
         self.list.setCurrentRow(ids.index(sel) if sel in ids else 0 if ids else -1)
-        self.chip.set(_TF('запущено: {0}', len(self.servers)) if self.servers else "", "ok" if self.servers else "dim")
+        self.chip.set(_TF('запущено: {0}', len(self.servers)) if self.servers else "", "ok" if self.servers else "neutral")
+        self.chip.setVisible(bool(self.servers))
 
     def _new(self, key):
         sc = new_scenario(key)
@@ -299,7 +317,8 @@ class SimulatorPage(QWidget):
                 w.setText(str(v))
                 w.editingFinished.connect(self._store)
                 hl.addWidget(w, 1)
-                bb = PushButton("📂")
+                bb = ToolButton(FIF.FOLDER)
+                bb.setToolTip(_T("Обрати файл…"))
                 bb.clicked.connect(lambda _=False, ed=w: self._pick_file(ed))
                 hl.addWidget(bb)
                 self.params_form.addRow(pr["name"] + ":", box)
@@ -376,7 +395,8 @@ class SimulatorPage(QWidget):
             return
         running = self.cur["id"] in self.servers
         self.btn_srv.setEnabled(self.cur.get("out") != "monitor" or running)
-        self.btn_srv.setText(_T("⏹ Зупинити") if running else _T("▶ Запустити як сервер / порт"))
+        self.btn_srv.setText(_T("Зупинити") if running else _T("Запустити як сервер / порт"))
+        self.btn_srv.setIcon(FIF.CLOSE if running else FIF.PLAY)
         for w in (self.out, self.port, self.host, self.local):
             w.setEnabled(not running)
 
@@ -418,9 +438,8 @@ class SimulatorPage(QWidget):
 
     def _on_status(self, sid, text, kind):
         if self.cur and self.cur["id"] == sid:
-            col = kind_color(kind)
             self.status.setText(text)
-            self.status.setStyleSheet(f"color: {col};" if col else "color: gray;")
+            set_kind_color(self.status, kind)
 
     def _on_stats(self, sid, tx, rx, n):
         if self.cur and self.cur["id"] == sid:

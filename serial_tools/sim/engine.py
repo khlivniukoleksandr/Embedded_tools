@@ -185,7 +185,7 @@ class SimServer(QThread):
             elif mode == "pty":
                 self._pty(loop)
             else:
-                self.status.emit(_T("Цей сценарій запускається з Serial-монітора (режим «🧪 Симулятор»)"), "warn")
+                self.status.emit(_T("Цей сценарій запускається з Serial-монітора (режим «Симулятор»)"), "warn")
         except OSError as e:
             self.status.emit(_TF('Помилка: {0}', e), "err")
         self.status.emit(_T("Зупинено"), "dim")

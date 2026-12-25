@@ -11,10 +11,12 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDoubleSpinB
                              QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QProgressBar, QSplitter,
                              QTableWidget, QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                              QWidget)
-from qfluentwidgets import ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import BodyLabel, CaptionLabel, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import Card, LogView, PageHeader, StatusBadge, kind_color, mono_font, set_secondary, theme_icon
+from core.theme import tok
 
 from core.app_settings import settings
-from core.ui import Card, Chip, LogView, PageHeader, mono_font
 from .link import DroneLink
 from .mav import MavSession, diff_params, format_param_file, mode_list, parse_param_file
 from .widgets import AttitudeIndicator, Gauge, GeoMap, SeriesPlot
@@ -90,11 +92,14 @@ class DronesPage(QWidget):
         self.link.note.connect(lambda t: self.log_note(t, "dim"))
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 12)
-        lay.addWidget(PageHeader("🚁", _T("Дрони"),
-                                 _T("Наземна станція MAVLink (ArduPilot / PX4), Betaflight / INAV, ELRS, DroneCAN, логи "
-                                    "польотів, SITL, PX4 ↔ ROS 2, калькулятори — по USB, радіомодему, UDP або TCP")))
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(10)
+        header = PageHeader("🚁", _T("Дрони"),
+                            _T("Наземна станція MAVLink (ArduPilot / PX4), Betaflight / INAV, ELRS, DroneCAN, логи "
+                               "польотів, SITL, PX4 ↔ ROS 2, калькулятори — по USB, радіомодему, UDP або TCP"))
+        lay.addWidget(header)
         lay.addWidget(self._conn_bar())
+        header.right.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignVCenter)
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         from .tabs_fc import BetaflightTab, DroneCanTab, ElrsTab
@@ -111,13 +116,14 @@ class DronesPage(QWidget):
         self.t_calc = CalcTab(self)
         from .tabs_flash import FlashTab
         self.t_flash = FlashTab(self)
-        for w, t in ((self.t_flight, _T("✈ Політ")), (self.t_map, _T("🗺 Карта й місія")),
-                     (self.t_params, _T("⚙ Параметри")), (self.t_insp, _T("🔎 Повідомлення")),
-                     (self.t_bf, "🛠 Betaflight / INAV"), (self.t_logs, _T("📈 Логи польотів")),
-                     (self.t_elrs, "📶 ELRS / CRSF"), (self.t_can, "🔗 DroneCAN"),
-                     (self.t_flash, _T("⚡ Прошивка")), (self.t_sitl, _T("🧪 SITL і ROS 2")),
-                     (self.t_calc, _T("🧮 Розрахунки"))):
-            self.tabs.addTab(w, t)
+        for w, ic, t in ((self.t_flight, FIF.AIRPLANE, _T("Політ")), (self.t_map, FIF.GLOBE, _T("Карта й місія")),
+                         (self.t_params, FIF.SETTING, _T("Параметри")), (self.t_insp, FIF.SEARCH, _T("Повідомлення")),
+                         (self.t_bf, FIF.DEVELOPER_TOOLS, "Betaflight / INAV"),
+                         (self.t_logs, FIF.MARKET, _T("Логи польотів")), (self.t_elrs, FIF.WIFI, "ELRS / CRSF"),
+                         (self.t_can, FIF.LINK, "DroneCAN"), (self.t_flash, FIF.DOWNLOAD, _T("Прошивка")),
+                         (self.t_sitl, FIF.ROBOT, _T("SITL і ROS 2")), (self.t_calc, FIF.UNIT, _T("Розрахунки"))):
+            self.tabs.addTab(w, theme_icon(ic), t)
+        self.tabs.setUsesScrollButtons(True)
         lay.addWidget(self.tabs, 1)
         self.mav.vehicle_changed.connect(self._vehicle_changed)
         self.mav.statustext.connect(self.t_flight.on_statustext)
@@ -129,14 +135,20 @@ class DronesPage(QWidget):
         self._ui = QTimer(self, interval=250, timeout=self._refresh)
         self._ui.start()
 
+    def heightForWidth(self, width):
+        # оболонка кладе сторінку в QScrollArea, а та бере висоту з heightForWidth («бажана» висота з
+        # перенесенням рядків) — сторінка ставала вищою за вікно; беремо мінімальну висоту
+        return self.minimumSizeHint().height()
+
     # ------------------------------ підключення ------------------------------
     def _conn_bar(self):
         c = Card()
         g = QHBoxLayout()
         g.setSpacing(8)
         self.kind = ComboBox()
-        for k, t in (("serial", _T("USB / Serial")), ("udp", "UDP"), ("tcp", "TCP"), ("sim", _T("🧪 Симулятор"))):
-            self.kind.addItem(t, userData=k)
+        for k, t, ic in (("serial", _T("USB / Serial"), FIF.CONNECT), ("udp", "UDP", FIF.WIFI), ("tcp", "TCP", FIF.GLOBE),
+                         ("sim", _T("Симулятор"), FIF.ROBOT)):
+            self.kind.addItem(t, ic, userData=k)
         self.kind.setCurrentIndex(max(0, self.kind.findData(settings.get("drone_kind") or "sim")))
         self.kind.currentIndexChanged.connect(self._kind_changed)
         g.addWidget(self.kind)
@@ -164,17 +176,16 @@ class DronesPage(QWidget):
             self.simgen.addItem(t, userData=k)
         self.simgen.setCurrentIndex(max(0, self.simgen.findData(settings.get("drone_sim") or "mavlink")))
         g.addWidget(self.simgen)
-        g.addWidget(QLabel(_T("Протокол")))
+        g.addWidget(BodyLabel(_T("Протокол")))
         self.protocol = ComboBox()
         for k, t in PROTOCOLS:
             self.protocol.addItem(t, userData=k)
         self.protocol.setCurrentIndex(max(0, self.protocol.findData(settings.get("drone_proto") or "auto")))
         g.addWidget(self.protocol)
         self.btn_conn = PrimaryPushButton(_T("Підключити"))
+        self.btn_conn.setMinimumWidth(130)
         self.btn_conn.clicked.connect(self.toggle_connection)
-        g.addWidget(self.btn_conn)
-        self.chip = Chip(_T("не підключено"), "dim")
-        g.addWidget(self.chip)
+        self.chip = StatusBadge(_T("не підключено"), "neutral")
         self.fwd = QCheckBox(_T("↗ GCS"))
         self.fwd.setToolTip(_T("Пересилати MAVLink у QGroundControl / Mission Planner по UDP (вони слухають 14550). "
                                "Команди від GCS ідуть в апарат через це ж підключення."))
@@ -185,9 +196,10 @@ class DronesPage(QWidget):
         self.fwd_to.setFixedWidth(130)
         self.fwd_to.setToolTip(_T("Куди пересилати: хост:порт"))
         g.addWidget(self.fwd_to)
-        self.traffic = QLabel("")
-        self.traffic.setStyleSheet("color: gray;")
+        self.traffic = CaptionLabel("")
+        set_secondary(self.traffic)
         g.addWidget(self.traffic, 1)
+        g.addWidget(self.btn_conn)
         c.body.addLayout(g)
         self._kind_changed()
         self._fill_ports()
@@ -318,7 +330,7 @@ class DronesPage(QWidget):
     def _on_closed(self, reason):
         for s in (self.mav, self.msp):
             s.stop()
-        self.chip.set(_T("не підключено"), "dim")
+        self.chip.set(_T("не підключено"), "neutral")
         self.btn_conn.setText(_T("Підключити"))
         if reason:
             self.log_note(reason, "dim")
@@ -473,7 +485,7 @@ class FlightTab(QWidget):
         lay.setContentsMargins(0, 8, 0, 0)
         left = QVBoxLayout()
         self.att = AttitudeIndicator()
-        self.att.setMinimumSize(260, 260)
+        self.att.setMinimumSize(220, 220)
         left.addWidget(self.att, 1)
         self.ident = QLabel(_T("Апарат не підключено"))
         self.ident.setWordWrap(True)
@@ -499,9 +511,14 @@ class FlightTab(QWidget):
         # дії
         act = Card(_T("Керування (MAVLink)"))
         r1 = QHBoxLayout()
-        self.b_arm = PushButton(_T("🟢 Arm"))
+        # Arm і Disarm мають розрізнятися з першого погляду: різні іконки й кольори станів теми
+        self.b_arm = PushButton(FIF.PLAY_SOLID.colored(QColor(tok(False)["warning"]), QColor(tok(True)["warning"])),
+                                _T("Arm"))
+        self.b_arm.setToolTip(_T("Увімкнути мотори (arm)"))
         self.b_arm.clicked.connect(lambda: self._arm(True))
-        self.b_disarm = PushButton(_T("⏹ Disarm"))
+        self.b_disarm = PushButton(FIF.PAUSE_BOLD.colored(QColor(tok(False)["danger"]), QColor(tok(True)["danger"])),
+                                   _T("Disarm"))
+        self.b_disarm.setToolTip(_T("Вимкнути мотори (disarm)"))
         self.b_disarm.clicked.connect(lambda: self._arm(False))
         self.mode = ComboBox()
         self.mode.setMinimumWidth(150)
@@ -511,29 +528,31 @@ class FlightTab(QWidget):
             r1.addWidget(w)
         r1.addStretch(1)
         act.body.addLayout(r1)
+        # «Перезавантажити FC» — у першому рядку праворуч: другий рядок коротшій, вкладка вміщається в 1366 px
         r2 = QHBoxLayout()
         self.to_alt = QDoubleSpinBox()
         self.to_alt.setRange(1, 500)
         self.to_alt.setValue(10)
         self.to_alt.setSuffix(" m")
-        b_to = PushButton(_T("⬆ Зліт"))
+        b_to = PushButton(FIF.UP, _T("Зліт"))
         b_to.clicked.connect(lambda: self._confirm(_TF("Зліт на {0:.0f} м? Апарат має бути в режимі GUIDED (ArduPilot) і "
                                                        "озброєний.", self.to_alt.value()),
                                                    lambda: self.page.mav.command("takeoff", param7=self.to_alt.value())))
-        b_land = PushButton(_T("⬇ Посадка"))
+        b_land = PushButton(FIF.DOWNLOAD, _T("Посадка"))
         b_land.clicked.connect(lambda: self.page.mav.command("land"))
-        b_rtl = PushButton(_T("🏠 RTL"))
+        b_rtl = PushButton(FIF.HOME, _T("RTL"))
         b_rtl.clicked.connect(lambda: self.page.mav.command("rtl"))
-        b_cal = PushButton(_T("🧭 Калібрування…"))
+        b_cal = PushButton(FIF.SEND, _T("Калібрування…"))
         menu = QMenu(b_cal)
         for k, t in (("gyro", _T("Гіроскоп")), ("accel", _T("Акселерометр (6 положень)")), ("level", _T("Рівень горизонту")),
                      ("mag", _T("Компас")), ("baro", _T("Барометр / тиск")), ("esc", _T("ESC (калібрування газу)"))):
             menu.addAction(t, lambda kk=k, tt=t: self._confirm(_TF("Почати калібрування: {0}? Лише на землі, без пропелерів.",
                                                                    tt), lambda: self.page.mav.calibrate(kk)))
         b_cal.setMenu(menu)
-        b_reb = PushButton(_T("↻ Перезавантажити FC"))
+        b_reb = PushButton(FIF.SYNC, _T("Перезавантажити FC"))
         b_reb.clicked.connect(lambda: self._confirm(_T("Перезавантажити польотник? Лише на землі."), self.page.mav.reboot))
-        for w in (self.to_alt, b_to, b_land, b_rtl, b_cal, b_reb):
+        r1.addWidget(b_reb)
+        for w in (self.to_alt, b_to, b_land, b_rtl, b_cal):
             r2.addWidget(w)
         r2.addStretch(1)
         act.body.addLayout(r2)
@@ -675,10 +694,10 @@ class MapTab(QWidget):
         r.addWidget(self.follow)
         sl.addLayout(r)
         r = QHBoxLayout()
-        b = PushButton(_T("⤢ Вписати"))
+        b = PushButton(FIF.FIT_PAGE, _T("Вписати"))
         b.clicked.connect(self.map.fit)
         r.addWidget(b)
-        b = PushButton(_T("🧹 Очистити трек"))
+        b = PushButton(FIF.BROOM, _T("Очистити трек"))
         b.clicked.connect(lambda: (self.map.track.clear(), self.map.update()))
         r.addWidget(b)
         sl.addLayout(r)
@@ -702,11 +721,11 @@ class MapTab(QWidget):
         r.addWidget(self.def_alt)
         sl.addLayout(r)
         r = QHBoxLayout()
-        self.b_mis = PushButton(_T("⬇ З апарата"))
+        self.b_mis = PushButton(FIF.DOWNLOAD, _T("З апарата"))
         self.b_mis.setToolTip(_T("Прочитати вибраний план (місію / геозону / точки збору) з апарата"))
         self.b_mis.clicked.connect(self._download)
         r.addWidget(self.b_mis)
-        self.b_up = PrimaryPushButton(_T("⬆ Записати в апарат"))
+        self.b_up = PrimaryPushButton(FIF.UP, _T("Записати в апарат"))
         self.b_up.clicked.connect(self._upload)
         r.addWidget(self.b_up)
         sl.addLayout(r)
@@ -729,7 +748,7 @@ class MapTab(QWidget):
             b.setToolTip(tip)
             b.clicked.connect(fn)
             r.addWidget(b)
-        b = PushButton(_T("＋ Дія"))
+        b = PushButton(FIF.ADD, _T("Дія"))
         b.setToolTip(_T("Додати до місії елемент без координат"))
         menu = QMenu(b)
         for c in (self.M.TAKEOFF, self.M.RTL, self.M.LAND, 178, 183, 206):
@@ -741,11 +760,11 @@ class MapTab(QWidget):
         r.addWidget(b)
         sl.addLayout(r)
         r = QHBoxLayout()
-        b = PushButton(_T("📂 Відкрити…"))
+        b = PushButton(FIF.FOLDER, _T("Відкрити…"))
         b.setToolTip(_T("Відкрити місію у форматі QGC WPL 110 (*.waypoints, Mission Planner / QGC)"))
         b.clicked.connect(self._open)
         r.addWidget(b)
-        b = PushButton(_T("💾 Зберегти…"))
+        b = PushButton(FIF.SAVE, _T("Зберегти…"))
         b.setToolTip(_T("Зберегти місію у форматі QGC WPL 110"))
         b.clicked.connect(self._save)
         r.addWidget(b)
@@ -1006,7 +1025,7 @@ class ParamsTab(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         r = QHBoxLayout()
-        self.b_load = PrimaryPushButton(_T("⬇ Прочитати всі"))
+        self.b_load = PrimaryPushButton(FIF.DOWNLOAD, _T("Прочитати всі"))
         self.b_load.clicked.connect(self._download)
         r.addWidget(self.b_load)
         self.prog = QProgressBar()
@@ -1022,20 +1041,20 @@ class ParamsTab(QWidget):
         r.addWidget(self.only_changed)
         lay.addLayout(r)
         r = QHBoxLayout()
-        self.b_write = PrimaryPushButton(_T("⬆ Записати змінені"))
+        self.b_write = PrimaryPushButton(FIF.UP, _T("Записати змінені"))
         self.b_write.clicked.connect(self._write)
         r.addWidget(self.b_write)
-        b = PushButton(_T("↶ Скасувати зміни"))
+        b = PushButton(FIF.CANCEL, _T("Скасувати зміни"))
         b.clicked.connect(self._revert)
         r.addWidget(b)
-        b = PushButton(_T("💾 Зберегти у файл"))
+        b = PushButton(FIF.SAVE, _T("Зберегти у файл"))
         b.clicked.connect(self._save)
         r.addWidget(b)
-        b = PushButton(_T("📂 Завантажити з файлу…"))
+        b = PushButton(FIF.FOLDER, _T("Завантажити з файлу…"))
         b.setToolTip(_T("Значення з файлу стануть «зміненими» — перегляньте різницю й запишіть"))
         b.clicked.connect(self._load_file)
         r.addWidget(b)
-        b = PushButton(_T("⚖ Порівняти два файли…"))
+        b = PushButton(FIF.SCROLL, _T("Порівняти два файли…"))
         b.clicked.connect(self._compare_files)
         r.addWidget(b)
         r.addStretch(1)
@@ -1048,9 +1067,9 @@ class ParamsTab(QWidget):
         self.table.itemChanged.connect(self._edited)
         self.table.setSortingEnabled(False)
         lay.addWidget(self.table, 1)
-        self.hint = QLabel(_T("Подвійний клік по «Нове значення» — змінити. Записується лише після «Записати змінені»; "
+        self.hint = CaptionLabel(_T("Подвійний клік по «Нове значення» — змінити. Записується лише після «Записати змінені»; "
                               "апарат підтверджує кожен параметр (PARAM_VALUE)."))
-        self.hint.setStyleSheet("color: gray;")
+        set_secondary(self.hint)
         self.hint.setWordWrap(True)
         lay.addWidget(self.hint)
         m = page.mav
@@ -1242,7 +1261,7 @@ def show_diff(parent, title, a, b, labels):
         for c, v in enumerate((k, _sv(va) if va is not None else "—", _sv(vb) if vb is not None else "—")):
             it = QTableWidgetItem(v)
             if c and v == "—":
-                it.setForeground(QColor("#9ca3af"))
+                it.setForeground(QColor(kind_color("dim")))
             t.setItem(i, c, it)
     lay.addWidget(t, 1)
     d.exec()
@@ -1298,8 +1317,8 @@ class InspectorTab(QWidget):
         bl = QVBoxLayout(bot)
         bl.setContentsMargins(0, 4, 0, 0)
         r = QHBoxLayout()
-        self.plot_lbl = QLabel(_T("Подвійний клік по числовому полю — додати на графік (до 8 рядів, останні 60 с)"))
-        self.plot_lbl.setStyleSheet("color: gray;")
+        self.plot_lbl = CaptionLabel(_T("Подвійний клік по числовому полю — додати на графік (до 8 рядів, останні 60 с)"))
+        set_secondary(self.plot_lbl)
         r.addWidget(self.plot_lbl, 1)
         b = PushButton(_T("Очистити графік"))
         b.clicked.connect(self._clear_plot)

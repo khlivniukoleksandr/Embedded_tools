@@ -10,10 +10,11 @@ from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QHeaderView,
                              QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSplitter,
                              QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import CheckBox, EditableComboBox, PushButton
+from qfluentwidgets import CaptionLabel, CheckBox, EditableComboBox, PushButton, StrongBodyLabel
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import Chip, copy_text, kind_color, mono_font, set_secondary
 
 from core.app_settings import settings
-from core.ui import Card, Chip, copy_text, kind_color, mono_font
 from .crash import (KIND_NAME, CrashDetector, CrashReport, Symbolizer, decode, format_frame, guess_elf_near,
                     report_markdown)
 
@@ -50,10 +51,10 @@ class CrashPanel(QWidget):
         self.elf.setText(settings.get("serial_elf") or "")
         self.elf.setMinimumWidth(420)
         top.addWidget(self.elf, 1)
-        b = PushButton(_T("📂 Обрати…"))
+        b = PushButton(FIF.FOLDER, _T("Обрати…"))
         b.clicked.connect(self._pick)
         top.addWidget(b)
-        b = PushButton(_T("🔍 Знайти"))
+        b = PushButton(FIF.SEARCH, _T("Знайти"))
         b.setToolTip(_T("Шукати ELF поруч із прошивкою, обраною на сторінках ESP32 / STM32"))
         b.clicked.connect(self._auto_find)
         top.addWidget(b)
@@ -66,15 +67,15 @@ class CrashPanel(QWidget):
         self.chk_term.toggled.connect(lambda v: settings.put(serial_crash_decode=v))
         bar.addWidget(self.chk_term)
         bar.addStretch(1)
-        b = PushButton(_T("📋 Вставити лог…"))
+        b = PushButton(FIF.COPY, _T("Вставити лог…"))
         b.setToolTip(_T("Розшифрувати падіння зі скопійованого тексту (наприклад, з чужого логу)"))
         b.clicked.connect(self._paste)
         bar.addWidget(b)
-        b = PushButton(_T("🧾 Копіювати звіт"))
+        b = PushButton(FIF.DOCUMENT, _T("Копіювати звіт"))
         b.setToolTip(_T("Markdown: причина, бектрейс, лог — для issue / чату"))
         b.clicked.connect(self._copy)
         bar.addWidget(b)
-        b = PushButton(_T("🧹 Очистити"))
+        b = PushButton(FIF.BROOM, _T("Очистити"))
         b.clicked.connect(self.clear)
         bar.addWidget(b)
         lay.addLayout(bar)
@@ -86,14 +87,13 @@ class CrashPanel(QWidget):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        self.title = QLabel(_T("Падінь не виявлено. Коли плата впаде (Guru Meditation, abort, watchdog, HardFault…) — "
+        self.title = StrongBodyLabel(_T("Падінь не виявлено. Коли плата впаде (Guru Meditation, abort, watchdog, HardFault…) — "
                             "звіт з'явиться тут автоматично."))
         self.title.setWordWrap(True)
-        self.title.setStyleSheet("font-weight: 600; font-size: 14px;")
         rl.addWidget(self.title)
-        self.expl = QLabel("")
+        self.expl = CaptionLabel("")
         self.expl.setWordWrap(True)
-        self.expl.setStyleSheet("color: gray;")
+        set_secondary(self.expl)
         rl.addWidget(self.expl)
         self.frames = QTableWidget(0, 5)
         self.frames.setHorizontalHeaderLabels(["#", _T("Адреса"), _T("Функція"), _T("Файл : рядок"), _T("Тип")])
@@ -273,7 +273,7 @@ class CrashPanel(QWidget):
                 if fr["kind"] == "pc":
                     it.setForeground(QColor(kind_color("err")))
                 elif fr["kind"] == "stack":
-                    it.setForeground(QColor("gray"))
+                    it.setForeground(QColor(kind_color("dim")))
                 self.frames.setItem(r, c, it)
         self.raw.setPlainText(rep.text)
 

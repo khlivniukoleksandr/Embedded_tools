@@ -5,7 +5,8 @@ import os
 from PyQt6.QtCore import QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QCheckBox, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QProgressBar, QSpinBox,
                              QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QFileDialog, QAbstractItemView)
-from qfluentwidgets import ComboBox, PrimaryPushButton, PushButton
+from qfluentwidgets import ComboBox, PrimaryPushButton, PushButton, ToolButton
+from qfluentwidgets import FluentIcon as FIF
 
 from core.app_settings import settings
 from core.ui import Card, LogView
@@ -42,10 +43,10 @@ class FlashTab(QWidget):
                  _T("Через USB-завантажувач (як у Mission Planner / QGC). Betaflight / INAV прошиваються в DFU — "
                     "розділ «Прошивка» → STM32."))
         r = QHBoxLayout()
-        b = PushButton(_T("📂 Файл .apj / .px4…"))
+        b = PushButton(FIF.FOLDER, _T("Файл .apj / .px4…"))
         b.clicked.connect(self._pick)
         r.addWidget(b)
-        b = PushButton(_T("🔎 Визначити плату"))
+        b = PushButton(FIF.SEARCH, _T("Визначити плату"))
         b.setToolTip(_T("Знайти завантажувач і прочитати board_id та обсяг flash, нічого не змінюючи"))
         b.clicked.connect(self._identify)
         self.b_ident = b
@@ -60,7 +61,8 @@ class FlashTab(QWidget):
         self.port = ComboBox()
         self.port.setMinimumWidth(200)
         r.addWidget(self.port)
-        b = PushButton("↻")
+        b = ToolButton(FIF.SYNC)
+        b.setToolTip(_T("Оновити список портів"))
         b.clicked.connect(self._fill_ports)
         r.addWidget(b)
         r.addStretch(1)
@@ -71,7 +73,7 @@ class FlashTab(QWidget):
         self.force = QCheckBox(_T("Ігнорувати невідповідність board_id (небезпечно)"))
         c.body.addWidget(self.force)
         r = QHBoxLayout()
-        self.b_flash = PrimaryPushButton(_T("⚡ Прошити"))
+        self.b_flash = PrimaryPushButton(FIF.SPEED_HIGH, _T("Прошити"))
         self.b_flash.clicked.connect(self._flash)
         r.addWidget(self.b_flash)
         self.b_cancel = PushButton(_T("Скасувати"))
@@ -94,7 +96,7 @@ class FlashTab(QWidget):
         for v in ("Copter", "Plane", "Rover", "Sub", "AntennaTracker", "Blimp", "AP_Periph"):
             self.vehicle.addItem(v)
         r.addWidget(self.vehicle)
-        b = PushButton(_T("🌐 Знайти"))
+        b = PushButton(FIF.GLOBE, _T("Знайти"))
         b.setToolTip(_T("Завантажити каталог прошивок ArduPilot (≈ 5 МБ, кешується до перезапуску)"))
         b.clicked.connect(self._search)
         self.b_search = b
@@ -108,7 +110,7 @@ class FlashTab(QWidget):
         self.cat.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.cat.cellDoubleClicked.connect(lambda *_: self._fetch())
         c2.body.addWidget(self.cat, 1)
-        b = PushButton(_T("⤓ Завантажити вибрану"))
+        b = PushButton(FIF.DOWNLOAD, _T("Завантажити вибрану"))
         b.clicked.connect(self._fetch)
         c2.body.addWidget(b)
         top.addWidget(c2, 1)

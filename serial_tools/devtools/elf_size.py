@@ -7,10 +7,11 @@ from PyQt6.QtCore import QThread, Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QProgressBar,
                              QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, ToolButton
+from qfluentwidgets import FluentIcon as FIF
+from core.ui import copy_text, human_size, kind_color, mono_font, parse_int, theme_icon
 
 from core.app_settings import settings
-from core.ui import copy_text, human_size, kind_color, mono_font, parse_int
 
 # діапазони адрес: (початок, кінець, регіон)
 REGIONS = {
@@ -203,14 +204,16 @@ class ElfSizeTab(QWidget):
         self.path.setPlaceholderText("firmware.elf (.pio/build/<env>/, build/, CubeIDE Debug/)")
         self.path.setText(settings.get("tools_elf_a") or "")
         r.addWidget(self.path, 1)
-        b = PushButton("📂")
+        b = ToolButton(FIF.FOLDER)
+        b.setToolTip(_T("Обрати файл…"))
         b.clicked.connect(lambda: self._pick(self.path))
         r.addWidget(b)
         self.path_b = LineEdit()
         self.path_b.setPlaceholderText(_T("(необов'язково) друга збірка для порівняння"))
         self.path_b.setText(settings.get("tools_elf_b") or "")
         r.addWidget(self.path_b, 1)
-        b = PushButton("📂")
+        b = ToolButton(FIF.FOLDER)
+        b.setToolTip(_T("Обрати файл…"))
         b.clicked.connect(lambda: self._pick(self.path_b))
         r.addWidget(b)
         self.preset = ComboBox()
@@ -219,7 +222,7 @@ class ElfSizeTab(QWidget):
         self.preset.setCurrentIndex(max(0, self.preset.findText(settings.get("tools_elf_preset") or "")))
         self.preset.currentIndexChanged.connect(self._summary)
         r.addWidget(self.preset)
-        b = PrimaryPushButton(_T("📊 Аналізувати"))
+        b = PrimaryPushButton(FIF.PIE_SINGLE, _T("Аналізувати"))
         b.clicked.connect(self.run)
         r.addWidget(b)
         lay.addLayout(r)
@@ -256,16 +259,16 @@ class ElfSizeTab(QWidget):
         self.t_sym.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.t_sym.cellDoubleClicked.connect(lambda r_, c: copy_text(self.t_sym.item(r_, 1).text()))
         sl.addWidget(self.t_sym, 1)
-        self.tabs.addTab(sym, _T("🔣 Символи"))
+        self.tabs.addTab(sym, theme_icon(FIF.TAG), _T("Символи"))
         self.t_sec = _table([_T("Розділ"), _T("Розмір"), _T("Вид"), _T("Регіон"), _T("Адреса"), "Flash", "RAM"])
         self.t_sec.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.tabs.addTab(self.t_sec, _T("📑 Розділи"))
+        self.tabs.addTab(self.t_sec, theme_icon(FIF.LIBRARY), _T("Розділи"))
         self.t_files = _table([_T("Файл / модуль"), _T("Код"), _T("Дані"), _T("Разом"), _T("Символів")])
         self.t_files.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.tabs.addTab(self.t_files, _T("📁 За файлами"))
+        self.tabs.addTab(self.t_files, theme_icon(FIF.FOLDER), _T("За файлами"))
         self.t_diff = _table([_T("Зміна"), _T("Ім'я"), _T("Тип"), _T("Було"), _T("Стало")])
         self.t_diff.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.tabs.addTab(self.t_diff, _T("⚖ Порівняння"))
+        self.tabs.addTab(self.t_diff, theme_icon(FIF.SCROLL), _T("Порівняння"))
         lay.addWidget(self.tabs, 1)
         self.res = None
         self.job = None
@@ -393,7 +396,7 @@ class ElfSizeTab(QWidget):
         t.setSortingEnabled(False)
         if len(self.res) < 2:
             t.setRowCount(0)
-            self.tabs.setTabText(3, _T("⚖ Порівняння"))
+            self.tabs.setTabText(3, _T("Порівняння"))
             return
         rows = diff(self.res[0], self.res[1])[:3000]
         t.setRowCount(len(rows))
@@ -406,7 +409,7 @@ class ElfSizeTab(QWidget):
             t.setItem(i, 3, _ni(o))
             t.setItem(i, 4, _ni(nw))
         t.setSortingEnabled(True)
-        self.tabs.setTabText(3, _TF('⚖ Порівняння ({0})', len(rows)))
+        self.tabs.setTabText(3, _TF('Порівняння ({0})', len(rows)))
 
 
 _ = (parse_int, _num_item)

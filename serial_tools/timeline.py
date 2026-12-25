@@ -90,7 +90,7 @@ class TimelineBar(QWidget):
                 bh = max(2, int((h - 17) * c / mx))
                 p.fillRect(QRectF(4 + i * 3, h - 4 - bh, 2, bh), col)
         colors = {STATE_ERR: QColor(kind_color("err") or "#ef4444"), STATE_WARN: QColor(kind_color("warn") or "#f59e0b"),
-                  STATE_MARK: QColor("#a855f7")}
+                  STATE_MARK: QColor(kind_color("sys"))}
         for t, st in self.events:
             x = self._x(t)
             p.setPen(colors[st])

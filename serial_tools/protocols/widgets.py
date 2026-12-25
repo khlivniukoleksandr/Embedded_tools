@@ -8,17 +8,20 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import QFrame, QLabel, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel
 
-from core.ui import is_dark
+from core.app_settings import settings
+from core.theme import RADIUS, color
+from core.ui import is_dark, set_secondary, theme_changed
 
-LVL = {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171", "info": "#60a5fa"}
+# рівень значення плитки → семантичний токен теми (контраст AA в обох темах)
+LVL = {"ok": "success", "warn": "warning", "bad": "danger", "info": "info"}
 
 
 def _fg():
-    return QColor("#e5e7eb") if is_dark() else QColor("#111827")
+    return QColor(color("text"))
 
 
 def _muted():
-    return QColor("#9ca3af") if is_dark() else QColor("#6b7280")
+    return QColor(color("text_secondary"))
 
 
 def _grid():
@@ -33,13 +36,12 @@ class Tile(QFrame):
     def __init__(self, title, tip=""):
         super().__init__()
         self.setObjectName("ptile")
-        self.setStyleSheet("QFrame#ptile { border: 1px solid rgba(128,128,128,0.28); border-radius: 9px; }")
+        self._lvl = None
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 6, 10, 6)
         lay.setSpacing(0)
-        t = CaptionLabel(title)
-        t.setStyleSheet("color: gray;")
+        t = set_secondary(CaptionLabel(title))
         lay.addWidget(t)
         self.value = QLabel("—")
         f = self.value.font()
@@ -48,16 +50,27 @@ class Tile(QFrame):
         self.value.setFont(f)
         self.value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.value)
-        self.sub = CaptionLabel("")
-        self.sub.setStyleSheet("color: gray;")
+        self.sub = set_secondary(CaptionLabel(""))
         lay.addWidget(self.sub)
         if tip:
             self.setToolTip(tip)
+        self._restyle(force=True)
+        settings.changed.connect(self._restyle)
 
     def set(self, value, sub="", lvl=None):
         self.value.setText(str(value))
-        self.value.setStyleSheet(f"color: {LVL[lvl]};" if lvl in LVL else "")
+        if lvl != self._lvl:
+            self._lvl = lvl
+            self._restyle(force=True)
         self.sub.setText(sub)
+
+    def _restyle(self, force=False):
+        if not theme_changed(self) and not force:
+            return
+        self.setStyleSheet(f"QFrame#ptile {{ background: {color('surface')}; border: 1px solid {color('border')};"
+                           f" border-radius: {RADIUS['lg']}px; }}")
+        self.value.setStyleSheet(f"color: {color(LVL[self._lvl])};" if self._lvl in LVL else
+                                 f"color: {color('text')};")
 
 
 class SkyPlot(QWidget):

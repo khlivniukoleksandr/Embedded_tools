@@ -101,7 +101,11 @@ from .profile_sidebar import ProfileSidebar
 from .quick_switcher import Entry, QuickSwitcher
 from .remote_ops import FsWorker
 from .remote_tree import RemoteTreeWidget
+from .netctl.models import scrub
+from .netctl.runner import build_payload, sudo_wrap
 from .service_manager import CmdThread, ServiceManagerPanel
+from .system_logs import stream_secrets
+from .term_rules_view import TermRulesBar
 from .terminal_widget import TerminalView
 from .threads import (
     ConnectionMonitorThread,
@@ -612,6 +616,7 @@ class SSHFileManager(QMainWindow):
         FIF.DEVELOPER_TOOLS,
         FIF.APPLICATION,
         FIF.WIFI,
+        FIF.SPEED_HIGH,
     )
 
     def _build_tabs_section(self) -> QWidget:
@@ -636,6 +641,11 @@ class SSHFileManager(QMainWindow):
         self.tab_widget.addTab(
             self._scroll_wrap(self.network_panel), _T("Мережа і Bluetooth")
         )
+
+        from .system_panel import SystemPanel
+
+        self.system_panel = SystemPanel(self)
+        self.tab_widget.addTab(self._scroll_wrap(self.system_panel), _T("Система"))
 
         return self.tab_widget
 
@@ -678,7 +688,7 @@ class SSHFileManager(QMainWindow):
             if saved is None:
                 saved = (
                     [int(total * 0.80), int(total * 0.20)]
-                    if idx in (1, 2, 3, 4)
+                    if idx in (1, 2, 3, 4, 5)
                     else [int(total * 0.55), int(total * 0.45)]
                 )
             self.main_splitter.setSizes(saved)
@@ -1017,6 +1027,14 @@ class SSHFileManager(QMainWindow):
         self.terminal_view.send_bytes.connect(self._on_term_keys)
         self.terminal_view.resized.connect(self._on_term_resized)
         self.term_tabs.addTab(self.terminal_view, _T("Термінал"))
+        # правила підсвічування / тригери: профіль — для його правил і заголовка сповіщень
+        self.terminal_view.profile_name_cb = lambda: self._conn_profile_name
+        self.terminal_view.connected_cb = lambda: bool(
+            self.terminal_thread and self.terminal_thread.isRunning()
+        )
+        self.term_tabs.setCornerWidget(
+            TermRulesBar(self.terminal_view), Qt.Corner.TopRightCorner
+        )
 
         self.console = TextEdit()
         self.console.setReadOnly(True)
@@ -1439,6 +1457,7 @@ class SSHFileManager(QMainWindow):
             self.service_panel.on_connected()
             self.docker_panel.on_connected()
             self.network_panel.on_connected()
+            self.system_panel.on_connected()
 
         def on_failed(error_msg):
             status_dialog.set_error(error_msg)
@@ -1677,6 +1696,7 @@ class SSHFileManager(QMainWindow):
             self.service_panel.on_reconnected()
             self.docker_panel.on_reconnected()
             self.network_panel.on_reconnected()
+            self.system_panel.on_reconnected()
             self.log(_T("[СИСТЕМА] SSH-з'єднання відновлено."))
 
         def failed(error):
@@ -1701,6 +1721,11 @@ class SSHFileManager(QMainWindow):
 
     def shutdown(self):
         self._closed = True
+        # «Система» — першою й окремо: збій іншої панелі не має завадити зупинити читання журналів і процесів
+        try:
+            self.system_panel.shutdown()
+        except Exception:
+            pass
         try:
             self.service_panel.shutdown()
             self.gpio_panel.shutdown()
@@ -1763,6 +1788,7 @@ class SSHFileManager(QMainWindow):
         self.gpio_panel.on_disconnected()
         self.docker_panel.on_disconnected()
         self.network_panel.on_disconnected()
+        self.system_panel.on_disconnected()
         self.title_changed.emit(self._tab_title, "idle")
 
     def _sync_terminal_cd(self, path):
@@ -2476,11 +2502,19 @@ class SSHFileManager(QMainWindow):
         if sudo_pass is None:
             raise RuntimeError(_T("Введення sudo-пароля скасовано"))
 
-        full_cmd = f"printf '%s\\n' {shlex.quote(sudo_pass)} | sudo -S -p '' {cmd}"
-        stdin, stdout, stderr = self.ssh_client.exec_command(full_cmd, get_pty=True)
+        # без pty: пароль sudo — лише у stdin каналу, не в argv (інакше його видно в `ps` на платі);
+        # `exec </dev/null` — щоб непрочитаний пароль не став stdin самої команди
+        stdin, stdout, stderr = self.ssh_client.exec_command(sudo_wrap("exec </dev/null\n" + cmd))
+        try:  # швидка команда може завершитись до запису stdin
+            stdin.write(build_payload(sudo_pass, True, None))
+            stdin.flush()
+            stdin.channel.shutdown_write()
+        except OSError:
+            pass
         exit_code = stdout.channel.recv_exit_status()
-        out = stdout.read().decode("utf-8", errors="replace").strip()
-        err = stderr.read().decode("utf-8", errors="replace").strip()
+        secrets = stream_secrets(sudo_pass, True)
+        out = scrub(stdout.read().decode("utf-8", errors="replace"), secrets).strip()
+        err = scrub(stderr.read().decode("utf-8", errors="replace"), secrets).strip()
         return exit_code, out, err
 
     def grant_remote_permissions(self, remote_dir):
@@ -3508,6 +3542,9 @@ class SshWorkspace(QMainWindow):
         page.show_metrics_requested.connect(self.show_metrics_for)
         page.serial_requested.connect(self.serial_requested.emit)
         page.terminal_view.app_shortcut.connect(self._on_app_shortcut)
+        page.terminal_view.rule_notify.connect(
+            partial(self.notifier.show_message, source="ssh")
+        )
         page.title_changed.connect(
             lambda text, state, p=page: self._on_title(p, text, state)
         )

@@ -63,6 +63,7 @@ class CountdownRing(QWidget):
         self.total_s = max(1, total_s)
         self.left_s = total_s
         self.waiting = True
+        self.stopped = False  # сторожа на платі немає — відліку теж немає
         self.result: bool | None = None
         self.setFixedSize(QSize(96, 96))
 
@@ -73,6 +74,10 @@ class CountdownRing(QWidget):
 
     def set_result(self, ok: bool) -> None:
         self.result = ok
+        self.update()
+
+    def set_stopped(self) -> None:
+        self.stopped = True
         self.update()
 
     def _paint_result(self, p: QPainter, r: QRectF, t: dict[str, str]) -> None:
@@ -101,9 +106,9 @@ class CountdownRing(QWidget):
         f.setPixelSize(FONT_PX["title"])
         f.setWeight(QFont.Weight.DemiBold)
         p.setFont(f)
-        if self.waiting:
-            p.setPen(QColor(t["text_secondary"]))
-            p.drawText(r, Qt.AlignmentFlag.AlignCenter, "…")
+        if self.stopped or self.waiting:
+            p.setPen(QColor(t["warning"] if self.stopped else t["text_secondary"]))
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, "!" if self.stopped else "…")
             p.end()
             return
         pen.setColor(QColor(t["warning"] if self.left_s <= URGENT_S else t["accent"]))
@@ -294,6 +299,10 @@ class GuardFlow(QObject):
         self.expired = False  # відлік закінчився — «Залишити» вже не допоможе
         self.reverting = False  # відкат запущено (кнопкою або підтвердження не вдалося)
         self.busy = False  # виконується «Залишити»/«Відкотити»
+        self.applied_ok = False  # guarded-скрипт повернувся з кодом 0 (кроки завершені)
+        self.wd_dead = (
+            False  # плата повідомила: сторожа немає, автоматичного відкату не буде
+        )
         self.polling = False  # виконується опитування статусу
         self.dialog = GuardDialog(parent, title, timeout_s)
         self.dialog.keep_clicked.connect(self.keep)
@@ -372,6 +381,7 @@ class GuardFlow(QObject):
             self.dialog.step_apply.set(
                 OK, _TF("Застосовано. Механізм відкату: {0}", mode)
             )
+        self.applied_ok = code == 0
         self.dialog.step_decide.set(
             PENDING, _T("Натисніть «Залишити зміни», якщо все працює")
         )
@@ -385,13 +395,21 @@ class GuardFlow(QObject):
     def left_s(self) -> int:
         return max(0, round(self.deadline - time.monotonic()))
 
-    def _sync(self, left: int) -> None:
-        """Відлік за лічильником сторожа на платі (переживає обрив основної сесії і будь-які затримки UI)."""
-        self.deadline = time.monotonic() + max(0, left - LATENCY_MARGIN_S)
+    def _sync(self, left: int, asked_at: float) -> None:
+        """Відлік за лічильником сторожа на платі (переживає обрив основної сесії і будь-які затримки UI).
+        asked_at — monotonic-час відправлення запиту статусу: left рахується від нього, а не від відповіді."""
+        self.deadline = asked_at + max(0, left - LATENCY_MARGIN_S)
+        if self.expired and left > LATENCY_MARGIN_S:
+            # плата ще чекає рішення (локальний відлік поспішив) — «Залишити» знову доступне
+            self.expired = False
+            self.dialog.step_decide.set(
+                PENDING, _T("Натисніть «Залишити зміни», якщо все працює")
+            )
+        self._update_buttons()
         self._on_tick()
 
     def _on_tick(self) -> None:
-        if self.result or not self.deadline:
+        if self.result or not self.deadline or self.wd_dead:
             return
         left = self.left_s()
         self.dialog.ring.set_left(left)
@@ -403,21 +421,39 @@ class GuardFlow(QObject):
             RUNNING, _T("Час вийшов — плата повертає попередні налаштування…")
         )
 
+    def _on_watchdog_dead(self) -> None:
+        """Сторожа немає: автоматичного відкату не буде — рішення лише вручну (обидві кнопки доступні)."""
+        if self.wd_dead:
+            return
+        self.wd_dead = True
+        self.tick.stop()
+        self.dialog.ring.set_stopped()
+        self.dialog.step_decide.set(
+            WARN, _T("Сторож не працює — залиште або відкотіть вручну")
+        )
+        self._update_buttons()
+
+    def _can_keep(self) -> bool:
+        """«Залишити» — лише коли плата сама повідомила відлік (кроки завершені, сторож рахує) або сторожа немає."""
+        if self.result or self.busy or self.reverting:
+            return False
+        return self.wd_dead or (bool(self.deadline) and not self.expired)
+
+    def _can_revert(self) -> bool:
+        """«Відкотити» — не під час кроків: після відліку від плати, успішного застосування або без сторожа."""
+        if self.result or self.busy or self.reverting:
+            return False
+        return self.wd_dead or self.applied_ok or bool(self.deadline)
+
     def _update_buttons(self) -> None:
         if self.result:
             return
-        # «Залишити» — лише коли плата сама повідомила відлік: кроки завершені, сторож рахує
-        can_keep = bool(self.deadline) and not (
-            self.busy or self.expired or self.reverting
-        )
-        self.dialog.keep_btn.setEnabled(can_keep)
-        self.dialog.revert_btn.setEnabled(not self.busy and not self.reverting)
+        self.dialog.keep_btn.setEnabled(self._can_keep())
+        self.dialog.revert_btn.setEnabled(self._can_revert())
 
     # ------------------------------------------------------------ опитування
-    def _with_session(
-        self, fn: Callable[[Runner], tuple[int, str]]
-    ) -> Callable[[], tuple[int, str]]:
-        def job() -> tuple[int, str]:
+    def _with_session(self, fn: Callable[[Runner], object]) -> Callable[[], object]:
+        def job() -> object:
             r = self.open_session()
             try:
                 return fn(r)
@@ -455,10 +491,18 @@ class GuardFlow(QObject):
         self.polling = True
         if not self.seen_op:
             self.dialog.step_check.set(RUNNING, _T("Відкриваю нове SSH-з'єднання…"))
-        op_id = self.g.op_id
+        cmd = safe.build_status(self.g.op_id)
+
+        def ask(r: Runner) -> tuple[int, str, float]:
+            asked_at = (
+                time.monotonic()
+            )  # якір відліку — момент запиту, а не (можливо запізнілої) відповіді
+            code, out = r(cmd, True)
+            return code, out, asked_at
+
         start_task(
             self,
-            self._with_session(lambda r: r(safe.build_status(op_id), True)),
+            self._with_session(ask),
             self._on_status,
             self._on_status_failed,
             self.inline,
@@ -468,7 +512,7 @@ class GuardFlow(QObject):
         self.polling = False
         if self.result:
             return
-        code, out = cast(tuple[int, str], res)
+        code, out, asked_at = cast(tuple[int, str, float], res)
         token = safe.status_token(out)
         if code != 0 or not token:
             self._on_status_failed(last_line(out) or _TF("Помилка (код {0})", code))
@@ -476,7 +520,13 @@ class GuardFlow(QObject):
         if token == "pending":
             self.seen_op = True
             left = safe.parse_left(out)
-            if left is None:
+            if safe.watchdog_dead(out):
+                self.dialog.step_check.set(
+                    OK,
+                    _T("Нове з'єднання працює — плата досяжна з новими налаштуваннями"),
+                )
+                self._on_watchdog_dead()
+            elif left is None:
                 # кроки на платі ще виконуються: числа немає, доки відлік сторожа не почався
                 self.dialog.step_check.set(
                     OK,
@@ -489,7 +539,7 @@ class GuardFlow(QObject):
                     OK,
                     _T("Нове з'єднання працює — плата досяжна з новими налаштуваннями"),
                 )
-                self._sync(left)
+                self._sync(left, asked_at)
             self._update_buttons()
         elif token == "reverting":
             self.seen_op = True
@@ -536,13 +586,7 @@ class GuardFlow(QObject):
     # ------------------------------------------------------------ рішення
     def keep(self) -> None:
         """«Залишити зміни»: build_confirm через НОВЕ з'єднання (доводить, що нова конфігурація досяжна)."""
-        if (
-            self.result
-            or not self.deadline
-            or self.busy
-            or self.expired
-            or self.reverting
-        ):
+        if not self._can_keep():
             return
         self.busy = True
         self._update_buttons()
@@ -572,14 +616,14 @@ class GuardFlow(QObject):
 
     def revert(self) -> None:
         """«Відкотити зараз»: build_revert_now (новим з'єднанням, а якщо воно не відкривається — поточним)."""
-        if self.result or self.busy or self.reverting:
+        if not self._can_revert():
             return
         self.busy = True
         self._update_buttons()
         self.dialog.step_decide.set(RUNNING, _T("Повертаю попередні налаштування…"))
         cmd = safe.build_revert_now(self.g.op_id)
 
-        def job() -> tuple[int, str]:
+        def job() -> object:
             try:
                 return self._with_session(lambda r: r(cmd, True))()
             except Exception:  # noqa: BLE001 — нове з'єднання не відкрилось: пробуємо поточним

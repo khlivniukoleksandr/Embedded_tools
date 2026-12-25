@@ -586,3 +586,73 @@ def test_wifi_radio_on_is_classified(qapp):
     )
     assert any("radio wifi on" in c for c in runner.commands())
     host.close()
+
+
+def test_revert_disabled_until_steps_finished(qapp):
+    """Обрив під час застосування і плата ще без відліку: «Відкотити» недоступне (не паралельно з кроками)."""
+    session = FakeRunner(status="pending\nleft=wait\n")
+    lost = FakeRunner(guarded_out="", guarded_code=-1)
+    host, panel, _r = make_panel(qapp, lost, session)
+    panel.refresh()
+    panel.disconnect_wifi()
+    flow = panel.flow
+    assert (
+        not flow.dialog.revert_btn.isEnabled() and not flow.dialog.keep_btn.isEnabled()
+    )
+    flow.revert()
+    assert not flow.busy and not any("EDT_REVERTING" in c for c in session.commands())
+    session.status = "pending\nleft=30\n"
+    flow.check_session()
+    assert flow.dialog.revert_btn.isEnabled() and flow.dialog.keep_btn.isEnabled()
+    host.close()
+
+
+def test_dead_watchdog_stops_ring_and_allows_manual_decision(qapp):
+    session = FakeRunner(status="pending\nleft=wait\nwd=dead\n")
+    lost = FakeRunner(guarded_out="", guarded_code=-1)
+    host, panel, _r = make_panel(qapp, lost, session)
+    panel.refresh()
+    panel.disconnect_wifi()
+    flow = panel.flow
+    assert flow.wd_dead and flow.dialog.ring.stopped and not flow.tick.isActive()
+    assert flow.dialog.step_decide.state == "warn"
+    assert "Сторож не працює" in flow.dialog.step_decide.detail.text()
+    assert flow.dialog.keep_btn.isEnabled() and flow.dialog.revert_btn.isEnabled()
+    flow.keep()
+    assert flow.result == "confirmed"
+    host.close()
+
+
+def test_expired_resets_when_board_still_waits(qapp):
+    host, panel, _r = make_panel(qapp)
+    panel.refresh()
+    panel.disconnect_wifi()
+    flow = panel.flow
+    flow.deadline = time.monotonic() - 1
+    flow._on_tick()
+    assert flow.expired and not flow.dialog.keep_btn.isEnabled()
+    flow.check_session()  # плата: pending, left=40
+    assert not flow.expired and flow.dialog.keep_btn.isEnabled()
+    assert flow.dialog.step_decide.state == "pending"
+    host.close()
+
+
+def test_countdown_anchored_to_request_time(qapp):
+    """left= рахується від моменту запиту: повільна відповідь не «подовжує» відлік."""
+    runner = FakeRunner()
+    slow = {"s": 0.0}
+
+    def session(cmd, sudo, stdin=None):
+        time.sleep(slow["s"])
+        return runner(cmd, sudo, stdin)
+
+    session.commands = runner.commands
+    host, panel, _r = make_panel(qapp, runner, session)
+    panel.refresh()
+    panel.disconnect_wifi()
+    flow = panel.flow
+    runner.status = "pending\nleft=20\n"
+    slow["s"] = 1.2
+    flow.check_session()
+    assert flow.left_s() <= 17, "20 - запас 2 с - 1,2 с затримки відповіді"
+    host.close()

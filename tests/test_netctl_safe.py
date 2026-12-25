@@ -4,6 +4,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -338,21 +339,118 @@ def test_status_left_and_detached_revert(tmp_path):
         subprocess.run(["rm", "-rf", d], check=False)
 
 
-@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
-def test_overlap_guard_aborts_when_other_op_alive(tmp_path):
-    """Фрагмент захисту від накладання: жива нерішена операція → abort pending; вирішена чи мертва — ні."""
-    other = tmp_path / "edt-net-other"
-    other.mkdir()
-    guard = safe._OVERLAP_GUARD.replace("/run/edt-net-* /tmp/edt-net-*", f"{tmp_path}/edt-net-*")
+def _overlap_run(root):
+    guard = safe._OVERLAP_GUARD.replace("/run/edt-net-* /tmp/edt-net-*", f"{root}/edt-net-*")
     script = 'D=/nonexistent\nabort() { echo "EDT_ABORT $1"; exit 3; }\n' + guard + "echo GO\n"
+    return subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False).stdout.strip()
 
-    def run():
-        return subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False).stdout
 
-    (other / "wd_pid").write_text(f"{os.getpid()}\n")      # живий процес
-    assert "EDT_ABORT pending" in run()
-    (other / "decided").mkdir()
-    assert run().strip() == "GO"
-    (other / "decided").rmdir()
-    (other / "wd_pid").write_text("999999999\n")           # мертвий
-    assert run().strip() == "GO"
+@pytest.mark.skipif(not shutil.which("sh") or not os.path.exists("/proc/self/cmdline"), reason="немає sh або /proc")
+def test_overlap_guard_aborts_when_other_op_alive(tmp_path):
+    """Захист від накладання: лише процес САМЕ тієї операції, нерішені/незавершені рішення, у межах T+420 с."""
+    oid = "0123456789abcdef"
+    other = tmp_path / f"edt-net-{oid}"
+    other.mkdir()
+    (other / "T").write_text("45\n")
+    (other / "pid").write_text(f"{os.getpid()}\n")          # живий, але чужий процес (pytest) — PID перевикористано
+    assert _overlap_run(tmp_path) == "GO"
+    proc = subprocess.Popen(["sh", "-c", f"ID={oid}; sleep 30"])  # cmdline основного скрипта містить ID=<id>
+    try:
+        (other / "pid").write_text(f"{proc.pid}\n")
+        assert "EDT_ABORT pending" in _overlap_run(tmp_path)
+        old = time.time() - (45 + 421)
+        os.utime(other / "pid", (old, old))                   # завислий старий каталог — не блокує
+        assert _overlap_run(tmp_path) == "GO"
+        (other / "pid").write_text(f"{proc.pid}\n")
+        (other / "decided").mkdir()
+        for by, reverted, verdict in (("confirm", False, "GO"), ("confirming", False, "EDT_ABORT pending"),
+                                      ("revert", False, "EDT_ABORT pending"), ("revert", True, "GO"),
+                                      ("abort", False, "GO")):
+            (other / "decided" / "by").write_text(by + "\n")
+            if reverted:
+                (other / "reverted").touch()
+            assert _overlap_run(tmp_path) == verdict, by
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+def test_confirm_cp_marks_confirming_until_destroy(tmp_path):
+    """cp: до успішного CheckpointDestroy рішення — confirming (статус pending, revert_now → busy); невдалий
+    Destroy → відкат, а не хибне «confirmed»."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    probe = tmp_path / "by_seen"
+    (bindir / "busctl").write_text(f'#!/bin/sh\ncat "$D/decided/by" > {probe}\nexit "${{FAKE_RC:-0}}"\n')
+    (bindir / "busctl").chmod(0o755)
+    (bindir / "systemd-run").write_text("#!/bin/sh\nexit 1\n")
+    (bindir / "systemd-run").chmod(0o755)
+    env = dict(os.environ, PATH=f"{bindir}:/usr/bin:/bin")
+    oid = os.urandom(8).hex()
+    d = f"/tmp/edt-net-{oid}"
+
+    def run(cmd, **extra):
+        return subprocess.run(["sh", "-c", "export D=" + d + "\n" + shlex.split(cmd)[2]], check=False,
+                              capture_output=True, text=True, env=dict(env, **extra)).stdout
+
+    def fresh():
+        subprocess.run(["rm", "-rf", d], check=False)
+        os.makedirs(d, mode=0o700)
+        for name, text in (("mode", "cp"), ("cp", "/org/freedesktop/NetworkManager/Checkpoint/7"), ("dbus", "busctl")):
+            with open(f"{d}/{name}", "w") as f:
+                f.write(text + "\n")
+        with open(f"{d}/revert.sh", "w") as f:
+            f.write(f'D={d}\ntouch "$D/reverted"\necho EDT_REVERTED\n')
+
+    try:
+        fresh()
+        assert safe.parse_decision(run(safe.build_confirm(oid))) == "confirmed"
+        assert probe.read_text().strip() == "confirming", "під час Destroy рішення ще не «confirm»"
+        assert safe.parse_status(run(safe.build_status(oid))) == "confirmed"
+        fresh()
+        assert safe.parse_decision(run(safe.build_confirm(oid), FAKE_RC="1")) == "reverting"
+        assert safe.parse_status(run(safe.build_status(oid))) in ("reverting", "reverted")
+        fresh()
+        os.makedirs(f"{d}/decided")
+        with open(f"{d}/decided/by", "w") as f:
+            f.write("confirming\n")
+        assert safe.parse_status(run(safe.build_status(oid))) == "pending"
+        assert safe.parse_decision(run(safe.build_revert_now(oid))) == "busy"
+    finally:
+        subprocess.run(["rm", "-rf", d], check=False)
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+def test_steps_skip_after_decision_and_revert_waits_for_steps():
+    s = safe.build_guarded(["true", "true"], "nm", 45, op_id=OID).script
+    assert 'if [ -d "$D/decided" ]; then echo "EDT_STEP 1 skip"' in s
+    assert 'if [ -d "$D/decided" ]; then echo "EDT_STEP 2 skip"' in s
+    rv = _embedded(s, "revert.sh")
+    wait = 'while [ ! -e "$D/steps_done" ] && kill -0 "$(cat "$D/pid" 2>/dev/null)" 2>/dev/null && [ "$n" -lt 300 ]'
+    assert wait in rv and rv.index('echo revert > "$D/decided/by"') < rv.index(wait) < rv.index("MODE=")
+    _syntax_ok(s)
+    _syntax_ok(rv)
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+def test_status_reports_dead_watchdog():
+    oid = os.urandom(8).hex()
+    d = f"/tmp/edt-net-{oid}"
+    os.makedirs(d, mode=0o700)
+    try:
+        assert not safe.watchdog_dead(_sh(safe.build_status(oid))), "сторож ще не стартував"
+        open(f"{d}/wd_up", "w").close()
+        with open(f"{d}/wd_pid", "w") as f:
+            f.write(f"{os.getpid()}\n")
+        assert not safe.watchdog_dead(_sh(safe.build_status(oid)))
+        with open(f"{d}/wd_pid", "w") as f:
+            f.write("999999999\n")
+        out = _sh(safe.build_status(oid))
+        assert safe.parse_status(out) == "pending" and safe.watchdog_dead(out)
+        os.makedirs(f"{d}/decided")
+        with open(f"{d}/decided/by", "w") as f:
+            f.write("confirm\n")
+        assert not safe.watchdog_dead(_sh(safe.build_status(oid))), "після рішення сторож не потрібен"
+    finally:
+        subprocess.run(["rm", "-rf", d], check=False)

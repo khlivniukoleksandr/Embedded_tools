@@ -232,16 +232,33 @@ fi
 """
 
 
-#: Перед бекапом: інша операція (вкладка/екземпляр програми) ще чекає рішення — її сторож чи скрипт живі, а
-#: `decided` немає. Інакше файловий бекап зберіг би вже зламану конфігурацію і відкат повернув би саме її.
-_OVERLAP_GUARD = r"""for o in /run/edt-net-* /tmp/edt-net-*; do
+#: Перед бекапом: інша операція (вкладка/екземпляр програми) ще не вирішена. Інакше файловий бекап зберіг би вже
+#: зламану конфігурацію і відкат повернув би саме її. Живим вважаємо лише процес, чий cmdline належить тій операції
+#: (шлях сторожа `edt-net-<id>` або `ID=<id>` основного скрипта), — PID міг дістатися іншій програмі. Каталоги, старші
+#: за T+420 с (T + очікування steps_done 300 с + запас), ігноруються. `by` = revert без `reverted`, confirming або
+#: порожній (рішення ще виконується) — теж «не вирішено». pid і T власної операції записані до цього сканування.
+_OVERLAP_GUARD = r"""now=$(date +%s)
+for o in /run/edt-net-* /tmp/edt-net-*; do
   [ -d "$o" ] || continue
   [ "$o" = "$D" ] && continue
-  [ -d "$o/decided" ] && continue
+  oid=${o##*/edt-net-}
+  m=$(stat -c %Y "$o/pid" 2>/dev/null); case $m in ''|*[!0-9]*) continue ;; esac
+  t=$(cat "$o/T" 2>/dev/null); case $t in ''|*[!0-9]*) t=600 ;; esac
+  [ $((now - m)) -gt $((t + 420)) ] && continue
+  if [ -d "$o/decided" ]; then
+    case $(cat "$o/decided/by" 2>/dev/null) in
+      revert) [ -e "$o/reverted" ] || abort pending ;;
+      ''|confirming) abort pending ;;
+    esac
+    continue
+  fi
   for pf in "$o/wd_pid" "$o/pid"; do
     p=$(cat "$pf" 2>/dev/null)
     case $p in ''|*[!0-9]*) continue ;; esac
-    if kill -0 "$p" 2>/dev/null; then abort pending; fi
+    [ -r "/proc/$p/cmdline" ] || continue
+    if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -e "edt-net-$oid" -e "ID=$oid"; then
+      abort pending
+    fi
   done
 done
 """
@@ -276,7 +293,11 @@ def _revert_body(backend: str, ifname: str | None) -> str:
     restore = _NM_RESTORE if backend == "nm" else _wpa_restore(ifname or "")
     return ("export LC_ALL=C\ntrap '' HUP PIPE\n" + (_CP_LIB if backend == "nm" else "")
             + 'if [ "$1" != have ]; then mkdir "$D/decided" 2>/dev/null || { echo EDT_BUSY; exit 0; }; fi\n'
-            'echo revert > "$D/decided/by"\nMODE=$(cat "$D/mode" 2>/dev/null)\n'
+            'echo revert > "$D/decided/by"\n'
+            # кроки бачать decided і пропускаються; поточний крок доробляє — відновлюємо лише після нього
+            'n=0\nwhile [ ! -e "$D/steps_done" ] && kill -0 "$(cat "$D/pid" 2>/dev/null)" 2>/dev/null && [ "$n" -lt 300 ]; do\n'
+            '  sleep 1; n=$((n+1))\ndone\n'
+            'MODE=$(cat "$D/mode" 2>/dev/null)\n'
             + restore
             + 'touch "$D/reverted"\nrm -rf "$D/conns" "$D/netplan" "$D/wpa.conf" "$D/active"\necho EDT_REVERTED\n')
 
@@ -349,7 +370,8 @@ def build_guarded(steps: Sequence[str | Cmd], backend: str = "nm", timeout: int 
             body = assign + st.body
         else:
             body = st
-        step_txt.append(f'if (\n{body}\n); then echo "EDT_STEP {i} ok"; '
+        step_txt.append(f'if [ -d "$D/decided" ]; then echo "EDT_STEP {i} skip"\n'
+                        f'elif (\n{body}\n); then echo "EDT_STEP {i} ok"; '
                         f'else echo "EDT_STEP {i} fail"; fails=$((fails+1)); fi\n')
     reads = "".join(f"IFS= read -r G{k}\n" for k in range(1, len(all_secrets) + 1))
     nonce = _secrets.token_hex(8)
@@ -409,7 +431,7 @@ def build_guarded(steps: Sequence[str | Cmd], backend: str = "nm", timeout: int 
     out.append('echo "EDT_MODE=$(cat "$D/mode")"\nfails=0\n')
     out.extend(step_txt)
     if backend == "nm":
-        out.append(f'if [ "$(cat "$D/mode")" = cp ]; then\n'
+        out.append(f'if [ "$(cat "$D/mode")" = cp ] && [ ! -d "$D/decided" ]; then\n'
                    f'  cpcall CheckpointAdjustRollbackTimeout "$(cat "$D/cp")" {timeout + 30} >/dev/null 2>&1 || echo "EDT_WARN adjust"\nfi\n')
     out.append('touch "$D/steps_done"\n')        # після adjust: відлік сторожа (і left= у build_status) — звідси
     out.append(f'if [ "$fails" -ge {n_steps} ]; then sh "$D/revert.sh"; echo "EDT_ABORT allfailed"; exit 4; fi\n')
@@ -425,11 +447,12 @@ def build_confirm(op_id: str) -> str:
     return sh_c(
         _find_dir(_check_id(op_id)) + '[ -d "$D" ] || { echo EDT_UNKNOWN; exit 0; }\n' + "trap '' HUP PIPE\n" + _CP_LIB
         + 'if mkdir "$D/decided" 2>/dev/null; then\n'
-        '  echo confirm > "$D/decided/by"\n'
+        '  echo confirming > "$D/decided/by"\n'
         '  if [ "$(cat "$D/mode" 2>/dev/null)" = cp ]; then\n'
         '    if ! cpcall CheckpointDestroy "$(cat "$D/cp")" >/dev/null 2>&1; then\n'
         '      echo revert > "$D/decided/by"\n' + _detached_revert() + '      echo EDT_REVERTING\n      exit 0\n    fi\n'
         '  fi\n'
+        '  echo confirm > "$D/decided/by"\n'
         '  touch "$D/confirmed"\n  rm -rf "$D/conns" "$D/netplan" "$D/wpa.conf" "$D/active"\n  echo EDT_CONFIRMED\n'
         'else\n' + _DECIDED_STATE + 'fi\n')
 
@@ -448,7 +471,8 @@ def build_revert_now(op_id: str) -> str:
 def build_status(op_id: str) -> str:
     """Статус операції (sudo): pending | confirmed | reverting | reverted | aborted | unknown.
     Для pending додатково `left=<с>` — скільки лишилось до відкату за лічильником сторожа на платі
-    (`left=wait` — кроки ще виконуються, відлік не почався)."""
+    (`left=wait` — кроки ще виконуються, відлік не почався) і `wd=dead`, якщо сторож уже не працює
+    (автоматичного відкату не буде). `confirming` (підтвердження ще триває) — теж pending."""
     return sh_c(
         _find_dir(_check_id(op_id)) + '[ -d "$D" ] || { echo unknown; exit 0; }\n'
         'if [ -d "$D/decided" ]; then\n'
@@ -463,6 +487,7 @@ def build_status(op_id: str) -> str:
         '    t=$(cat "$D/T" 2>/dev/null); case $t in \'\'|*[!0-9]*) t=0 ;; esac\n'
         '    echo "left=$((t - i))"\n'
         '  else echo left=wait; fi\n'
+        '  if [ -e "$D/wd_up" ] && ! kill -0 "$(cat "$D/wd_pid" 2>/dev/null)" 2>/dev/null; then echo wd=dead; fi\n'
         'fi\n')
 
 
@@ -490,6 +515,11 @@ def parse_left(out: str) -> int | None:
 
 _DECISIONS = (("EDT_CONFIRMED", "confirmed"), ("EDT_REVERTING", "reverting"), ("EDT_REVERTED", "reverted"),
               ("EDT_BUSY", "busy"), ("EDT_UNKNOWN", "unknown"))
+
+
+def watchdog_dead(out: str) -> bool:
+    """build_status повідомив `wd=dead`: операція не вирішена, а сторожа на платі вже немає."""
+    return re.search(r"(?m)^wd=dead\s*$", strip_ansi(out)) is not None
 
 
 def decision_token(out: str) -> str:

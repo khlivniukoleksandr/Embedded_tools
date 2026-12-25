@@ -1,7 +1,6 @@
 """Вкладка «Docker» SSH-сесії: контейнери з CPU/пам'яттю, живі логи, дії, оболонка в терміналі, образи, compose."""
 from core.i18n import _T, _TF
 import json
-import shlex
 import socket
 import webbrowser
 from collections import deque
@@ -20,7 +19,9 @@ from core.theme import SPACE
 from core.ui import Chip, copy_text, kind_color, mono_font, set_secondary, theme_changed
 from .menu_icons import icon_button, menu_action, plain
 from . import docker_tools as dt
+from .netctl.models import scrub
 from .service_manager import CmdThread, LogHighlighter, is_problem
+from .system_logs import open_stream_channel, stream_secrets
 
 STATE_KIND = {"running": "ok", "paused": "warn", "restarting": "warn", "exited": "dim", "created": "dim",
               "dead": "err", "removing": "warn"}
@@ -42,7 +43,7 @@ class LogStreamThread(QThread):
         try:
             if self.channel and not self.channel.closed:
                 try:
-                    self.channel.send("\x03")
+                    self.channel.shutdown_write()   # EOF у stdin — stream_script зупиняє віддалений docker logs
                 except Exception:
                     pass
                 self.channel.close()
@@ -52,23 +53,17 @@ class LogStreamThread(QThread):
     def run(self):
         reason = ""
         try:
-            tr = self.ssh_client.get_transport()
-            if not tr or not tr.is_active():
-                raise ConnectionError(_T("SSH-з'єднання неактивне"))
-            self.channel = tr.open_session(timeout=10)
-            self.channel.get_pty(width=250, height=50)
-            cmd = self.cmd
-            if self.sudo_password is not None:
-                cmd = f"printf '%s\\n' {shlex.quote(self.sudo_password)} | sudo -S -p '' {dt.with_sudo(cmd)}"
-            self.channel.exec_command(cmd)
-            self.channel.settimeout(0.3)
+            use_sudo = self.sudo_password is not None
+            secrets = stream_secrets(self.sudo_password, use_sudo)
+            # без pty: пароль sudo йде лише у stdin каналу, не в argv (інакше його видно в `ps` на платі)
+            self.channel = open_stream_channel(self.ssh_client, self.cmd, use_sudo, self.sudo_password)
             buf = ""
             while not self._stop:
                 try:
                     data = self.channel.recv(16384)
                     if not data:
                         break
-                    buf += data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "")
+                    buf += scrub(data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", ""), secrets)
                     if "\n" in buf:
                         done, buf = buf.rsplit("\n", 1)
                         self.chunk.emit(done)

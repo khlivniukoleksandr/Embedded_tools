@@ -27,6 +27,9 @@ from core.app_settings import settings
 from core.theme import FONT_PX, RADIUS, SPACE, tok
 from core.ui import StatusBadge, kind_color, set_font_px, set_secondary, theme_changed
 from .menu_icons import menu_action, plain
+from .netctl.models import scrub
+from .netctl.runner import build_payload, sudo_wrap
+from .system_logs import open_stream_channel, stream_secrets
 from .threads import is_connection_error
 
 CRITICAL_UNITS = {
@@ -62,18 +65,24 @@ class CmdThread(QThread):
 
     def run(self):
         try:
-            if self.sudo_password is not None:
-                full = f"printf '%s\\n' {shlex.quote(self.sudo_password)} | sudo -S -p '' {self.cmd}"
-                pty = True
-            else:
-                full = self.cmd
-                pty = False
-            stdin, stdout, stderr = self.ssh_client.exec_command(full, get_pty=pty, timeout=self.timeout)
+            use_sudo = self.sudo_password is not None
+            # пароль sudo — лише у stdin (контракт netctl.runner), не в argv: інакше його видно в `ps` на платі;
+            # `exec </dev/null` — щоб непрочитаний пароль (NOPASSWD) не став stdin самої команди
+            full = sudo_wrap("exec </dev/null\n" + self.cmd) if use_sudo else self.cmd
+            stdin, stdout, stderr = self.ssh_client.exec_command(full, timeout=self.timeout)
+            if use_sudo:
+                try:                    # швидка команда може завершитись до запису stdin
+                    stdin.write(build_payload(self.sudo_password, True, None))
+                    stdin.flush()
+                    stdin.channel.shutdown_write()
+                except OSError:
+                    pass
             stdout.channel.settimeout(self.timeout)
             out = stdout.read().decode("utf-8", errors="replace")
-            err = "" if pty else stderr.read().decode("utf-8", errors="replace")
+            err = stderr.read().decode("utf-8", errors="replace")
             code = stdout.channel.recv_exit_status()
-            self.done.emit(code, (out + err).replace("\r\n", "\n"), self.tag)
+            text = scrub((out + err).replace("\r\n", "\n"), stream_secrets(self.sudo_password, use_sudo))
+            self.done.emit(code, text, self.tag)
         except Exception as e:
             if is_connection_error(e):
                 self.problem.emit(str(e))
@@ -98,7 +107,7 @@ class JournalThread(QThread):
         try:
             if self.channel and not self.channel.closed:
                 try:
-                    self.channel.send("\x03")      # Ctrl+C — віддалений journalctl завершується одразу
+                    self.channel.shutdown_write()   # EOF у stdin — stream_script зупиняє віддалений journalctl
                 except Exception:
                     pass
                 self.channel.close()
@@ -108,34 +117,27 @@ class JournalThread(QThread):
     def run(self):
         reason = ""
         try:
-            tr = self.ssh_client.get_transport()
-            if not tr or not tr.is_active():
-                raise ConnectionError(_T("SSH-з'єднання неактивне"))
-            self.channel = tr.open_session(timeout=10)
-            self.channel.get_pty(width=250, height=50)
+            use_sudo = self.sudo_password is not None
+            secrets = stream_secrets(self.sudo_password, use_sudo)
             base = f"journalctl -u {shlex.quote(self.unit)} -n {int(self.lines)} -f --no-pager -o short-iso"
-            if self.sudo_password is not None:
-                cmd = f"printf '%s\\n' {shlex.quote(self.sudo_password)} | sudo -S -p '' {base}"
-            else:
-                cmd = base
-            self.channel.exec_command(cmd)
-            self.channel.settimeout(0.3)
-            buf = ""
+            # без pty: пароль sudo йде лише у stdin каналу (раніше — `printf <пароль> | sudo`, видно в `ps`)
+            self.channel = open_stream_channel(self.ssh_client, base, use_sudo, self.sudo_password)
+            buf = b""
             while not self._stop:
                 try:
                     data = self.channel.recv(16384)
                     if not data:
                         break
-                    buf += data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "")
-                    if "\n" in buf:
-                        done, buf = buf.rsplit("\n", 1)
-                        self.chunk.emit(done)
+                    buf += data
+                    if b"\n" in buf:
+                        done, buf = buf.rsplit(b"\n", 1)
+                        self.chunk.emit(self._text(done, secrets))
                 except socket.timeout:
                     if self.channel.exit_status_ready() and not self.channel.recv_ready():
                         break
                     continue
             if buf and not self._stop:
-                self.chunk.emit(buf)
+                self.chunk.emit(self._text(buf, secrets))
             if not self._stop:
                 reason = _T("Потік журналу завершився.")
         except Exception as e:
@@ -149,6 +151,11 @@ class JournalThread(QThread):
                 pass
         if not self._stop:
             self.ended.emit(reason)
+
+    @staticmethod
+    def _text(data, secrets):
+        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "")
+        return scrub(text, secrets)
 
 
 # ------------------------------------------------------------------------ highlighting

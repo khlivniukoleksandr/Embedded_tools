@@ -4,7 +4,6 @@
 Лише ЧИТАННЯ: ніяких команд, що змінюють стан пінів, не виконується."""
 from core.i18n import _T, _TF
 import re
-import shlex
 import time
 
 from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF, pyqtSignal
@@ -437,10 +436,10 @@ class GpioPanel(QWidget):
             if pw is None:
                 self.chk_sudo.setChecked(False)
                 return
-            cmd = cmd.replace("( pinctrl get 2>&1 || raspi-gpio get 2>&1 )",
-                              f"( printf '%s\\n' {shlex.quote(pw)} | sudo -S -p '' pinctrl get 2>&1 || "
-                              f"printf '%s\\n' {shlex.quote(pw)} | sudo -S -p '' raspi-gpio get 2>&1 )")
-        t = CmdThread(self.ssh, cmd, tag="gpio", timeout=15)
+        else:
+            pw = None
+        # увесь скрипт іде під sudo (sh -c), пароль — лише у stdin каналу (CmdThread), не в команді
+        t = CmdThread(self.ssh, cmd, tag="gpio", sudo_password=pw, timeout=15)
         t.done.connect(self._on_read)
         t.problem.connect(lambda m: self.host.handle_connection_loss(m))
         self._thread = t

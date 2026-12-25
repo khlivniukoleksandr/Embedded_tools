@@ -102,6 +102,22 @@ class _Out(io.BytesIO):
         self.channel = _Chan(code)
 
 
+class _Stdin:
+    """stdin команди: пароль sudo пишеться сюди (не в argv)."""
+    def __init__(self):
+        self.written = ""
+        self.channel = self
+
+    def write(self, d):
+        self.written += d
+
+    def flush(self):
+        pass
+
+    def shutdown_write(self):
+        pass
+
+
 class FakeSsh:
     def __init__(self, responses):
         self.responses = responses
@@ -111,8 +127,8 @@ class FakeSsh:
         self.cmds.append(cmd)
         for key, out in self.responses:
             if key in cmd:
-                return None, _Out(out), _Out("")
-        return None, _Out(""), _Out("")
+                return _Stdin(), _Out(out), _Out("")
+        return _Stdin(), _Out(""), _Out("")
 
 
 def _wait(app, cond, sec=5):
@@ -206,5 +222,5 @@ def test_panel_falls_back_to_sudo(qapp):
     assert _wait(app, lambda: p.table.rowCount() == 4)
     assert p.sudo and "sudo" in p.chip.text() and p.btn_group.isVisibleTo(p)
     list_cmd = next(c for c in host.ssh_client.cmds if "docker ps -a" in c)
-    assert list_cmd.startswith("printf '%s\\n' pw | sudo -S -p '' sh -c ")
+    assert list_cmd.startswith("sudo -S -p '' sh -c ") and "pw" not in list_cmd.split("docker")[0]
     p.shutdown()

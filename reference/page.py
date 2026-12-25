@@ -12,6 +12,7 @@ from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, FluentIcon as 
                             PushButton, SearchLineEdit, TransparentToolButton)
 
 from core.app_settings import settings
+from core.theme import color, mix, qcolor
 from core.ui import PageHeader, copy_text, is_dark, mono_font
 from . import library as lib
 from . import pinouts, render
@@ -23,6 +24,25 @@ ROLE = Qt.ItemDataRole.UserRole
 HOME = "__home__"
 READ_WIDTH = 860        # ширина колонки тексту статті, px
 OUTLINE_MIN = 3         # панель «На цій сторінці» — для статей із щонайменше стількома розділами
+OUTLINE_ROOM = 860      # мінімальна ширина аркуша (без калькуляторів) для змісту збоку; вужче — зміст у тексті
+CALC_W = 320            # ширина колонки калькуляторів, px
+# іконки категорій у дереві (емодзі з render.CATEGORY_ICONS лишаються для HTML і палітри команд)
+CATEGORY_FLUENT = {
+    "Інтерфейси": FIF.CONNECT, "Interfaces": FIF.CONNECT,
+    "Мікроконтролери": FIF.IOT, "Microcontrollers": FIF.IOT,
+    "Одноплатні комп'ютери": FIF.TILES, "Single-board computers": FIF.TILES,
+    "Електроніка": FIF.DEVELOPER_TOOLS, "Electronics": FIF.DEVELOPER_TOOLS,
+    "Програмне": FIF.CODE, "Software": FIF.CODE,
+    "Мережі": FIF.GLOBE, "Networking": FIF.GLOBE,
+    "Протоколи": FIF.SEND, "Protocols": FIF.SEND,
+    "Налагодження": FIF.SEARCH, "Debugging": FIF.SEARCH,
+    "Живлення": FIF.POWER_BUTTON, "Power": FIF.POWER_BUTTON,
+    "Датчики": FIF.SPEED_MEDIUM, "Sensors": FIF.SPEED_MEDIUM,
+    "Embedded Linux": FIF.COMMAND_PROMPT,
+    "ROS 2": FIF.ROBOT,
+    "Дрони": FIF.AIRPLANE, "Drones": FIF.AIRPLANE,
+    "Мої статті": FIF.EDIT, "My articles": FIF.EDIT,
+}
 
 
 def _rgba(color, alpha):
@@ -53,6 +73,9 @@ def _side_qss(t):
             f" margin: 1px 0px; }}"
             f"QTreeWidget::item:hover, QListWidget::item:hover {{ background: {hover}; }}"
             f"QTreeWidget::item:selected, QListWidget::item:selected {{ background: {sel}; color: {t['heading']}; }}"
+            # у дереві виділення малюється окремими шматками (відступ, колонка назви, колонка лічильника) —
+            # без заокруглень вони зливаються в одну смугу
+            f"QTreeWidget::item {{ border-radius: 0px; margin: 0px; padding: 5px 6px; }}"
             f"QTreeWidget::branch {{ background: transparent; }}")
 
 
@@ -104,8 +127,8 @@ def _mark_matches(view, query):
             s = QTextEdit.ExtraSelection()
             s.cursor = cur
             fmt = QTextCharFormat()
-            fmt.setBackground(QColor("#facc15"))
-            fmt.setForeground(QColor("#111"))
+            fmt.setBackground(QColor(mix(color("surface"), color("warning"), 0.45)))
+            fmt.setForeground(QColor(color("text")))
             s.format = fmt
             sels.append(s)
             if first is None or cur.position() < first.position():
@@ -153,10 +176,10 @@ class ReferencePage(QWidget):
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_articles(), "")
-        self.tabs.addTab(self._build_snippets(), "")
-        self.tabs.addTab(self._build_notes(), "")
-        self.tabs.addTab(self._build_pinouts(), _T("📌 Розпіновки"))
+        self.tabs.addTab(self._build_articles(), FIF.LIBRARY.icon(), "")
+        self.tabs.addTab(self._build_snippets(), FIF.COMMAND_PROMPT.icon(), "")
+        self.tabs.addTab(self._build_notes(), FIF.EDIT.icon(), "")
+        self.tabs.addTab(self._build_pinouts(), FIF.PIN.icon(), _T("Розпіновки"))
         self.tabs.currentChanged.connect(lambda i: i == 3 and self.pin_view.set_dark(is_dark()))
         root.addWidget(self.tabs, 1)
         self._style_sig = (is_dark(), settings.get("accent"))
@@ -330,6 +353,8 @@ class ReferencePage(QWidget):
         side = _side_qss(t)
         for v in (self.tree_a, self.tree_s, self.list_n, self.outline):
             v.setStyleSheet(side)
+        for lbl in (self.s_note, self.n_status):
+            lbl.setStyleSheet(f"color: {t['muted']};")
 
     def _on_settings_changed(self):
         sig = (is_dark(), settings.get("accent"))
@@ -337,6 +362,7 @@ class ReferencePage(QWidget):
             return
         self._style_sig = sig
         self._restyle()
+        self.pin_view.set_dark(sig[0])
         self._fill_articles(self._shown_articles)
         self._rerender()
         if self.b_preview.isChecked():
@@ -373,8 +399,26 @@ class ReferencePage(QWidget):
         self._save_state()
         self._rerender()
 
+    def _outline_fits(self, article):
+        """Чи вміститься зміст збоку, не стискаючи колонку тексту (на 1366×768 з калькуляторами — ні)."""
+        room = self._pane.width()
+        if article is not None and render.directives(article.body, "calc") and self.b_calc.isChecked():
+            room -= CALC_W
+        return room >= OUTLINE_ROOM
+
     def _outline_on(self, article):
-        return self.b_outline.isChecked() and len(render.toc(article.body)) >= OUTLINE_MIN
+        return (self.b_outline.isChecked() and len(render.toc(article.body)) >= OUTLINE_MIN
+                and self._outline_fits(article))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        a = self._cur_article
+        if a is None or len(render.toc(a.body)) < OUTLINE_MIN:
+            return
+        fits = self._outline_fits(a)
+        if fits != getattr(self, "_fits", None):
+            self._fits = fits
+            self._rerender()
 
     def _fill_outline(self, article):
         self.outline.clear()
@@ -386,7 +430,8 @@ class ReferencePage(QWidget):
             it.setData(ROLE, f"s{n}")
             it.setToolTip(title)
             self.outline.addItem(it)
-        self.outline_box.setVisible(show and self.b_outline.isChecked())
+        self._fits = self._outline_fits(article) if article else None
+        self.outline_box.setVisible(show and self.b_outline.isChecked() and bool(self._fits))
 
     def _outline_clicked(self, item):
         self.view_a.scrollToAnchor(item.data(ROLE))
@@ -435,7 +480,7 @@ class ReferencePage(QWidget):
         self.outline.clearSelection()
 
     def _theme(self):
-        return render.theme(is_dark(), settings.get("accent") or "#3b82f6")
+        return render.theme(is_dark(), settings.get("accent") or "#0078d4")
 
     def _fill_articles(self, items):
         self._shown_articles = items
@@ -446,11 +491,13 @@ class ReferencePage(QWidget):
         muted = QColor(self._theme()["muted"])
         opened = set(self.state.get("open_cats", []))
         if not self._query:
-            home = QTreeWidgetItem(self.tree_a, ["🏠  " + _T("Огляд")])
+            home = QTreeWidgetItem(self.tree_a, [_T("Огляд")])
+            home.setIcon(0, FIF.HOME.icon())
             home.setData(0, ROLE, HOME)
             favs = [a for a in self.articles if a.id in self.state["favorites"]]
             if favs:
-                parent = self._group(self.tree_a, "★  " + _T("Обране"), len(favs), muted, "__fav__")
+                parent = self._group(self.tree_a, _T("Обране"), len(favs), muted, "__fav__")
+                parent.setIcon(0, FIF.HEART.icon())
                 for a in favs:
                     it = QTreeWidgetItem(parent, [render.short_title(a)])
                     it.setData(0, ROLE, a.id)
@@ -459,8 +506,8 @@ class ReferencePage(QWidget):
         for a in items:
             cats.setdefault(a.category, []).append(a)
         for cat, arts in cats.items():
-            parent = self._group(self.tree_a, f"{render.category_icon(cat)}  {cat or _T('Інше')}", len(arts),
-                                 muted, cat)
+            parent = self._group(self.tree_a, cat or _T("Інше"), len(arts), muted, cat)
+            parent.setIcon(0, CATEGORY_FLUENT.get(cat, FIF.DOCUMENT).icon())
             for a in arts:
                 it = QTreeWidgetItem(parent, [("✍ " if a.own else "") + render.short_title(a)])
                 it.setData(0, ROLE, a.id)
@@ -512,10 +559,10 @@ class ReferencePage(QWidget):
             with_toc=not self._outline_on(a))
         self._fill_outline(a)
         self._set_html(html_)
-        self.crumb.setText(f"{render.category_icon(a.category)}  {a.category}   ›   {a.title}")
+        self.crumb.setText(f"{a.category}   ›   {a.title}")
         self.b_fav.setEnabled(True)
         self.b_fav.setChecked(fav)
-        self.b_fav.setIcon(FIF.HEART if not fav else FIF.HEART.colored(QColor("#f43f5e"), QColor("#f43f5e")))
+        self.b_fav.setIcon(FIF.HEART if not fav else FIF.HEART.colored(qcolor("danger"), qcolor("danger")))
         self.b_pdf.setEnabled(True)
         self.b_back.setEnabled(bool(self._history))
         self.b_edit.setVisible(a.own)
@@ -552,6 +599,9 @@ class ReferencePage(QWidget):
         self.state["calc_panel"] = self.b_calc.isChecked()
         self._save_state()
         self.calc_panel.setVisible(bool(self.calc_panel.keys) and self.b_calc.isChecked())
+        a = self._cur_article
+        if a is not None and self._outline_fits(a) != getattr(self, "_fits", None):
+            self._rerender()          # калькулятори зайняли / звільнили місце — зміст переходить збоку ↔ у текст
 
     def _plain_page(self):
         """Сторінка, що не є статтею (огляд, майстер): без обраного, PDF і редагування."""
@@ -769,10 +819,10 @@ class ReferencePage(QWidget):
         self.tree_s.currentItemChanged.connect(lambda cur, _p: self._show_snippet(cur))
         ll.addWidget(self.tree_s, 1)
         row = QHBoxLayout()
-        b_new = PushButton(_T("＋ Нова"))
+        b_new = PushButton(FIF.ADD, _T("Нова"))
         b_new.clicked.connect(lambda: self._snippet_from(""))
         row.addWidget(b_new)
-        self.b_del = PushButton(_T("🗑 Видалити"))
+        self.b_del = PushButton(FIF.DELETE, _T("Видалити"))
         self.b_del.clicked.connect(self._delete_snippet)
         row.addWidget(self.b_del)
         ll.addLayout(row)
@@ -804,23 +854,22 @@ class ReferencePage(QWidget):
         self.ph_form.setContentsMargins(0, 0, 0, 0)
         rl.addWidget(self.ph_box)
         self.s_note = QLabel("")
-        self.s_note.setStyleSheet("color:#7d8590;")
         self.s_note.setWordWrap(True)
         rl.addWidget(self.s_note)
         btns = QHBoxLayout()
-        b_copy = PushButton(_T("📋 Копіювати"))
+        b_copy = PushButton(FIF.COPY, _T("Копіювати"))
         b_copy.clicked.connect(lambda: (copy_text(self.filled_code()),
                                         self.notify.emit(_T("Довідник"), _T("Скопійовано"), "success")))
         btns.addWidget(b_copy)
-        b_ins = PushButton(_T("⌨ Вставити в термінал"))
+        b_ins = PushButton(FIF.COMMAND_PROMPT, _T("Вставити в термінал"))
         b_ins.setToolTip(_T("Вставити в поточний SSH-термінал без запуску — можна ще відредагувати"))
         b_ins.clicked.connect(lambda: self.send_to_terminal.emit(self.filled_code(), False))
         btns.addWidget(b_ins)
-        b_run = PrimaryPushButton(_T("▶ Виконати в терміналі"))
+        b_run = PrimaryPushButton(FIF.PLAY, _T("Виконати в терміналі"))
         b_run.clicked.connect(lambda: self.send_to_terminal.emit(self.filled_code(), True))
         btns.addWidget(b_run)
         btns.addStretch()
-        self.b_save = PushButton(_T("💾 Зберегти"))
+        self.b_save = PushButton(FIF.SAVE, _T("Зберегти"))
         self.b_save.clicked.connect(self._save_snippet)
         btns.addWidget(self.b_save)
         rl.addLayout(btns)
@@ -871,7 +920,8 @@ class ReferencePage(QWidget):
         self.s_lang.setEnabled(not ro)
         self.s_code.setReadOnly(ro)
         self.b_del.setEnabled(not ro)
-        self.b_save.setText(_T("📌 Копія в мої") if ro else _T("💾 Зберегти"))
+        self.b_save.setText(_T("Копія в мої") if ro else _T("Зберегти"))
+        self.b_save.setIcon(FIF.PIN if ro else FIF.SAVE)
         self.s_note.setText(_T("Вбудована шпаргалка. Щоб змінити — збережіть копію в мої.") if ro else "")
         _mark_matches(self.s_code, self._query)
 
@@ -1029,14 +1079,14 @@ class ReferencePage(QWidget):
         self.list_n.currentItemChanged.connect(lambda cur, _p: self._show_note(cur))
         ll.addWidget(self.list_n, 1)
         row = QHBoxLayout()
-        b_new = PushButton(_T("＋ Нова"))
+        b_new = PushButton(FIF.ADD, _T("Нова"))
         b_new.clicked.connect(self._new_note)
         row.addWidget(b_new)
-        b_art = PushButton(_T("✍ Стаття"))
+        b_art = PushButton(FIF.DOCUMENT, _T("Стаття"))
         b_art.setToolTip(_T("Нова власна стаття для довідника — за шаблоном"))
         b_art.clicked.connect(self.new_article)
         row.addWidget(b_art)
-        self.b_ndel = PushButton(_T("🗑 Видалити"))
+        self.b_ndel = PushButton(FIF.DELETE, _T("Видалити"))
         self.b_ndel.clicked.connect(self._delete_note)
         row.addWidget(self.b_ndel)
         ll.addLayout(row)
@@ -1050,13 +1100,13 @@ class ReferencePage(QWidget):
         self.n_title.setPlaceholderText(_T("Назва нотатки"))
         self.n_title.textEdited.connect(lambda _: self._note_changed())
         top.addWidget(self.n_title, 1)
-        self.b_preview = PushButton(_T("👁 Перегляд"))
+        self.b_preview = PushButton(FIF.VIEW, _T("Перегляд"))
         self.b_preview.setCheckable(True)
         self.b_preview.toggled.connect(self._toggle_preview)
         top.addWidget(self.b_preview)
         rl.addLayout(top)
         art = QHBoxLayout()
-        self.n_is_article = CheckBox(_T("📖 Стаття в довіднику"))
+        self.n_is_article = CheckBox(_T("Стаття в довіднику"))
         self.n_is_article.setToolTip(_T("Показувати нотатку в «Статтях» з тим самим оформленням, у вибраній категорії"))
         self.n_is_article.toggled.connect(self._article_flag_changed)
         art.addWidget(self.n_is_article)
@@ -1096,7 +1146,6 @@ class ReferencePage(QWidget):
         self.n_stack.addWidget(prev)
         rl.addWidget(self.n_stack, 1)
         self.n_status = QLabel("")
-        self.n_status.setStyleSheet("color:#7d8590;")
         rl.addWidget(self.n_status)
         w.addWidget(right)
         w.setStretchFactor(1, 1)
@@ -1312,7 +1361,7 @@ class ReferencePage(QWidget):
         self._fill_snippets(snips)
         self._fill_notes(notes)
         n = (len(arts), len(snips), len(notes))
-        labels = (_T("📖 Статті"), _T("⌨ Шпаргалки команд"), _T("📝 Мої нотатки"))
+        labels = (_T("Статті"), _T("Шпаргалки команд"), _T("Мої нотатки"))
         for i, (lbl, cnt) in enumerate(zip(labels, n)):
             self.tabs.setTabText(i, f"{lbl} ({cnt})" if self._query else lbl)
         if self._query:

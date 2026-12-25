@@ -8,6 +8,8 @@ from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QToolTip, QWidget
 
+from core.theme import tok
+
 # ------------------------------------------------------------------ категорії
 CATEGORIES = [  # ключ, назва, колір
     ("power", _T("Живлення"), "#ef4444"),
@@ -287,8 +289,8 @@ class _Painter:
         sw = self.side_width()
         rows = max(len(self.b["left"]), len(self.b["right"]))
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        fg = QColor("#e6e6e6" if self.dark else "#1f2328")
-        muted = QColor("#9aa4b2" if self.dark else "#59636e")
+        k = tok(self.dark)
+        fg, muted = QColor(k["text"]), QColor(k["text_secondary"])
         # плата
         bx, by = sw, 34
         board = QRectF(bx, by, BOARD_W, rows * ROW_H + 24)

@@ -7,7 +7,9 @@ from PyQt6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter, QPainter
 from PyQt6.QtWidgets import (QGraphicsItem, QGraphicsPathItem, QGraphicsScene, QGraphicsTextItem, QGraphicsView,
                              QMenu)
 
-from core.ui import is_dark
+from core.app_settings import settings
+from core.theme import qcolor
+from core.ui import is_dark, theme_changed
 from . import library, model
 
 GRID = 10
@@ -123,11 +125,10 @@ class ComponentItem(QGraphicsItem):
 
     def paint(self, p, opt, widget=None):
         part = self.part
-        dark = is_dark()
         body = QColor(part.get("color") or "#374151")
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         sel = self.isSelected()
-        p.setPen(QPen(QColor("#38bdf8") if sel else body.lighter(160), 2.2 if sel else 1.2))
+        p.setPen(QPen(qcolor("accent") if sel else body.lighter(160), 2.2 if sel else 1.2))
         p.setBrush(body)
         p.drawRoundedRect(QRectF(0, 0, self.w, self.h), 8, 8)
         txt = QColor("#f8fafc") if body.lightness() < 150 else QColor("#111827")
@@ -162,7 +163,12 @@ class ComponentItem(QGraphicsItem):
                            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{a}: {b}")
         # піни
         p.setFont(_font(8))
-        line_col = QColor("#cbd5e1") if dark else QColor("#475569")
+        # виводи й підписи лежать на полотні, тож їхні кольори — з теми; корпус і точки пінів — дані
+        line_col = qcolor("text_secondary")
+        accent = qcolor("accent")
+        ext_col = qcolor("accent_text")
+        rings = {"err": qcolor("danger"), "warn": qcolor("warning"), "info": qcolor("info")}
+        pin_edge = canvas_color()
         for i, (pt, side) in self.anchor.items():
             pin = part["pins"][i]
             name = self.pin_name(i)
@@ -173,16 +179,16 @@ class ComponentItem(QGraphicsItem):
                 inner = QPointF(0 if side == "L" else self.w, pt.y())
             else:
                 inner = QPointF(pt.x(), 0 if side == "T" else self.h)
-            p.setPen(QPen(QColor("#38bdf8") if hl else line_col, 2.4 if hl else 1.4))
+            p.setPen(QPen(accent if hl else line_col, 2.4 if hl else 1.4))
             p.drawLine(inner, pt)
             col = QColor(KIND_COLOR.get(kind, "#e5e7eb"))
             if "flash" in flags:
                 col = QColor("#52525b")
             p.setBrush(col)
             ring = self.marks.get(i)
-            pen = QPen(QColor({"err": "#ef4444", "warn": "#f59e0b", "info": "#60a5fa"}.get(ring, "#0f172a")), 2.2 if ring else 1)
+            pen = QPen(rings.get(ring, pin_edge), 2.2 if ring else 1)
             if "strap" in flags and not ring:
-                pen = QPen(QColor("#f59e0b"), 1.4)
+                pen = QPen(rings["warn"], 1.4)
             p.setPen(pen)
             r = 4.2 if hl else 3.4
             if kind in ("power", "gnd"):
@@ -203,7 +209,7 @@ class ComponentItem(QGraphicsItem):
             ext = self.ext.get(i)
             if ext:
                 p.setFont(_font(7.5))
-                p.setPen(QColor("#38bdf8") if hl else (QColor("#a5b4fc") if dark else QColor("#4338ca")))
+                p.setPen(accent if hl else ext_col)
                 if side == "L":
                     p.drawText(QRectF(pt.x() - EXT - 6, pt.y() - STEP / 2, EXT, STEP),
                                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, ext)
@@ -381,7 +387,7 @@ class WireItem(QGraphicsPathItem):
             w = fm.horizontalAdvance(lab) + 10
             r = QRectF(self.label_pos.x() - w / 2, self.label_pos.y() - 8, w, 16)
             p.setPen(QPen(col, 1))
-            p.setBrush(QColor("#0f172a") if is_dark() else QColor("#ffffff"))
+            p.setBrush(canvas_color())
             p.drawRoundedRect(r, 4, 4)
             p.setPen(col if is_dark() else col.darker(140))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, lab)
@@ -665,7 +671,7 @@ class BoardScene(QGraphicsScene):
             self.wiring = ref
             a, _ = self.anchor(ref)
             self.temp = QGraphicsPathItem()
-            self.temp.setPen(QPen(QColor("#38bdf8"), 2, Qt.PenStyle.DashLine))
+            self.temp.setPen(QPen(qcolor("accent"), 2, Qt.PenStyle.DashLine))
             self.temp.setZValue(10)
             self.addItem(self.temp)
             self.status.emit(_TF('Дріт від {0} — клікніть на пін призначення (Esc — скасувати)', model.pin_title(self.project, ref)))
@@ -815,6 +821,11 @@ class BoardScene(QGraphicsScene):
         m.exec(pos)
 
 
+def canvas_color():
+    """Тло полотна (і експорту схеми) з токенів теми: аркуш-картка, на якому лежать компоненти."""
+    return qcolor("surface")
+
+
 # ================================ вид ================================
 class BoardView(QGraphicsView):
     dropped_part = pyqtSignal(str, QPointF)
@@ -829,14 +840,24 @@ class BoardView(QGraphicsView):
         self.setMouseTracking(True)
         self._pan = None
         self.show_grid = True
+        theme_changed(self)
+        # метод, а не lambda: PyQt від'єднає його разом з видом
+        settings.changed.connect(self._on_theme)
+
+    def _on_theme(self):
+        """Тло, сітка, виділення й підписи беруть кольори з теми під час малювання — достатньо перемалювати."""
+        if not theme_changed(self):
+            return
+        self.resetCachedContent()
+        self.scene().update()
+        self.viewport().update()
 
     def drawBackground(self, p, rect):
-        dark = is_dark()
-        p.fillRect(rect, QColor("#111318") if dark else QColor("#f8fafc"))
+        p.fillRect(rect, canvas_color())
         if not self.show_grid or self.transform().m11() < 0.35:
             return
         step = GRID * 2
-        col = QColor(255, 255, 255, 22) if dark else QColor(0, 0, 0, 30)
+        col = qcolor("border_strong")
         p.setPen(QPen(col, 1.6))
         x0 = int(rect.left()) - int(rect.left()) % step
         y0 = int(rect.top()) - int(rect.top()) % step

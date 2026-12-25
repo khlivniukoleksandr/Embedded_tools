@@ -15,15 +15,16 @@ from PyQt6.QtWidgets import (QAbstractItemView, QColorDialog, QComboBox, QDialog
                              QProgressBar, QSpinBox, QFrame, QScrollArea, QSizePolicy, QStackedWidget,
                              QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSplitter, QTableWidget,
                              QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton,
-                            ToolButton, TransparentPushButton, TransparentToolButton,
-                            FluentIcon as FIF)
+from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, EditableComboBox, LineEdit,
+                            PrimaryPushButton, PushButton, SearchLineEdit, StrongBodyLabel, ToolButton,
+                            TransparentPushButton, TransparentToolButton, FluentIcon as FIF, InfoBarIcon)
 
 from core.app_paths import data_file
 from core.app_settings import settings
-from core.ui import Chip, PageHeader, copy_text, kind_color, mono_font
+from core.theme import FONT_PX, RADIUS, SPACE, color
+from core.ui import PageHeader, StatusBadge, copy_text, kind_color, mono_font, set_font_px, set_secondary, theme_changed
 from . import export, library, model, power
-from .canvas import BoardScene, BoardView, ComponentItem, NoteItem, WireItem
+from .canvas import BoardScene, BoardView, ComponentItem, NoteItem, WireItem, canvas_color
 from .dialogs import CodeDialog, TargetDialog
 from .guide import EmptyState, HelpDialog, SidePanel, Tour, build_example
 
@@ -72,7 +73,7 @@ class PartEditorDialog(QDialog):
         row.addWidget(QLabel(_T("Тип:")))
         row.addWidget(self.fam)
         self.color = part.get("color", "#374151")
-        self.btn_color = PushButton(_T("🎨 Колір"))
+        self.btn_color = PushButton(FIF.PALETTE, _T("Колір"))
         self.btn_color.clicked.connect(self._pick_color)
         self._paint_color()
         row.addWidget(self.btn_color)
@@ -91,14 +92,14 @@ class PartEditorDialog(QDialog):
         lay.addLayout(form)
 
         bar = QHBoxLayout()
-        for t, fn in ((_T("＋ Пін"), self._add), (_T("－ Видалити"), self._del), ("↑", lambda: self._move(-1)), ("↓", lambda: self._move(1)),
-                      (_T("📋 Швидке заповнення…"), self._bulk)):
-            b = PushButton(t)
+        for ic, t, fn in ((FIF.ADD, _T("Пін"), self._add), (FIF.REMOVE, _T("Видалити"), self._del),
+                          (FIF.UP, "", lambda: self._move(-1)), (FIF.DOWN, "", lambda: self._move(1)),
+                          (FIF.PASTE, _T("Швидке заповнення…"), self._bulk)):
+            b = PushButton(ic, t)
             b.clicked.connect(fn)
             bar.addWidget(b)
         bar.addStretch(1)
-        hint = QLabel(_T("Сторона: L — зліва, R — справа, T — зверху, B — знизу"))
-        hint.setStyleSheet("color: gray;")
+        hint = set_secondary(CaptionLabel(_T("Сторона: L — зліва, R — справа, T — зверху, B — знизу")))
         bar.addWidget(hint)
         lay.addLayout(bar)
         self.table = QTableWidget(0, 8)
@@ -280,10 +281,10 @@ class WireDialog(QDialog):
         self.label.setPlaceholderText(_T("напр. I2C_SDA, LED_STATUS (порожньо — автоматично)"))
         lay.addRow(_T("Підпис / назва мережі:"), self.label)
         self.color = wire.get("color", "")
-        self.btn = PushButton(_T("🎨 Колір (авто)") if not self.color else _T("🎨 Колір"))
+        self.btn = PushButton(FIF.PALETTE, _T("Колір (авто)") if not self.color else _T("Колір"))
         self.btn.clicked.connect(self._pick)
         b2 = PushButton(_T("Авто"))
-        b2.clicked.connect(lambda: (setattr(self, "color", ""), self.btn.setText(_T("🎨 Колір (авто)")), self.btn.setStyleSheet("")))
+        b2.clicked.connect(lambda: (setattr(self, "color", ""), self.btn.setText(_T("Колір (авто)")), self.btn.setStyleSheet("")))
         row = QHBoxLayout()
         row.addWidget(self.btn)
         row.addWidget(b2)
@@ -291,7 +292,8 @@ class WireDialog(QDialog):
         if self.color:
             self.btn.setStyleSheet(f"PushButton {{ border-left: 14px solid {self.color}; }}")
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.btn_del = bb.addButton(_T("🗑 Видалити дріт"), QDialogButtonBox.ButtonRole.DestructiveRole)
+        self.btn_del = bb.addButton(_T("Видалити дріт"), QDialogButtonBox.ButtonRole.DestructiveRole)
+        self.btn_del.setIcon(FIF.DELETE.icon())
         self.deleted = False
         self.btn_del.clicked.connect(lambda: (setattr(self, "deleted", True), self.accept()))
         bb.accepted.connect(self.accept)
@@ -302,7 +304,7 @@ class WireDialog(QDialog):
         c = QColorDialog.getColor(QColor(self.color or "#38bdf8"), self, _T("Колір дроту"))
         if c.isValid():
             self.color = c.name()
-            self.btn.setText(_T("🎨 Колір"))
+            self.btn.setText(_T("Колір"))
             self.btn.setStyleSheet(f"PushButton {{ border-left: 14px solid {self.color}; }}")
 
 
@@ -354,12 +356,12 @@ class BoardDesignerPage(QWidget):
         self.undo, self.redo = [], []
         self._loading = False
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 12, 16, 12)
-        root.setSpacing(8)
+        root.setContentsMargins(SPACE["lg"], SPACE["md"], SPACE["lg"], SPACE["md"])
+        root.setSpacing(SPACE["sm"])
         hdr = PageHeader("🧩", _T("Конструктор плат"),
                          _T("Проєкти підключень: плата МК, датчики й модулі, дроти між пінами, підписи, перевірка помилок, pins.h"))
-        self.chip = Chip("", "dim")
-        hdr.right.addWidget(self.chip)
+        self.chip = StatusBadge("", "neutral")
+        hdr.right.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addWidget(hdr)
 
         self.scene = BoardScene()
@@ -367,7 +369,7 @@ class BoardDesignerPage(QWidget):
         root.addWidget(self._build_toolbar())
         self.split = split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
-        split.setHandleWidth(6)
+        split.setHandleWidth(SPACE["sm"])
         self.proj_panel = self._build_projects()
         split.addWidget(self.proj_panel)
         self.center = QStackedWidget()
@@ -378,8 +380,8 @@ class BoardDesignerPage(QWidget):
         cl.setContentsMargins(0, 0, 0, 0)
         cl.setSpacing(4)
         cl.addWidget(self.view, 1)
-        self.status = QLabel(self.HINT)
-        self.status.setStyleSheet("color: gray; font-size: 12px; padding: 2px 4px;")
+        self.status = set_secondary(CaptionLabel(self.HINT))
+        self.status.setContentsMargins(SPACE["xs"], SPACE["xxs"], SPACE["xs"], SPACE["xxs"])
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.status.setToolTip(_T("Підказка / стан. Повна довідка — кнопка «❓» вгорі праворуч."))
         cl.addWidget(self.status)
@@ -390,8 +392,8 @@ class BoardDesignerPage(QWidget):
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
         split.setStretchFactor(2, 0)
-        sizes = settings.get("board_split") or [230, 900, 430]
-        split.setSizes(sizes if len(sizes) == 3 else [230, 900, 430])
+        sizes = settings.get("board_split") or [210, 900, 430]
+        split.setSizes(sizes if len(sizes) == 3 else [210, 900, 430])
         split.splitterMoved.connect(lambda *_: settings.put(board_split=self.split.sizes()))
         root.addWidget(split, 1)
         show = settings.get("board_show_projects") is not False
@@ -430,8 +432,7 @@ class BoardDesignerPage(QWidget):
         l.setContentsMargins(0, 0, 4, 0)
         l.setSpacing(6)
         r = QHBoxLayout()
-        t = QLabel(_T("Проєкти"))
-        t.setStyleSheet("font-weight: 700; font-size: 13px;")
+        t = set_font_px(StrongBodyLabel(_T("Проєкти")), FONT_PX["body_strong"])
         r.addWidget(t)
         r.addStretch(1)
         b = TransparentToolButton(FIF.FOLDER)
@@ -443,7 +444,7 @@ class BoardDesignerPage(QWidget):
         b.clicked.connect(self._export_project)
         r.addWidget(b)
         l.addLayout(r)
-        b = PrimaryPushButton(_T("＋ Новий проєкт"))
+        b = PrimaryPushButton(FIF.ADD, _T("Новий проєкт"))
         b.clicked.connect(self.new_project)
         l.addWidget(b)
         self.proj_list = QListWidget()
@@ -455,8 +456,7 @@ class BoardDesignerPage(QWidget):
         self.proj_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.proj_list.customContextMenuRequested.connect(self._proj_menu)
         l.addWidget(self.proj_list, 1)
-        info = QLabel(_T("💾 Зберігається автоматично · правий клік — меню"))
-        info.setStyleSheet("color: gray; font-size: 11px;")
+        info = set_secondary(CaptionLabel(_T("Зберігається автоматично · правий клік — меню")))
         info.setWordWrap(True)
         info.setToolTip(_TF('Папка проєктів: {0}', projects_dir()))
         l.addWidget(info)
@@ -725,17 +725,15 @@ class BoardDesignerPage(QWidget):
     def _build_toolbar(self):
         bar = QFrame()
         bar.setObjectName("bdToolbar")
-        bar.setStyleSheet("#bdToolbar { border: 1px solid rgba(128,128,128,0.25); border-radius: 8px; }")
         r = QHBoxLayout(bar)
-        r.setContentsMargins(6, 4, 6, 4)
-        r.setSpacing(4)
+        r.setContentsMargins(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"])
+        r.setSpacing(SPACE["xs"])
         self.tb_widgets = []
 
         def sep():
             f = QFrame()
-            f.setFrameShape(QFrame.Shape.VLine)
-            f.setStyleSheet("color: rgba(128,128,128,0.35);")
-            f.setFixedHeight(22)
+            f.setObjectName("bdSep")
+            f.setFixedSize(1, 22)
             r.addSpacing(4)
             r.addWidget(f)
             r.addSpacing(4)
@@ -750,14 +748,14 @@ class BoardDesignerPage(QWidget):
                 self.tb_widgets.append(b)
             return b
 
-        def btn(text, tip, fn=None, menu=None, needs_project=True):
+        def btn(icon, text, tip, fn=None, menu=None, needs_project=True):
             if menu:
                 # DropDownPushButton з qfluentwidgets вимагає RoundMenu (падає на QMenu: немає .view),
                 # тому звичайний QMenu показуємо самі під кнопкою
-                b = TransparentPushButton(f"{text} ▾")
+                b = TransparentPushButton(icon, f"{text} ▾".strip())
                 b.clicked.connect(lambda *_, b=b, m=menu: m.exec(b.mapToGlobal(QPoint(0, b.height()))))
             else:
-                b = TransparentPushButton(text)
+                b = TransparentPushButton(icon, text)
                 b.clicked.connect(fn)
             b.setToolTip(tip)
             r.addWidget(b)
@@ -766,8 +764,8 @@ class BoardDesignerPage(QWidget):
             return b
 
         self.btn_projects = tool(FIF.MENU, _T("Показати / сховати список проєктів"), self._toggle_projects, False, True)
-        self.proj_name = QLabel("")
-        self.proj_name.setStyleSheet("font-weight: 700; font-size: 14px; padding: 0 6px;")
+        self.proj_name = set_font_px(StrongBodyLabel(""), FONT_PX["body_strong"])
+        self.proj_name.setContentsMargins(SPACE["xs"], 0, SPACE["xs"], 0)
         self.proj_name.setMinimumWidth(60)
         self.proj_name.setMaximumWidth(280)
         self.proj_name.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
@@ -781,12 +779,12 @@ class BoardDesignerPage(QWidget):
              lambda: self.scene.add_note(self.view.mapToScene(self.view.viewport().rect().center())))
         self.chk_names = tool(FIF.TAG, _T("Показувати назви мереж біля пінів"), self._toggle_net_names, True, True)
         self.chk_names.setChecked(True)
-        btn(_T("🧩 Свій компонент"), _T("Створити модуль або плату, якої немає в бібліотеці: назва, піни, функції"), self._new_custom)
+        btn(FIF.ADD_TO, _T("Свій компонент"), _T("Створити модуль або плату, якої немає в бібліотеці: назва, піни, функції"), self._new_custom)
         r.addStretch(1)
         # результат
-        btn(_T("🧾 Код"), _T("Заготовка прошивки з розпіновки: Arduino / ESP-IDF / MicroPython / pins.h"), self._show_code)
-        btn(_T("🔗 Залізо"), _T("Порт, прошивка і ELF проєкту: прошити плату, відкрити монітор з розшифровкою падінь"), self._target)
-        btn(_T("▶ Симуляція"), _T("Запустити прошивку в емуляторі (STM32 — Renode, ESP32 — QEMU) і побачити роботу на схемі"),
+        btn(FIF.CODE, _T("Код"), _T("Заготовка прошивки з розпіновки: Arduino / ESP-IDF / MicroPython / pins.h"), self._show_code)
+        btn(FIF.CONNECT, _T("Залізо"), _T("Порт, прошивка і ELF проєкту: прошити плату, відкрити монітор з розшифровкою падінь"), self._target)
+        btn(FIF.PLAY, _T("Симуляція"), _T("Запустити прошивку в емуляторі (STM32 — Renode, ESP32 — QEMU) і побачити роботу на схемі"),
             lambda: self.side.show_page("sim"))
         m = QMenu(self)
         m.addAction(_T("📥 Імпорт розпіновки з STM32CubeMX (.ioc)…"), self._import_ioc)
@@ -807,15 +805,29 @@ class BoardDesignerPage(QWidget):
                                                                      f"{self._base_name()}.net", "KiCad netlist (*.net)"))
         m.addSeparator()
         m.addAction(_T("📤 Копія проєкту (.board.json)…"), self._export_project)
-        btn(_T("📁 Файл"), _T("Імпорт з CubeMX, експорт схеми (PNG/SVG/PDF), розпіновки, BOM, KiCad"), menu=m)
+        btn(FIF.FOLDER, _T("Файл"), _T("Імпорт з CubeMX, експорт схеми (PNG/SVG/PDF), розпіновки, BOM, KiCad"), menu=m)
         sep()
         hm = QMenu(self)
         hm.addAction(_T("🧭 Екскурсія інтерфейсом"), self.start_tour)
         hm.addAction(_T("📖 Довідка й гарячі клавіші"), self.show_help)
         hm.addAction(_T("🎓 Відкрити навчальний приклад"), self.open_example)
-        self.btn_help = btn("❓", _T("Навчання: екскурсія, довідка, приклад проєкту"), menu=hm, needs_project=False)
+        self.btn_help = btn(FIF.HELP, "", _T("Навчання: екскурсія, довідка, приклад проєкту"), menu=hm, needs_project=False)
         self.toolbar = bar
+        self._style_toolbar()
+        # метод, а не lambda: PyQt від'єднає його разом зі сторінкою
+        settings.changed.connect(self._style_toolbar)
         return bar
+
+    def _style_toolbar(self):
+        if not theme_changed(self.toolbar):
+            return
+        self.toolbar.setStyleSheet(
+            f"QFrame#bdToolbar {{ background: {color('surface')}; border: 1px solid {color('border')};"
+            f" border-radius: {RADIUS['lg']}px; }}"
+            f"QFrame#bdSep {{ background: {color('divider')}; border: none; }}")
+        box = getattr(self, "canvas_box", None)     # під час побудови сторінки панелей ще немає
+        if box is not None and hasattr(self, "pins") and self.center.currentWidget() is box:
+            self._refresh_side()      # кольори пінів і струмів у таблицях — з теми
 
     def _toggle_projects(self):
         v = self.proj_panel.isHidden()
@@ -834,8 +846,8 @@ class BoardDesignerPage(QWidget):
         lib = QWidget()
         ll = QVBoxLayout(lib)
         ll.setContentsMargins(0, 6, 0, 0)
-        self.lib_search = LineEdit()
-        self.lib_search.setPlaceholderText(_T("🔎 Пошук: ESP32, BME280, LoRa, реле…"))
+        self.lib_search = SearchLineEdit()
+        self.lib_search.setPlaceholderText(_T("Пошук: ESP32, BME280, LoRa, реле…"))
         self.lib_search.textChanged.connect(self._filter_library)
         ll.addWidget(self.lib_search)
         self.lib = LibTree()
@@ -843,9 +855,8 @@ class BoardDesignerPage(QWidget):
         self.lib.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.lib.customContextMenuRequested.connect(self._lib_menu)
         ll.addWidget(self.lib, 1)
-        self.lib_info = QLabel(_T("Подвійний клік або перетягування на полотно — додати."))
+        self.lib_info = set_secondary(CaptionLabel(_T("Подвійний клік або перетягування на полотно — додати.")))
         self.lib_info.setWordWrap(True)
-        self.lib_info.setStyleSheet("color: gray;")
         self.lib.currentItemChanged.connect(self._lib_preview)
         ll.addWidget(self.lib_info)
         self.side.add_page("lib", _T("Бібліотека"), lib)
@@ -853,8 +864,7 @@ class BoardDesignerPage(QWidget):
         self.props = QWidget()
         pl = QVBoxLayout(self.props)
         pl.setContentsMargins(0, 6, 0, 0)
-        self.props_title = QLabel(_T("Нічого не виділено"))
-        self.props_title.setStyleSheet("font-weight: 700;")
+        self.props_title = StrongBodyLabel(_T("Нічого не виділено"))
         self.props_title.setWordWrap(True)
         pl.addWidget(self.props_title)
         f = QFormLayout()
@@ -872,7 +882,7 @@ class BoardDesignerPage(QWidget):
         self.chk_mirror = CheckBox(_T("Віддзеркалити"))
         self.chk_mirror.toggled.connect(self._apply_props)
         r.addWidget(self.chk_mirror)
-        self.btn_edit_part = PushButton(_T("🛠 Редагувати піни компонента…"))
+        self.btn_edit_part = PushButton(FIF.EDIT, _T("Редагувати піни компонента…"))
         self.btn_edit_part.setToolTip(_T("Змінити назви/кількість пінів, функції, що є на платі (для цього проєкту і/або в бібліотеку)"))
         self.btn_edit_part.clicked.connect(self._edit_part_def)
         r.addWidget(self.btn_edit_part)
@@ -881,13 +891,11 @@ class BoardDesignerPage(QWidget):
         self.params_form = QFormLayout(self.params_box)
         self.params_form.setContentsMargins(0, 4, 0, 4)
         pl.addWidget(self.params_box)
-        self.p_power = QLabel("")
+        self.p_power = set_secondary(BodyLabel(""))
         self.p_power.setWordWrap(True)
-        self.p_power.setStyleSheet("color: gray;")
         pl.addWidget(self.p_power)
-        hint = QLabel(_T("Піни: «Мітка» — ваше призначення (LED_STATUS, RELAY…), «Назва» — перейменувати пін згідно документації."))
+        hint = set_secondary(CaptionLabel(_T("Піни: «Мітка» — ваше призначення (LED_STATUS, RELAY…), «Назва» — перейменувати пін згідно документації.")))
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: gray; font-size: 11px;")
         pl.addWidget(hint)
         self.pins = QTableWidget(0, 5)
         self.pins.setHorizontalHeaderLabels([_T("Пін"), _T("Мітка"), _T("Підключено до"), _T("Функції"), _T("Назва")])
@@ -918,10 +926,10 @@ class BoardDesignerPage(QWidget):
         self.pinout.cellDoubleClicked.connect(self._pinout_jump)
         ol.addWidget(self.pinout, 2)
         r = QHBoxLayout()
-        for t, fn in (("📋 Markdown", lambda: copy_text(model.pinout_markdown(self.scene.project))),
-                      ("📋 pins.h", lambda: copy_text(model.pins_header(self.scene.project))),
-                      ("💾 pins.h…", self._save_header)):
-            b = PushButton(t)
+        for ic, t, fn in ((FIF.COPY, "Markdown", lambda: copy_text(model.pinout_markdown(self.scene.project))),
+                          (FIF.COPY, "pins.h", lambda: copy_text(model.pins_header(self.scene.project))),
+                          (FIF.SAVE, "pins.h…", self._save_header)):
+            b = PushButton(ic, t)
             b.clicked.connect(fn)
             r.addWidget(b)
         ol.addLayout(r)
@@ -929,7 +937,7 @@ class BoardDesignerPage(QWidget):
         self.header_view.setReadOnly(True)
         self.header_view.setFont(mono_font(9))
         ol.addWidget(self.header_view, 1)
-        self.side.add_analysis(po, _T("📌 Розпіновка"))
+        self.side.add_analysis(po, _T("Розпіновка"), FIF.PIN)
         # живлення
         pw = QWidget()
         wl = QVBoxLayout(pw)
@@ -944,12 +952,11 @@ class BoardDesignerPage(QWidget):
         self.pw_tree.header().setStretchLastSection(True)
         self.pw_tree.itemDoubleClicked.connect(self._power_jump)
         wl.addWidget(self.pw_tree, 1)
-        hint = QLabel(_T("Струми — орієнтовні (типові/пікові з документації модулів). Перетворювачі враховано: через DC-DC "
-                      "струм на вході = Pвих / (Vвх·ККД), через LDO — такий самий. Параметри батареї, DC-DC, LED — у «Властивостях»."))
+        hint = set_secondary(CaptionLabel(_T("Струми — орієнтовні (типові/пікові з документації модулів). Перетворювачі враховано: через DC-DC "
+                      "струм на вході = Pвих / (Vвх·ККД), через LDO — такий самий. Параметри батареї, DC-DC, LED — у «Властивостях».")))
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: gray; font-size: 11px;")
         wl.addWidget(hint)
-        self.side.add_analysis(pw, _T("⚡ Живлення"))
+        self.side.add_analysis(pw, _T("Живлення"), FIF.POWER_BUTTON)
         # перевірка
         ck = QWidget()
         kl = QVBoxLayout(ck)
@@ -961,7 +968,7 @@ class BoardDesignerPage(QWidget):
         self.checks.itemClicked.connect(self._check_jump)
         kl.addWidget(self.checks, 1)
         self.check_page = ck
-        self.side.add_analysis(ck, _T("✅ Перевірка"))
+        self.side.add_analysis(ck, _T("Перевірка"), FIF.COMPLETED)
         self.side.add_page("analysis", _T("Аналіз"), self.side.analysis)
         from .sim_panel import SimPanel
         self.sim_panel = SimPanel(self)
@@ -1132,11 +1139,11 @@ class BoardDesignerPage(QWidget):
                 if c not in (1, 4):
                     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if c == 0:
-                    col = {"power": "#ef4444", "gnd": "#94a3b8"}.get(pin["kind"])
+                    col = {"power": color("danger"), "gnd": color("text_secondary")}.get(pin["kind"])
                     if "flash" in pin.get("flags", []):
-                        col = "#71717a"
+                        col = color("text_disabled")
                     elif "strap" in pin.get("flags", []):
-                        col = "#f59e0b"
+                        col = color("warning")
                     if col:
                         it.setForeground(QColor(col))
                     tip = pin.get("note", "") or pin.get("funcs", "")
@@ -1287,20 +1294,17 @@ class BoardDesignerPage(QWidget):
         issues = getattr(self.scene, "_issues", None) or model.check(p)
         self.checks.clear()
         cnt = {"err": 0, "warn": 0, "info": 0}
-        icon = {"err": "❌", "warn": "⚠️", "info": "ℹ️"}
+        icon = {"err": InfoBarIcon.ERROR, "warn": InfoBarIcon.WARNING, "info": InfoBarIcon.INFORMATION}
         for lvl, text, refs in issues:
             cnt[lvl] += 1
-            it = QListWidgetItem(f"{icon[lvl]}  {text}")
+            it = QListWidgetItem(icon[lvl].icon(), text)
             it.setData(Qt.ItemDataRole.UserRole, [list(r) for r in refs])
-            col = kind_color({"err": "err", "warn": "warn", "info": "info"}[lvl])
-            if col:
-                it.setForeground(QColor(col))
             self.checks.addItem(it)
         if not issues:
-            self.checks.addItem(_T("✅ Проблем не знайдено"))
+            self.checks.addItem(QListWidgetItem(InfoBarIcon.SUCCESS.icon(), _T("Проблем не знайдено")))
         self.check_sum.setText(_TF('Помилок: {0}   Попереджень: {1}   Підказок: {2}', cnt['err'], cnt['warn'], cnt['info']))
         idx = self.side.analysis.indexOf(self.check_page)
-        self.side.analysis.setTabText(idx, _T("✅ Перевірка") + (f" ({cnt['err']}❌ {cnt['warn']}⚠)" if cnt["err"] or cnt["warn"] else ""))
+        self.side.analysis.setTabText(idx, _T("Перевірка") + (f" ({cnt['err']}❌ {cnt['warn']}⚠)" if cnt["err"] or cnt["warn"] else ""))
         self.side.set_title("analysis", _T("Аналіз") + (f" · {cnt['err']}❌" if cnt["err"] else (f" · {cnt['warn']}⚠" if cnt["warn"] else "")))
         self._update_title()
 
@@ -1515,8 +1519,7 @@ class BoardDesignerPage(QWidget):
         if not path:
             return
         self.scene.clearSelection()
-        from core.ui import is_dark
-        bg = QColor("#111318") if is_dark() else QColor("#ffffff")
+        bg = canvas_color()
         if kind == "png":
             scale = 2.0
             img = QImage(int(rect.width() * scale), int(rect.height() * scale), QImage.Format.Format_ARGB32)

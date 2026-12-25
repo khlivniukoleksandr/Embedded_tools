@@ -322,7 +322,7 @@ def render_wizard(wid, path, t, articles, mono="monospace"):
            f'<h1 style="color:{t["heading"]}; font-size:22pt; font-weight:700; margin-top:0px; margin-bottom:4px;">'
            f'{w["icon"]} {html.escape(w["title"])}</h1>'
            f'<p style="color:{t["muted"]}; margin-top:0px;">{html.escape(w["summary"])}</p>'
-           f'<hr style="color:{t["border"]};">']
+           f'<hr style="background-color:{t["border"]};">']
     # пройдені кроки
     for k, nid in enumerate(path[:-1]):
         n = w["nodes"][nid]

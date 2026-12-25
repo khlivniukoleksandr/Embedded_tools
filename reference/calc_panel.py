@@ -5,11 +5,14 @@ import html
 from core.i18n import _T, _TF
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QFormLayout, QFrame, QLabel, QScrollArea, QVBoxLayout, QWidget
-from qfluentwidgets import ComboBox, LineEdit
+from qfluentwidgets import ComboBox, LineEdit, StrongBodyLabel
 
-from core.ui import copy_text, is_dark, kind_color
+from core.app_settings import settings
+from core.theme import RADIUS, SPACE, color
+from core.ui import copy_text, kind_color, theme_changed
 
 _CALCS = None
+CALC_W_MIN, CALC_W_MAX = 280, 340   # колонка калькуляторів поруч зі статтею, px
 
 
 def calcs():
@@ -41,18 +44,17 @@ class CalcCard(QFrame):
         self.key = key
         self.c = calcs()[key]
         self.setObjectName("calccard")
-        dark = is_dark()
-        self.setStyleSheet(
-            "QFrame#calccard { background: %s; border: 1px solid %s; border-radius: 10px; }"
-            % (("rgba(255,255,255,0.04)", "rgba(255,255,255,0.10)") if dark else ("#ffffff", "rgba(0,0,0,0.10)")))
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(6)
-        t = QLabel(f"<b>{html.escape(self.c['name'])}</b>")
+        lay.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
+        lay.setSpacing(SPACE["sm"])
+        t = StrongBodyLabel(self.c["name"])
+        t.setWordWrap(True)
         lay.addWidget(t)
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
-        form.setVerticalSpacing(4)
+        form.setVerticalSpacing(SPACE["xs"])
+        # вузька колонка: підпис над полем, а не поруч (інакше довгі підписи обрізають поле)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         self.widgets = {}
         for inp in self.c["inputs"]:
             k, label, default, unit = inp[:4]
@@ -76,6 +78,15 @@ class CalcCard(QFrame):
         self.out.setTextFormat(Qt.TextFormat.RichText)
         self.out.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.out)
+        self._restyle()
+        # метод, а не lambda: PyQt від'єднає його разом з карткою
+        settings.changed.connect(self._restyle)
+
+    def _restyle(self):
+        if not theme_changed(self):
+            return
+        self.setStyleSheet(f"QFrame#calccard {{ background: {color('surface_alt')}; border: 1px solid {color('border')};"
+                           f" border-radius: {RADIUS['lg']}px; }}")
         self.recalc()
 
     def values(self):
@@ -83,6 +94,7 @@ class CalcCard(QFrame):
 
     def recalc(self, *_):
         rows, note = compute(self.key, self.values())
+        muted = color("text_secondary")
         lines = []
         for name, val, lvl in rows:
             if lvl.startswith("colors:"):
@@ -93,9 +105,9 @@ class CalcCard(QFrame):
                 val = html.escape(val)
             col = kind_color(lvl) if lvl else None
             val = f'<span style="color:{col}">{val}</span>' if col else val
-            lines.append(f'<span style="color:gray">{html.escape(name)}:</span> <b>{val}</b>')
+            lines.append(f'<span style="color:{muted}">{html.escape(name)}:</span> <b>{val}</b>')
         if note:
-            lines.append(f'<span style="color:gray"><i>{html.escape(note)}</i></span>')
+            lines.append(f'<span style="color:{muted}"><i>{html.escape(note)}</i></span>')
         self.out.setText("<br>".join(lines))
         self.text = "\n".join(f"{n}: {v}" for n, v, _l in rows)
 
@@ -111,11 +123,12 @@ class CalcPanel(QScrollArea):
         super().__init__(parent)
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setMinimumWidth(300)
-        self.setMaximumWidth(420)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setMinimumWidth(CALC_W_MIN)
+        self.setMaximumWidth(CALC_W_MAX)
         self._body = QWidget()
         self._lay = QVBoxLayout(self._body)
-        self._lay.setContentsMargins(6, 0, 6, 6)
+        self._lay.setContentsMargins(SPACE["sm"], SPACE["md"], SPACE["md"], SPACE["md"])
         self._lay.setSpacing(10)
         self.setWidget(self._body)
         self.cards = {}
@@ -132,8 +145,7 @@ class CalcPanel(QScrollArea):
                 w.deleteLater()
         self.cards = {}
         if keys:
-            head = QLabel("🧮 " + _T("Калькулятори до статті"))
-            head.setStyleSheet("font-weight:700; font-size:14px;")
+            head = StrongBodyLabel(_T("Калькулятори до статті"))
             self._lay.addWidget(head)
         for k in keys:
             self.cards[k] = CalcCard(k)

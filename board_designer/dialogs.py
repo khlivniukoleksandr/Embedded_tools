@@ -3,11 +3,11 @@ from core.i18n import _T, _TF
 import os
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QPlainTextEdit, QTabWidget,
+from PyQt6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout, QPlainTextEdit, QTabWidget,
                              QVBoxLayout)
-from qfluentwidgets import ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import BodyLabel, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton
 
-from core.ui import copy_text, mono_font
+from core.ui import copy_text, mono_font, set_secondary
 from . import export, model
 
 
@@ -17,11 +17,10 @@ class CodeDialog(QDialog):
         self.setWindowTitle(_TF('🧾 Заготовка прошивки — {0}', project['name']))
         self.resize(1000, 760)
         lay = QVBoxLayout(self)
-        info = QLabel(_T("Згенеровано з розпіновки проєкту: піни, ініціалізація шин (I2C/SPI/UART) і датчиків, читання значень "
+        info = set_secondary(BodyLabel(_T("Згенеровано з розпіновки проєкту: піни, ініціалізація шин (I2C/SPI/UART) і датчиків, читання значень "
                       "у форматі key=value (одразу видно на вкладці «Графік» Serial-монітора). Це стартова точка — "
-                      "перевірте бібліотеки й адреси."))
+                      "перевірте бібліотеки й адреси.")))
         info.setWordWrap(True)
-        info.setStyleSheet("color: gray;")
         lay.addWidget(info)
         self.tabs = QTabWidget()
         self.texts = {}

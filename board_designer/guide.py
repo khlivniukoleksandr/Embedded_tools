@@ -7,11 +7,22 @@ from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QStackedWidget, QTabWidget, QTextBrowser,
                              QVBoxLayout, QWidget)
-from qfluentwidgets import PrimaryPushButton, PushButton, SegmentedWidget
+from qfluentwidgets import FluentIcon as FIF, PrimaryPushButton, PushButton, SegmentedWidget
 
 from core.app_settings import settings
-from core.ui import is_dark
+from core.theme import FONT_PX, RADIUS, SPACE, color, qcolor
+from core.ui import EmptyState as BaseEmptyState
 from . import library, model
+
+# кольори «червоний / жовтий кант» у текстах довідки й екскурсії (частина перекладних рядків) → токени теми
+_HTML_COLORS = {"#ef4444": "danger", "#f59e0b": "warning"}
+
+
+def themed_html(text):
+    """Підставити в HTML довідки кольори поточної теми замість зашитих у перекладний текст."""
+    for literal, name in _HTML_COLORS.items():
+        text = text.replace(literal, color(name))
+    return text
 
 
 # ================================ права панель ================================
@@ -40,8 +51,10 @@ class SidePanel(QWidget):
         if len(self.pages) == 1:
             self.seg.setCurrentItem(key)
 
-    def add_analysis(self, w, text):
-        return self.analysis.addTab(w, text)
+    def add_analysis(self, w, text, icon=None):
+        if icon is None:
+            return self.analysis.addTab(w, text)
+        return self.analysis.addTab(w, icon.icon(), text)
 
     def show_page(self, key):
         w = self.pages[key]
@@ -82,26 +95,28 @@ class Tour(QWidget):
         self.hole = QRect()
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        dark = is_dark()
+        # екскурсія живе кілька секунд — кольори теми беруться один раз при створенні
         self.card = QFrame(self)
         self.card.setObjectName("tourCard")
-        bg, fg, br = ("#1f2937", "#f1f5f9", "#38bdf8") if dark else ("#ffffff", "#0f172a", "#0284c7")
-        self.card.setStyleSheet(f"#tourCard {{ background: {bg}; border: 2px solid {br}; border-radius: 12px; }}"
-                                f"#tourCard QLabel {{ color: {fg}; background: transparent; border: none; }}")
+        self.card.setStyleSheet(
+            f"#tourCard {{ background: {color('elevated')}; border: 2px solid {color('accent')};"
+            f" border-radius: {RADIUS['xl']}px; }}"
+            f"#tourCard QLabel {{ color: {color('text')}; background: transparent; border: none; }}")
         cl = QVBoxLayout(self.card)
-        cl.setContentsMargins(18, 14, 18, 14)
-        cl.setSpacing(8)
+        cl.setContentsMargins(SPACE["xl"] - 6, SPACE["lg"], SPACE["xl"] - 6, SPACE["lg"])
+        cl.setSpacing(SPACE["sm"])
         self.counter = QLabel()
-        self.counter.setStyleSheet(f"color: {br} !important; font-size: 11px; font-weight: 600;")
+        self.counter.setStyleSheet(f"color: {color('accent_text')}; font-size: {FONT_PX['caption']}px;"
+                                   f" font-weight: 600; letter-spacing: 0.5px;")
         cl.addWidget(self.counter)
         self.title = QLabel()
-        self.title.setStyleSheet("font-size: 16px; font-weight: 700;")
+        self.title.setStyleSheet(f"font-size: {FONT_PX['subtitle']}px; font-weight: 700;")
         self.title.setWordWrap(True)
         cl.addWidget(self.title)
         self.text = QLabel()
         self.text.setWordWrap(True)
         self.text.setTextFormat(Qt.TextFormat.RichText)
-        self.text.setStyleSheet("font-size: 13px; line-height: 140%;")
+        self.text.setStyleSheet(f"font-size: {FONT_PX['body']}px; line-height: 140%;")
         cl.addWidget(self.text)
         r = QHBoxLayout()
         self.btn_skip = PushButton(_T("Пропустити"))
@@ -143,7 +158,7 @@ class Tour(QWidget):
             st["before"]()
         self.counter.setText(_TF('Крок {0} / {1}', self.i + 1, len(self.steps)))
         self.title.setText(st["title"])
-        self.text.setText(st["text"])
+        self.text.setText(themed_html(st["text"]))
         self.btn_back.setEnabled(self.i > 0)
         self.btn_next.setText(_T("Готово ✓") if self.i == len(self.steps) - 1 else _T("Далі →"))
         self._place()
@@ -192,7 +207,7 @@ class Tour(QWidget):
             path = path.subtracted(hp)
         p.fillPath(path, QColor(0, 0, 0, 150))
         if not self.hole.isNull():
-            p.setPen(QPen(QColor("#38bdf8"), 2.5))
+            p.setPen(QPen(qcolor("accent"), 2.5))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(QRectF(self.hole), 10, 10)
 
@@ -267,7 +282,7 @@ class HelpDialog(QDialog):
         lay = QVBoxLayout(self)
         tb = QTextBrowser()
         tb.setOpenExternalLinks(True)
-        tb.setHtml(HELP_HTML)
+        tb.setHtml(themed_html(HELP_HTML))
         lay.addWidget(tb, 1)
         r = QHBoxLayout()
         if on_tour:
@@ -286,47 +301,32 @@ class HelpDialog(QDialog):
 
 
 # ================================ порожній стан ================================
-class EmptyState(QWidget):
-    """Що показати замість полотна, коли проєкт не відкрито."""
+class EmptyState(BaseEmptyState):
+    """Що показати замість полотна, коли проєкт не відкрито: спільний порожній стан + другорядні дії."""
 
     def __init__(self, on_new, on_example, on_tour, on_open):
-        super().__init__()
-        lay = QVBoxLayout(self)
-        lay.addStretch(1)
-        box = QFrame()
-        box.setObjectName("emptyBox")
-        box.setMaximumWidth(560)
-        bl = QVBoxLayout(box)
-        bl.setSpacing(10)
-        ic = QLabel("🧩")
-        ic.setStyleSheet("font-size: 48px;")
-        ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        bl.addWidget(ic)
-        t = QLabel(_T("Почніть зі схеми підключення"))
-        t.setStyleSheet("font-size: 20px; font-weight: 700;")
-        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        bl.addWidget(t)
-        s = QLabel(_T("Плата мікроконтролера, датчики, модулі й дроти між пінами. Конструктор перевірить конфлікти пінів "
-                   "і живлення, згенерує pins.h і заготовку коду, а прошивку можна запустити в емуляторі."))
-        s.setWordWrap(True)
-        s.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        s.setStyleSheet("color: gray; font-size: 13px;")
-        bl.addWidget(s)
-        bl.addSpacing(8)
-        for text, fn, primary in ((_T("＋ Новий проєкт"), on_new, True),
-                                  (_T("🎓 Відкрити навчальний приклад (метеостанція на ESP32)"), on_example, False),
-                                  (_T("🧭 Екскурсія інтерфейсом — 1 хвилина"), on_tour, False),
-                                  (_T("📂 Відкрити файл проєкту…"), on_open, False)):
-            b = (PrimaryPushButton if primary else PushButton)(text)
-            b.setMinimumHeight(36)
+        super().__init__(FIF.LAYOUT, _T("Почніть зі схеми підключення"),
+                         _T("Плата мікроконтролера, датчики, модулі й дроти між пінами. Конструктор перевірить конфлікти пінів "
+                            "і живлення, згенерує pins.h і заготовку коду, а прошивку можна запустити в емуляторі."),
+                         _T("Новий проєкт"))
+        self.hint_label.setMaximumWidth(520)
+        self.button.setIcon(FIF.ADD)
+        self.action_clicked.connect(on_new)
+        lay = self.layout()
+        box = QVBoxLayout()
+        box.setSpacing(SPACE["sm"])
+        for icon, text, tip, fn in (
+                (FIF.EDUCATION, _T("Відкрити навчальний приклад"), _T("Метеостанція на ESP32: датчик, LED, кнопка, реле"),
+                 on_example),
+                (FIF.HELP, _T("Екскурсія інтерфейсом — 1 хвилина"), "", on_tour),
+                (FIF.FOLDER, _T("Відкрити файл проєкту…"), "", on_open)):
+            b = PushButton(icon, text)
+            b.setToolTip(tip)
+            b.setMinimumWidth(300)
             b.clicked.connect(fn)
-            bl.addWidget(b)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(box, 4)
-        row.addStretch(1)
-        lay.addLayout(row)
-        lay.addStretch(2)
+            box.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.insertSpacing(lay.count() - 1, SPACE["sm"])
+        lay.insertLayout(lay.count() - 1, box)
 
 
 # ================================ навчальний приклад ================================

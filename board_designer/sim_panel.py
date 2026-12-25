@@ -8,10 +8,11 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QTextCursor
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit,
                              QProgressBar, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import CaptionLabel, ComboBox, LineEdit, PrimaryPushButton, PushButton
 
 from core.app_settings import settings
-from core.ui import Chip, LogView, kind_color, mono_font
+from core.theme import color
+from core.ui import Chip, LogView, kind_color, mono_font, set_secondary
 from . import emulator, export, library, model
 
 LED_COLORS = {"red": "#ef4444", "yellow": "#facc15", "green": "#22c55e", "green_hb": "#22c55e", "blue": "#3b82f6",
@@ -122,9 +123,8 @@ class SimPanel(QWidget):
         w = QWidget()
         il = QVBoxLayout(w)
         il.setContentsMargins(0, 4, 0, 0)
-        self.in_hint = QLabel("")
+        self.in_hint = set_secondary(CaptionLabel(""))
         self.in_hint.setWordWrap(True)
-        self.in_hint.setStyleSheet("color: gray; font-size: 11px;")
         il.addWidget(self.in_hint)
         self.in_table = QTableWidget(0, 3)
         self.in_table.setHorizontalHeaderLabels([_T("Вхід"), _T("Пін МК"), _T("Рівень")])
@@ -143,10 +143,9 @@ class SimPanel(QWidget):
         self.log = LogView()
         self.tabs.addTab(self.log, _T("📜 Емулятор"))
         lay.addWidget(self.tabs, 1)
-        note = QLabel(_T("Емулюється ядро, flash/RAM, UART, таймери, GPIO. Зовнішні датчики (I2C/SPI), Wi-Fi/BLE, АЦП — "
-                      "ні: прошивка побачить «датчик не знайдено». ESP32: стан GPIO експериментальний, входи не керуються."))
+        note = set_secondary(CaptionLabel(_T("Емулюється ядро, flash/RAM, UART, таймери, GPIO. Зовнішні датчики (I2C/SPI), Wi-Fi/BLE, АЦП — "
+                      "ні: прошивка побачить «датчик не знайдено». ESP32: стан GPIO експериментальний, входи не керуються.")))
         note.setWordWrap(True)
-        note.setStyleSheet("color: gray; font-size: 11px;")
         lay.addWidget(note)
         self.refresh()
 
@@ -431,7 +430,7 @@ class SimPanel(QWidget):
         for r, (n, v, to) in enumerate(rows):
             self.gpio.setItem(r, 0, QTableWidgetItem(n))
             it = QTableWidgetItem("HIGH" if v else "LOW")
-            it.setForeground(QColor(kind_color("ok") if v else "#64748b"))
+            it.setForeground(QColor(kind_color("ok") if v else color("text_secondary")))
             self.gpio.setItem(r, 1, it)
             self.gpio.setItem(r, 2, QTableWidgetItem(to))
 

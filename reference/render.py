@@ -7,11 +7,12 @@
   `код`, **жирний**, *курсив*, [посилання](url), [інша стаття](article:id), ---.
 
 Блоки коду отримують посилання act:copy:N / act:paste:N / act:run:N — їх обробляє сторінка.
-Без Qt — щоб тестувати."""
+Без віджетів Qt (лише QColor у core.theme) — щоб тестувати."""
 import html
 import re
 
 from core.i18n import _T, _TF
+from core.theme import AA_CONTRAST, contrast, mix, tok
 from .highlight import colors as code_colors, kinds_per_char, norm_lang
 
 WORDS_PER_MIN = 160          # технічний текст з таблицями читається повільніше за звичайний
@@ -56,22 +57,32 @@ def short_title(article):
     return head.strip()
 
 
-def theme(dark, accent="#3b82f6"):
-    if dark:
-        return {"dark": True, "accent": accent, "page": "#1f1f22", "desk": "#1f1f22", "text": "#e4e4e7",
-                "muted": "#a1a1aa", "heading": "#fafafa",
-                "border": "#34343a", "code_bg": "#17171a", "code_head": "#26262b", "inline_bg": "#2c2c32",
-                "inline_fg": "#f5b97a", "th_bg": "#2a2a30", "zebra": "#242428", "card": "#27272c",
-                "chip_bg": "#2c2c32", "toc_bg": "#25252a",
-                "ok": "#4ade80", "info": "#60a5fa", "warn": "#fbbf24", "err": "#f87171",
-                "ok_bg": "#1d2b22", "info_bg": "#1c2534", "warn_bg": "#2e2817", "err_bg": "#311d1f"}
-    return {"dark": False, "accent": accent, "page": "#ffffff", "desk": "#ffffff", "text": "#27272a",
-            "muted": "#63636e", "heading": "#09090b",
-            "border": "#e4e4e7", "code_bg": "#f7f7f8", "code_head": "#ececef", "inline_bg": "#f1f1f3",
-            "inline_fg": "#9a3412", "th_bg": "#f1f1f4", "zebra": "#fafafa", "card": "#f6f6f8",
-            "chip_bg": "#f1f1f4", "toc_bg": "#f6f6f8",
-            "ok": "#1a7f37", "info": "#0969da", "warn": "#9a6700", "err": "#cf222e",
-            "ok_bg": "#e9f6ec", "info_bg": "#e8f1fd", "warn_bg": "#fdf6e3", "err_bg": "#fdecee"}
+def _legible(fg, bg, toward):
+    """Підсвітити/притемнити fg у бік toward, доки текст на bg не стане читабельним (WCAG AA)."""
+    out, step = fg, 0.0
+    while contrast(out, bg) < AA_CONTRAST and step < 1.0:
+        step += 0.1
+        out = mix(fg, toward, step)
+    return out
+
+
+def theme(dark, accent="#0078d4"):
+    """Палітра HTML статті з дизайн-токенів core.theme. Rich text Qt не розуміє rgba() в bgcolor, тому м'які
+    відтінки змішуються з тлом аркуша в непрозорі кольори."""
+    k = tok(dark, accent)
+    page, text = k["surface"], k["text"]
+    toward = "#ffffff" if dark else "#000000"
+    soft = 0.14 if dark else 0.07
+    t = {"dark": dark, "accent": _legible(k["accent_text"], page, toward), "page": page, "desk": page,
+         "text": text, "muted": k["text_secondary"], "heading": mix(text, toward, 0.5),
+         "border": k["border"], "code_bg": k["surface_alt"], "code_head": mix(k["surface_alt"], k["border_strong"], 0.45),
+         "inline_bg": k["surface_alt"], "inline_fg": _legible(mix(text, k["danger"], 0.6), k["surface_alt"], toward),
+         "th_bg": k["surface_alt"], "zebra": mix(page, k["surface_alt"], 0.5), "card": k["surface_alt"],
+         "chip_bg": k["surface_alt"], "toc_bg": k["surface_alt"]}
+    for key, name in (("ok", "success"), ("info", "info"), ("warn", "warning"), ("err", "danger")):
+        t[key + "_bg"] = mix(page, k[name], soft)
+        t[key] = _legible(k[name], t[key + "_bg"], toward)
+    return t
 
 
 # ------------------------------------------------------------------ inline
@@ -413,7 +424,7 @@ def render_body(md, t, mono="monospace", actions=True, with_toc=False):
         elif kind == "quote":
             out.append(_callout(data, t, mono))
         elif kind == "hr":
-            out.append(f'<hr style="color:{t["border"]};">')
+            out.append(f'<hr style="background-color:{t["border"]};">')
         elif kind == "directive":
             if not toc_done:           # велика картинка до першого розділу — після змісту, а не перед ним
                 out.append(toc_html(heads, t, mono))
@@ -465,13 +476,13 @@ def render_article(article, t, mono="monospace", related=(), prev=None, nxt=None
     head += (f'<p style="color:{t["muted"]}; font-size:small; margin-bottom:6px;">{" &nbsp;·&nbsp; ".join(meta)}</p>'
              f'<p style="margin-top:0px; margin-bottom:12px; line-height:170%;">'
              + " &nbsp;".join(chip("#" + tag, t) for tag in article.tags[:10]) + "</p>"
-             + f'<hr style="color:{t["border"]};">')
+             + f'<hr style="background-color:{t["border"]};">')
     return head + body + footer(related, prev, nxt, t), codes
 
 
 def footer(related, prev, nxt, t):
     a = f'style="color:{t["accent"]}; text-decoration:none;"'
-    out = [f'<br><hr style="color:{t["border"]};">']
+    out = [f'<br><hr style="background-color:{t["border"]};">']
     if related:
         out.append(f'<p style="color:{t["muted"]}; font-size:small; font-weight:600; margin-top:10px;">'
                    f'{_T("ЧИТАЙТЕ ТАКОЖ")}</p>')
@@ -522,7 +533,7 @@ def render_home(articles, t, n_snippets=0, favorites=(), recent=(), extra=""):
     for x in articles:
         cats.setdefault(x.category, []).append(x)
     out = [f'<h1 style="color:{t["heading"]}; font-size:24pt; font-weight:700; margin-top:6px; margin-bottom:4px;">'
-           f'📚 {_T("Довідник")}</h1>'
+           f'{_T("Довідник")}</h1>'
            f'<p style="color:{t["muted"]}; font-size:12.5pt; margin-top:0px; line-height:125%;">'
            f'{_T("Короткі практичні статті про інтерфейси, плати, електроніку й інструменти — "
                  "з таблицями, схемами підключення і командами, які можна одразу запустити в терміналі.")}</p>']

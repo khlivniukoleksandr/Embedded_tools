@@ -7,7 +7,8 @@ from PyQt6.QtWidgets import QCheckBox, QDialog, QFormLayout, QHBoxLayout, QLabel
 from qfluentwidgets import ComboBox, LineEdit, PasswordLineEdit, PrimaryPushButton, PushButton, SubtitleLabel
 
 from core.app_settings import settings
-from core.ui import Card
+from core.ui import Card, kind_color
+from .menu_icons import icon_button, plain
 from . import notify_out
 
 FORMATS = [("json", _T("JSON (усі поля: device, kind, title, text, time)")), ("text", _T("Slack / Mattermost (поле text)")),
@@ -36,11 +37,11 @@ class NotifyOutDialog(QDialog):
         self._thread = None
         cfg = notify_out.config()
         v = QVBoxLayout(self)
-        v.addWidget(SubtitleLabel(_T("📨 Сповіщення назовні")))
+        v.addWidget(SubtitleLabel(plain(_T("📨 Сповіщення назовні"))))
         hint = QLabel(_T("Події фонового моніторингу можна пересилати у вебхук (Slack, Discord, ntfy, Home Assistant, n8n…) "
                          "або на пошту. Працює, поки запущена програма."))
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: gray;")
+        hint.setStyleSheet(f"color: {kind_color('dim')};")
         v.addWidget(hint)
 
         c = Card(_T("Webhook"))
@@ -121,14 +122,14 @@ class NotifyOutDialog(QDialog):
         v.addWidget(self.result)
         v.addStretch(1)
         r = QHBoxLayout()
-        self.b_test = PushButton(_T("✉ Надіслати тест"))
+        self.b_test = icon_button(_T("📨 Надіслати тест"))
         self.b_test.clicked.connect(self._test)
         r.addWidget(self.b_test)
         r.addStretch(1)
         b = PushButton(_T("Скасувати"))
         b.clicked.connect(self.reject)
         r.addWidget(b)
-        b = PrimaryPushButton(_T("💾 Зберегти"))
+        b = icon_button(_T("💾 Зберегти"), PrimaryPushButton)
         b.clicked.connect(self._save)
         r.addWidget(b)
         v.addLayout(r)
@@ -160,7 +161,7 @@ class NotifyOutDialog(QDialog):
     def _tested(self, res):
         self.b_test.setEnabled(True)
         self.result.setText("<br>".join(
-            f"<span style='color:{'#22c55e' if ok else '#ef4444'}'>{'✓' if ok else '✗'} {ch}: {t}</span>"
+            f"<span style='color:{kind_color('ok' if ok else 'err')}'>{'✓' if ok else '✗'} {ch}: {t}</span>"
             for ch, ok, t in res))
 
     def _save(self):
@@ -173,7 +174,7 @@ class NotifyOutDialog(QDialog):
         if self.pw.text():
             from . import secrets_store
             if not secrets_store.set_password(notify_out.SECRET, self.pw.text()):
-                self.result.setText(_T("⚠ Системне сховище паролів недоступне — пароль SMTP не збережено."))
+                self.result.setText(plain(_T("⚠ Системне сховище паролів недоступне — пароль SMTP не збережено.")))
                 return
         self.accept()
 

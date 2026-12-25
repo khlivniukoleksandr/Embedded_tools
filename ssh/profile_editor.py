@@ -10,8 +10,14 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import (
     LineEdit, PasswordLineEdit, EditableComboBox, ComboBox, PrimaryPushButton, PushButton, TextEdit, RadioButton,
-    BodyLabel
+    BodyLabel, CheckBox, TransparentToolButton
 )
+from qfluentwidgets import FluentIcon as FIF
+
+from core.theme import tok
+from core.ui import set_secondary
+from .dialogs import tone_label
+from .menu_icons import icon_button, plain
 
 from . import profiles_io
 from . import ssh_connect
@@ -21,11 +27,12 @@ NO_JUMP = _T("— без проміжного сервера —")
 
 
 def _swatch_css(color, selected):
+    t = tok()
     bg = color or "transparent"
-    border = "2px solid #ffffff" if selected else "1px solid #888888"
+    border = f"2px solid {t['text']}" if selected else f"1px solid {t['border_strong']}"
     txt = "" if color else "∅"
     return (f"QPushButton {{ background:{bg}; border:{border}; border-radius:12px; min-width:24px; max-width:24px;"
-            f" min-height:24px; max-height:24px; color:#999; }}"), txt
+            f" min-height:24px; max-height:24px; padding:0; color:{t['text_secondary']}; }}"), txt
 
 
 class _TestThread(QThread):
@@ -65,7 +72,10 @@ class ProfileEditorDialog(QDialog):
         self._existing = set(profiles_io.load_profiles().keys())
 
         root = QVBoxLayout(self)
+        root.setContentsMargins(16, 12, 16, 16)
+        root.setSpacing(12)
         tabs = QTabWidget()
+        tabs.setDocumentMode(True)
         root.addWidget(tabs, 1)
 
         # ---------------- Основне ----------------
@@ -104,7 +114,7 @@ class ProfileEditorDialog(QDialog):
         w.setLayout(sw)
         f1.addRow(_T("Колір мітки"), w)
 
-        self.fav_in = QCheckBox(_T("⭐ Додати в обрані"))
+        self.fav_in = CheckBox(plain(_T("⭐ Додати в обрані")))
         self.fav_in.setChecked(bool(p.get("favorite")))
         f1.addRow("", self.fav_in)
 
@@ -116,7 +126,7 @@ class ProfileEditorDialog(QDialog):
         self.port_in.setFixedWidth(90)
         hp = QHBoxLayout()
         hp.addWidget(self.host_in, 1)
-        hp.addWidget(BodyLabel(_T("Порт")))
+        hp.addWidget(set_secondary(BodyLabel(_T("Порт"))))
         hp.addWidget(self.port_in)
         w2 = QWidget()
         w2.setLayout(hp)
@@ -149,8 +159,8 @@ class ProfileEditorDialog(QDialog):
         self.key_in = LineEdit()
         self.key_in.setText(p.get("key_path", ""))
         self.key_in.setPlaceholderText(_T("Шлях до приватного ключа"))
-        btn_key = PushButton("📂")
-        btn_key.setFixedWidth(42)
+        btn_key = TransparentToolButton(FIF.FOLDER)
+        btn_key.setToolTip(_T("Вибрати файл ключа…"))
         btn_key.clicked.connect(self._browse_key)
         kr = QHBoxLayout()
         kr.addWidget(self.key_in, 1)
@@ -187,7 +197,7 @@ class ProfileEditorDialog(QDialog):
         hint = BodyLabel(_T("Jump host — інший збережений профіль, через який відкривається з'єднання "
                          "(коли пристрій не видно з вашої мережі напряму)."))
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:#7d8590;")
+        set_secondary(hint)
         f2.addRow("", hint)
         tabs.addTab(t2, _T("Додатково"))
 
@@ -207,13 +217,13 @@ class ProfileEditorDialog(QDialog):
         self.test_lbl.setWordWrap(True)
         root.addWidget(self.test_lbl)
         row = QHBoxLayout()
-        self.btn_test = PushButton(_T("🔍 Перевірити з'єднання"))
+        self.btn_test = icon_button(_T("🔍 Перевірити з'єднання"))
         self.btn_test.clicked.connect(self._test)
         row.addWidget(self.btn_test)
         row.addStretch()
         btn_cancel = PushButton(_T("Скасувати"))
         btn_cancel.clicked.connect(self.reject)
-        btn_ok = PrimaryPushButton(_T("💾 Зберегти"))
+        btn_ok = icon_button(_T("💾 Зберегти"), PrimaryPushButton)
         btn_ok.clicked.connect(self._accept)
         btn_ok.setDefault(True)
         row.addWidget(btn_cancel)
@@ -265,16 +275,16 @@ class ProfileEditorDialog(QDialog):
             self._add_metric_row(d)
         v.addWidget(self.cm_table, 1)
         r = QHBoxLayout()
-        b = PushButton(_T("＋ Метрика"))
+        b = icon_button(_T("＋ Метрика"))
         b.clicked.connect(lambda: self._add_metric_row({}))
         r.addWidget(b)
-        b = PushButton(_T("✕ Видалити"))
+        b = PushButton(FIF.DELETE, plain(_T("✕ Видалити")))
         b.clicked.connect(lambda: [self.cm_table.removeRow(i) for i in sorted({x.row() for x in self.cm_table.selectedIndexes()},
                                                                               reverse=True)])
         r.addWidget(b)
         ex = BodyLabel(_T("напр.: vcgencmd measure_temp · cat /sys/bus/w1/devices/28-*/temperature · "
                           "mosquitto_sub -t sensors/co2 -C 1"))
-        ex.setStyleSheet("color:#7d8590;")
+        set_secondary(ex)
         ex.setWordWrap(True)
         r.addWidget(ex, 1)
         v.addLayout(r)
@@ -395,14 +405,15 @@ class ProfileEditorDialog(QDialog):
         if self._test_thread and self._test_thread.isRunning():
             return
         if not self.host_in.text().strip() or not self.user_in.text().strip():
-            self.test_lbl.setText(_T("⚠️ Вкажіть Host і користувача."))
+            self.test_lbl.setText(plain(_T("⚠️ Вкажіть Host і користувача.")))
+            tone_label(self.test_lbl, "warn")
             return
         prof = self.result_profile()
         jump = None
         if prof["jump"]:
             jump = profiles_io.resolve_jump(prof)
-        self.test_lbl.setText(_T("⏳ Підключення…"))
-        self.test_lbl.setStyleSheet("")
+        self.test_lbl.setText(plain(_T("⏳ Підключення…")))
+        set_secondary(self.test_lbl)
         self.btn_test.setEnabled(False)
         self._test_thread = _TestThread(prof, jump)
         self._test_thread.done.connect(self._test_done)
@@ -410,8 +421,8 @@ class ProfileEditorDialog(QDialog):
 
     def _test_done(self, ok, msg):
         self.btn_test.setEnabled(True)
-        self.test_lbl.setText((_T("✅ Успішно: ") if ok else _T("❌ Помилка: ")) + msg)
-        self.test_lbl.setStyleSheet("color:#4ade80;" if ok else "color:#f87171;")
+        self.test_lbl.setText(plain(_T("✅ Успішно: ") if ok else _T("❌ Помилка: ")) + " " + msg)
+        tone_label(self.test_lbl, "ok" if ok else "err")
 
     def done(self, r):
         try:

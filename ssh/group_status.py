@@ -11,18 +11,23 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 
 import paramiko
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, QHeaderView,
-    QAbstractItemView, QCheckBox, QListWidget, QListWidgetItem
+    QAbstractItemView, QListWidget, QListWidgetItem
 )
-from qfluentwidgets import ComboBox, PrimaryPushButton, BodyLabel, SubtitleLabel
+from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, PrimaryPushButton, StrongBodyLabel,
+                            TransparentPushButton)
+from qfluentwidgets import FluentIcon as FIF
 
 from . import monitor_extra
 from . import power_status
 from . import profiles_io
 from . import ssh_connect
 from core.app_settings import settings
+from core.theme import FONT_PX, SPACE
+from core.ui import Card, SectionTitle, kind_color, set_font_px, set_secondary, theme_changed
+from .menu_icons import plain
 
 STATS_CMD = (
     "VC=$(command -v vcgencmd 2>/dev/null || ls /opt/vc/bin/vcgencmd 2>/dev/null); "
@@ -44,6 +49,8 @@ PRESENCE_OPTS = [(_T("10 с"), 10), (_T("30 с"), 30), (_T("1 хв"), 60), (_T("
 METRICS_OPTS = [(_T("1 хв"), 60), (_T("2 хв"), 120), (_T("5 хв"), 300), (_T("15 хв"), 900)]
 
 TEMP_WARN = 75
+# семантичний стан клітинки/події (ok | warn | err | dim | info) — колір береться з теми й оновлюється при її зміні
+KIND_ROLE = Qt.ItemDataRole.UserRole + 7
 DISK_WARN = 90
 
 
@@ -274,51 +281,60 @@ class GroupStatusPanel(QWidget):
         self._watch = {}        # (пристрій, "service"/"container", назва) → останній стан
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 14, 14, 14)
-        lay.setSpacing(8)
+        lay.setContentsMargins(SPACE["lg"], SPACE["lg"], SPACE["lg"], SPACE["lg"])
+        lay.setSpacing(SPACE["md"])
 
         top = QHBoxLayout()
-        top.addWidget(SubtitleLabel(_T("📊 Стан групи пристроїв")))
-        top.addSpacing(16)
-        top.addWidget(BodyLabel(_T("Група:")))
+        top.setSpacing(SPACE["sm"])
+        top.addWidget(set_font_px(StrongBodyLabel(_T("Стан групи пристроїв")), FONT_PX["subtitle"],
+                                  QFont.Weight.DemiBold))
+        top.addSpacing(SPACE["sm"])
+        self.summary = set_secondary(CaptionLabel(""))
+        top.addWidget(self.summary)
+        top.addStretch()
+        top.addWidget(set_secondary(BodyLabel(_T("Група:"))))
         self.group_combo = ComboBox()
-        self.group_combo.setMinimumWidth(180)
+        self.group_combo.setMinimumWidth(160)
         top.addWidget(self.group_combo)
-        self.btn_refresh = PrimaryPushButton(_T("🔄 Оновити зараз"))
+        self.btn_refresh = PrimaryPushButton(FIF.SYNC, _T("Оновити зараз"))
         self.btn_refresh.clicked.connect(lambda: self.refresh())
         top.addWidget(self.btn_refresh)
-        top.addStretch()
-        self.summary = BodyLabel("")
-        top.addWidget(self.summary)
         lay.addLayout(top)
 
+        # фоновий моніторинг — окрема картка у два рядки (раніше один довгий рядок розпирав сторінку)
+        mon_card = Card()
         mon = QHBoxLayout()
-        mon.setSpacing(10)
-        self.chk_monitor = QCheckBox(_T("🔔 Моніторинг у фоні"))
+        mon.setSpacing(SPACE["sm"])
+        self.chk_monitor = CheckBox(_T("Моніторинг у фоні"))
         self.chk_monitor.setToolTip(_T("Стежити за пристроями, навіть коли ця вкладка закрита, і надсилати сповіщення системи"))
         mon.addWidget(self.chk_monitor)
-        mon.addWidget(BodyLabel(_T("доступність кожні")))
+        mon.addSpacing(SPACE["md"])
+        mon.addWidget(set_secondary(BodyLabel(_T("доступність кожні"))))
         self.presence_combo = ComboBox()
         self.presence_combo.addItems([o[0] for o in PRESENCE_OPTS])
         mon.addWidget(self.presence_combo)
-        mon.addWidget(BodyLabel(_T("метрики кожні")))
+        mon.addWidget(set_secondary(BodyLabel(_T("метрики кожні"))))
         self.metrics_combo = ComboBox()
         self.metrics_combo.addItems([o[0] for o in METRICS_OPTS])
         mon.addWidget(self.metrics_combo)
-        mon.addSpacing(10)
-        self.chk_online = QCheckBox(_T("з'явився"))
-        self.chk_offline = QCheckBox(_T("зник"))
-        self.chk_alerts = QCheckBox(_T("тривоги"))
+        mon.addStretch()
+        mon_card.body.addLayout(mon)
+        notify = QHBoxLayout()
+        notify.setSpacing(SPACE["md"])
+        notify.addWidget(set_secondary(BodyLabel(_T("Сповіщати, коли пристрій:"))))
+        self.chk_online = CheckBox(_T("з'явився"))
+        self.chk_offline = CheckBox(_T("зник"))
+        self.chk_alerts = CheckBox(_T("тривоги"))
         self.chk_alerts.setToolTip(_T("тривоги (перегрів, диск, сервіс, живлення)"))
         for c in (self.chk_online, self.chk_offline, self.chk_alerts):
-            mon.addWidget(c)
-        from qfluentwidgets import PushButton
-        self.btn_out = PushButton(_T("📨 Назовні…"))
+            notify.addWidget(c)
+        notify.addStretch()
+        self.btn_out = TransparentPushButton(FIF.SEND, _T("Назовні…"))
         self.btn_out.setToolTip(_T("Пересилати події моніторингу у webhook (Slack, Discord, ntfy…) або на пошту"))
         self.btn_out.clicked.connect(self._notify_settings)
-        mon.addWidget(self.btn_out)
-        mon.addStretch()
-        lay.addLayout(mon)
+        notify.addWidget(self.btn_out)
+        mon_card.body.addLayout(notify)
+        lay.addWidget(mon_card)
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
@@ -333,14 +349,14 @@ class GroupStatusPanel(QWidget):
         self.table.cellDoubleClicked.connect(self._on_double)
         lay.addWidget(self.table, 3)
 
-        lay.addWidget(BodyLabel(_T("🕒 Події")))
+        lay.addWidget(SectionTitle(_T("Події")))
         self.event_list = QListWidget()
         self.event_list.setMaximumHeight(130)
         lay.addWidget(self.event_list, 1)
 
-        hint = BodyLabel(_T("Подвійний клік по рядку — відкрити пристрій у новій вкладці. Графіки й живлення — на вкладці «Метрики». "
+        hint = CaptionLabel(_T("Подвійний клік по рядку — відкрити пристрій у новій вкладці. Графіки й живлення — на вкладці «Метрики». "
                          "Опитування йде паралельно у фоні з таймаутами."))
-        hint.setStyleSheet("color:#7d8590;")
+        set_secondary(hint)
         hint.setWordWrap(True)
         lay.addWidget(hint)
 
@@ -351,6 +367,8 @@ class GroupStatusPanel(QWidget):
 
         self._load_prefs()
         self.reload_groups()
+        theme_changed(self)
+        settings.changed.connect(self._recolor)
         self.chk_monitor.toggled.connect(self._on_monitor_toggled)
         self.presence_combo.currentIndexChanged.connect(self._on_prefs_changed)
         self.metrics_combo.currentIndexChanged.connect(self._on_prefs_changed)
@@ -359,6 +377,17 @@ class GroupStatusPanel(QWidget):
         self.group_combo.currentIndexChanged.connect(self._on_group_changed)
         if self.chk_monitor.isChecked():
             QTimer.singleShot(1500, lambda: self._apply_monitor_state(initial=True))
+
+    def _recolor(self):
+        """Тема змінилась — перефарбувати клітинки й події за збереженим станом."""
+        if not theme_changed(self):
+            return
+        items = [self.table.item(r, c) for r in range(self.table.rowCount()) for c in range(self.table.columnCount())]
+        items += [self.event_list.item(i) for i in range(self.event_list.count())]
+        for it in items:
+            kind = it.data(KIND_ROLE) if it is not None else None
+            if kind:
+                it.setForeground(QColor(kind_color(kind)))
 
     def _notify_settings(self):
         from .notify_dialog import NotifyOutDialog
@@ -596,12 +625,12 @@ class GroupStatusPanel(QWidget):
             if row is not None:
                 st = self.table.item(row, 2)
                 if ms is None:
-                    self._cell(row, 2, "○ offline", "#f87171")
+                    self._cell(row, 2, "○ offline", "err")
                     self._cell(row, 3, "—", None)
                 else:
                     if st is not None and ("offline" in st.text() or st.text().strip() in ("—", "— —")):
-                        self._cell(row, 2, "● online", "#4ade80")
-                    pcol = "#4ade80" if ms < 100 else "#facc15" if ms < 400 else "#f87171"
+                        self._cell(row, 2, "● online", "ok")
+                    pcol = "ok" if ms < 100 else "warn" if ms < 400 else "err"
                     self._cell(row, 3, f"{ms} ms", pcol)
                 self._cell(row, 11, time.strftime("%H:%M:%S"))
         except Exception:
@@ -611,9 +640,10 @@ class GroupStatusPanel(QWidget):
     def _emit_event(self, name, kind, text, popup=True, title=None, ts=None):
         stamp = time.strftime("%H:%M:%S")
         it = QListWidgetItem(f"[{stamp}]  {text}")
-        col = {"online": "#4ade80", "offline": "#f87171", "alert": "#fb923c", "reboot": "#60a5fa"}.get(kind)
+        col = {"online": "ok", "offline": "err", "alert": "warn", "reboot": "info"}.get(kind)
         if col:
-            it.setForeground(QColor(col))
+            it.setData(KIND_ROLE, col)
+            it.setForeground(QColor(kind_color(col)))
         self.event_list.insertItem(0, it)
         while self.event_list.count() > 200:
             self.event_list.takeItem(self.event_list.count() - 1)
@@ -704,46 +734,47 @@ class GroupStatusPanel(QWidget):
             it = QTableWidgetItem()
             self.table.setItem(row, col, it)
         it.setText(text)
+        it.setData(KIND_ROLE, color)
         if color:
-            it.setForeground(QColor(color))
+            it.setForeground(QColor(kind_color(color)))
         else:
             it.setData(Qt.ItemDataRole.ForegroundRole, None)
 
     def _touch_row(self, row, r, auth_failed=False):
         ping = r.get("ping")
         if auth_failed:
-            self._cell(row, 2, _T("○ помилка авторизації"), "#f87171")
+            self._cell(row, 2, _T("○ помилка авторизації"), "err")
         else:
-            self._cell(row, 2, "● online", "#4ade80")
-        pcol = None if ping is None else ("#4ade80" if ping < 100 else "#facc15" if ping < 400 else "#f87171")
+            self._cell(row, 2, "● online", "ok")
+        pcol = None if ping is None else ("ok" if ping < 100 else "warn" if ping < 400 else "err")
         self._cell(row, 3, "—" if ping is None else f"{ping} ms", pcol)
         self._cell(row, 11, r.get("time", ""))
 
     def _set_row(self, row, r):
         status = r.get("status", "")
-        scolor = {"online": "#4ade80", _T("опитування…"): "#7d8590", "—": "#7d8590"}.get(status, "#f87171")
+        scolor = {"online": "ok", _T("опитування…"): "dim", "—": "dim"}.get(status, "err")
         self._cell(row, 0, r.get("name", ""))
         self._cell(row, 1, r.get("host", ""))
         self._cell(row, 2, ("● " if status == "online" else "○ ") + status, scolor)
         ping = r.get("ping")
-        pcol = None if ping is None else ("#4ade80" if ping < 100 else "#facc15" if ping < 400 else "#f87171")
+        pcol = None if ping is None else ("ok" if ping < 100 else "warn" if ping < 400 else "err")
         self._cell(row, 3, "—" if ping is None else f"{ping} ms", pcol)
         t = r.get("temp")
         self._cell(row, 4, "—" if t is None else f"{t}",
-                   None if t is None else ("#f87171" if t >= TEMP_WARN else "#facc15" if t >= 65 else "#4ade80"))
+                   None if t is None else ("err" if t >= TEMP_WARN else "warn" if t >= 65 else "ok"))
         ld = r.get("load")
         self._cell(row, 5, "—" if ld is None else f"{ld:.2f}")
         d = r.get("disk")
         self._cell(row, 6, "—" if d is None else f"{d}%",
-                   None if d is None else ("#f87171" if d >= DISK_WARN else "#facc15" if d >= 80 else None))
+                   None if d is None else ("err" if d >= DISK_WARN else "warn" if d >= 80 else None))
         m = r.get("mem")
         self._cell(row, 7, "—" if m is None else f"{m}%",
-                   None if m is None else ("#f87171" if m >= 90 else "#facc15" if m >= 80 else None))
+                   None if m is None else ("err" if m >= 90 else "warn" if m >= 80 else None))
         self._cell(row, 8, fmt_uptime(r["uptime"]) if r.get("uptime") is not None else "—")
         f = r.get("failed")
-        self._cell(row, 9, "—" if f is None else str(f), "#fb923c" if f else None)
+        self._cell(row, 9, "—" if f is None else str(f), "warn" if f else None)
         ptxt, pcol2 = power_status.short(r.get("throttled"))
-        self._cell(row, 10, ptxt, pcol2)
+        self._cell(row, 10, plain(ptxt), pcol2)
         self._cell(row, 11, r.get("time", ""))
         if r.get("error"):
             self.table.item(row, 2).setToolTip(r["error"])

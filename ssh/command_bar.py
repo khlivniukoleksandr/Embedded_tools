@@ -5,9 +5,13 @@ from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QMenu, QMessageBox, QDialog, QVBoxLayout, QListWidget, QCheckBox, QListWidgetItem
 )
-from qfluentwidgets import PushButton, TransparentPushButton, LineEdit, PrimaryPushButton, BodyLabel
+from qfluentwidgets import (PushButton, TransparentPushButton, TransparentToolButton, LineEdit, PrimaryPushButton,
+                            BodyLabel, VerticalSeparator)
+from qfluentwidgets import FluentIcon as FIF
 
 from core.app_settings import settings
+from core.ui import theme_changed
+from .menu_icons import menu_action, plain
 
 TEMP_CMD = ("vcgencmd measure_temp 2>/dev/null || "
             "awk '{printf \"%.1f°C\\n\", $1/1000}' /sys/class/thermal/thermal_zone0/temp")
@@ -105,9 +109,9 @@ class CustomCommandsDialog(QDialog):
         for w in (self.name, self.cmd, self.confirm):
             lay.addWidget(w)
         row = QHBoxLayout()
-        b_add = PushButton(_T("➕ Додати / оновити"))
+        b_add = PushButton(FIF.ADD, plain(_T("➕ Додати / оновити")))
         b_add.clicked.connect(self._save_item)
-        b_del = PushButton(_T("🗑 Видалити"))
+        b_del = PushButton(FIF.DELETE, plain(_T("🗑 Видалити")))
         b_del.clicked.connect(self._delete)
         row.addWidget(b_add)
         row.addWidget(b_del)
@@ -156,7 +160,13 @@ class CustomCommandsDialog(QDialog):
         self.accept()
 
 
+CATEGORY_ICONS = (FIF.APPLICATION, FIF.GLOBE, FIF.SETTING, FIF.DEVELOPER_TOOLS, FIF.FOLDER, FIF.POWER_BUTTON)
+
+
 class CommandBar(QWidget):
+    """Категорії команд (меню) + «Мої» ліворуч, закріплені команди праворуч; закріплені, що не вміщаються
+    по ширині, ховаються (вони все одно є в меню категорій) — панель не розпирає сторінку."""
+
     def __init__(self, run_cb, actions=None, vars_cb=None, parent=None):
         """run_cb(cmd) — виконати в терміналі; actions — {'gpio': callable}; vars_cb() -> {'dir': '...'}"""
         super().__init__(parent)
@@ -165,9 +175,17 @@ class CommandBar(QWidget):
         self.vars_cb = vars_cb
         self.lay = QHBoxLayout(self)
         self.lay.setContentsMargins(0, 0, 0, 0)
-        self.lay.setSpacing(4)
+        self.lay.setSpacing(2)
+        self._pinned = []
+        self._menus = []
         self._build()
         bus.changed.connect(self._build)
+        theme_changed(self)
+        settings.changed.connect(self._on_settings_changed)
+
+    def _on_settings_changed(self):
+        if theme_changed(self):
+            self._build()
 
     def _clear(self):
         while self.lay.count():
@@ -198,35 +216,30 @@ class CommandBar(QWidget):
                 cmd = cmd.replace("{" + k + "}", v)
         self.run_cb(cmd)
 
+    def _menu_button(self, icon, text, menu):
+        """Пара кнопок для меню: з текстом і лише іконка (для вузької панелі); показується одна з них."""
+        wide = TransparentPushButton(icon, text)
+        narrow = TransparentToolButton(icon)
+        narrow.setToolTip(text)
+        for b in (wide, narrow):
+            b.clicked.connect(lambda _=False, bt=b, m=menu: m.exec(bt.mapToGlobal(bt.rect().bottomLeft())))
+            self.lay.addWidget(b)
+        self._menus.append((wide, narrow))
+
     def _build(self):
         self._clear()
-        for name in PINNED:
-            item = self._find(name)
-            if not item:
-                continue
-            b = TransparentPushButton(name)
-            b.setToolTip(f"<b>{item[2]}</b><br><code>{item[1]}</code>")
-            b.clicked.connect(lambda _=False, n=name, c=item[1], cf=item[3]: self._run(n, c, cf))
-            self.lay.addWidget(b)
-
-        sep = BodyLabel("│")
-        sep.setStyleSheet("color:#555;")
-        self.lay.addWidget(sep)
-
-        for cat, items in CATEGORIES.items():
-            b = PushButton(cat + " ▾")
-            menu = QMenu(b)
+        self._menus = []
+        for (cat, items), icon in zip(CATEGORIES.items(), CATEGORY_ICONS):
+            menu = QMenu(self)
             for name, cmd, desc, confirm in items:
-                a = QAction(name, menu)
+                a = menu_action(name, menu)
                 a.setToolTip(f"{desc}\n{cmd}")
                 a.setStatusTip(desc)
                 a.triggered.connect(lambda _=False, n=name, c=cmd, cf=confirm: self._run(n, c, cf))
                 menu.addAction(a)
-            b.clicked.connect(lambda _=False, bt=b, m=menu: m.exec(bt.mapToGlobal(bt.rect().bottomLeft())))
-            self.lay.addWidget(b)
+            self._menu_button(icon, plain(cat), menu)
 
-        mine = PushButton(_T("⭐ Мої ▾"))
-        mm = QMenu(mine)
+        mm = QMenu(self)
         cc = custom_commands()
         for c in cc:
             a = QAction(c["name"], mm)
@@ -235,9 +248,46 @@ class CommandBar(QWidget):
             mm.addAction(a)
         if cc:
             mm.addSeparator()
-        a_add = QAction(_T("➕ Додати / керувати командами…"), mm)
-        a_add.triggered.connect(lambda: CustomCommandsDialog(self.window()).exec())
-        mm.addAction(a_add)
-        mine.clicked.connect(lambda _=False, bt=mine, m=mm: m.exec(bt.mapToGlobal(bt.rect().bottomLeft())))
-        self.lay.addWidget(mine)
+        mm.addAction(menu_action(_T("➕ Додати / керувати командами…"), mm,
+                                 lambda: CustomCommandsDialog(self.window()).exec()))
+        self._menu_button(FIF.HEART, plain(_T("⭐ Мої ▾")), mm)
+
+        sep = VerticalSeparator()
+        sep.setFixedHeight(20)
+        self.lay.addWidget(sep, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._pinned = []
+        for name in PINNED:
+            item = self._find(name)
+            if not item:
+                continue
+            b = TransparentPushButton(plain(name))
+            b.setToolTip(f"<b>{item[2]}</b><br><code>{item[1]}</code>")
+            b.clicked.connect(lambda _=False, n=name, c=item[1], cf=item[3]: self._run(n, c, cf))
+            self.lay.addWidget(b)
+            self._pinned.append(b)
         self.lay.addStretch()
+        step = self.lay.spacing()
+        self._wide_width = sum(w.sizeHint().width() + step for w, _n in self._menus) + 16
+        self._narrow_width = sum(n.sizeHint().width() + step for _w, n in self._menus) + 16
+        # мінімум — категорії іконками; решту (підписи, закріплені команди) показує _fit за наявним місцем
+        self.setMinimumWidth(self._narrow_width)
+        self._fit()
+
+    def _fit(self):
+        wide = self.width() >= self._wide_width
+        for w, n in self._menus:
+            w.setVisible(wide)
+            n.setVisible(not wide)
+        free = self.width() - (self._wide_width if wide else self._narrow_width)
+        fits = wide
+        for b in self._pinned:
+            need = b.sizeHint().width() + self.lay.spacing()
+            fits = fits and free >= need
+            b.setVisible(fits)
+            if fits:
+                free -= need
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit()

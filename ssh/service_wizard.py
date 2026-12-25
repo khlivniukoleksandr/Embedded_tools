@@ -1,5 +1,7 @@
 """Майстер створення / редагування systemd-сервісу (+ опційно .timer)."""
 from core.i18n import _T, _TF
+from core.ui import kind_color
+from .menu_icons import plain
 import re
 
 from PyQt6.QtCore import Qt
@@ -130,7 +132,7 @@ class ServiceWizardDialog(QDialog):
         root.addLayout(opts)
 
         self.err = QLabel("")
-        self.err.setStyleSheet("color:#e5484d;")
+        self.err.setStyleSheet(f"color: {kind_color('err')};")
         self.err.setWordWrap(True)
         root.addWidget(self.err)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -281,7 +283,7 @@ class ServiceWizardDialog(QDialog):
         self.timer_preview.setMaximumHeight(130)
         self.timer_preview.setStyleSheet("font-family:monospace;")
         lay.addWidget(self.timer_preview)
-        self.tabs.addTab(w, _T("👁 Перегляд"))
+        self.tabs.addTab(w, plain(_T("👁 Перегляд")))
 
     def _on_manual(self, on):
         self._manual = on

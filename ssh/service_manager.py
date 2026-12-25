@@ -11,17 +11,22 @@ from collections import deque
 
 import paramiko
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QAction
+from PyQt6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
-    QSplitter, QTabWidget, QPlainTextEdit, QCheckBox, QMessageBox, QMenu, QFileDialog, QFrame
+    QSplitter, QTabWidget, QPlainTextEdit, QMessageBox, QMenu, QFileDialog, QFrame
 )
 from qfluentwidgets import (
-    LineEdit, ComboBox, PushButton, PrimaryPushButton, BodyLabel, SubtitleLabel
+    LineEdit, ComboBox, PushButton, PrimaryPushButton, BodyLabel, CaptionLabel, CheckBox, SearchLineEdit,
+    StrongBodyLabel, TransparentToggleToolButton, TransparentToolButton, VerticalSeparator
 )
+from qfluentwidgets import FluentIcon as FIF
 
 from . import ansi_console
 from core.app_settings import settings
+from core.theme import FONT_PX, RADIUS, SPACE, tok
+from core.ui import StatusBadge, kind_color, set_font_px, set_secondary, theme_changed
+from .menu_icons import menu_action, plain
 from .threads import is_connection_error
 
 CRITICAL_UNITS = {
@@ -231,14 +236,14 @@ class ServiceManagerPanel(QWidget):
         self._sid = 0
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(0, SPACE["sm"], 0, 0)
+        root.setSpacing(SPACE["sm"])
 
         # ---------- верхня панель
         top = QHBoxLayout()
-        top.setSpacing(8)
-        self.search = LineEdit()
-        self.search.setPlaceholderText(_T("🔎 Пошук сервісу за назвою чи описом…"))
+        top.setSpacing(SPACE["sm"])
+        self.search = SearchLineEdit()
+        self.search.setPlaceholderText(plain(_T("🔎 Пошук сервісу за назвою чи описом…")))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._apply_filter)
         top.addWidget(self.search, 3)
@@ -246,19 +251,19 @@ class ServiceManagerPanel(QWidget):
         self.state_filter.addItems([_T("Усі"), _T("Працюють"), _T("Збійні"), _T("Неактивні"), _T("З автозапуском")])
         self.state_filter.currentIndexChanged.connect(self._apply_filter)
         top.addWidget(self.state_filter, 1)
-        self.btn_refresh = PrimaryPushButton(_T("🔄 Оновити"))
-        self.btn_refresh.clicked.connect(self.refresh)
-        top.addWidget(self.btn_refresh)
-        self.chk_auto = QCheckBox(_T("Автооновлення"))
+        self.chk_auto = CheckBox(_T("Автооновлення"))
         self.chk_auto.setChecked(True)
         top.addWidget(self.chk_auto)
-        self.chk_system = QCheckBox(_T("Показати системні"))
+        self.chk_system = CheckBox(_T("Показати системні"))
         self.chk_system.setToolTip(_T("За замовчуванням показуються лише створені вами сервіси (/etc/systemd/system)"))
         self.chk_system.toggled.connect(self._rebuild_view)
         top.addWidget(self.chk_system)
-        self.summary = BodyLabel("")
-        top.addWidget(self.summary)
+        self.btn_refresh = PushButton(FIF.SYNC, plain(_T("🔄 Оновити")))
+        self.btn_refresh.clicked.connect(self.refresh)
+        top.addWidget(self.btn_refresh)
         root.addLayout(top)
+        self.summary = set_secondary(CaptionLabel(""))
+        root.addWidget(self.summary)
 
         # ---------- таблиця + низ
         split = QSplitter(Qt.Orientation.Vertical)
@@ -283,24 +288,30 @@ class ServiceManagerPanel(QWidget):
 
         bottom = QWidget()
         bl = QVBoxLayout(bottom)
-        bl.setContentsMargins(0, 6, 0, 0)
-        bl.setSpacing(6)
+        bl.setContentsMargins(0, SPACE["sm"], 0, 0)
+        bl.setSpacing(SPACE["sm"])
 
         # ---------- кнопки дій
         act = QHBoxLayout()
-        act.setSpacing(6)
-        self.sel_label = SubtitleLabel(_T("Оберіть сервіс"))
+        act.setSpacing(SPACE["xs"])
+        self.sel_label = set_font_px(StrongBodyLabel(_T("Оберіть сервіс")), FONT_PX["subtitle"])
+        self.sel_label.setMinimumWidth(80)
         act.addWidget(self.sel_label, 1)
-        self.btn_start = PrimaryPushButton("▶️ Start")
-        self.btn_stop = PushButton("⏹️ Stop")
-        self.btn_restart = PushButton("🔄 Restart")
-        self.btn_enable = PushButton("✅ Enable")
-        self.btn_disable = PushButton("🚫 Disable")
-        self.btn_edit = PushButton(_T("📝 Unit-файл"))
-        self.btn_more = PushButton(_T("⋯ Ще"))
-        self.btn_reload = PushButton("♻️ daemon-reload")
-        self.btn_new = PushButton(_T("➕ Новий сервіс"))
-        self.btn_wizard = PushButton(_T("🧙 Майстер"))
+        self.btn_start = PrimaryPushButton(FIF.PLAY, "Start")
+        self.btn_stop = PushButton(FIF.PAUSE, "Stop")
+        self.btn_restart = PushButton(FIF.SYNC, "Restart")
+
+        def tool(icon, tip):
+            b = TransparentToolButton(icon)
+            b.setToolTip(tip)
+            return b
+        self.btn_enable = tool(FIF.ACCEPT, _T("Enable — запускати сервіс під час завантаження"))
+        self.btn_disable = tool(FIF.CANCEL, _T("Disable — не запускати під час завантаження"))
+        self.btn_edit = tool(FIF.EDIT, plain(_T("📝 Unit-файл")))
+        self.btn_more = tool(FIF.MORE, _T("Інші дії: reload, reset-failed, mask / unmask…"))
+        self.btn_reload = tool(FIF.UPDATE, "systemctl daemon-reload")
+        self.btn_new = PushButton(FIF.ADD, plain(_T("➕ Новий сервіс")))
+        self.btn_wizard = tool(FIF.ROBOT, plain(_T("🧙 Редагувати в майстрі")))
         self.action_buttons = [self.btn_start, self.btn_stop, self.btn_restart, self.btn_enable,
                                self.btn_disable, self.btn_edit, self.btn_wizard, self.btn_more]
         self.btn_start.clicked.connect(lambda: self.do_action("start"))
@@ -313,26 +324,32 @@ class ServiceManagerPanel(QWidget):
         self.btn_new.clicked.connect(self.create_service)
         self.btn_wizard.clicked.connect(self.edit_in_wizard)
         self.btn_more.clicked.connect(self._more_menu)
-        for b in (self.btn_start, self.btn_stop, self.btn_restart, self.btn_enable, self.btn_disable,
-                  self.btn_edit, self.btn_wizard, self.btn_more, self.btn_reload, self.btn_new):
-            act.addWidget(b)
+        groups = ((self.btn_start, self.btn_stop, self.btn_restart), (self.btn_enable, self.btn_disable),
+                  (self.btn_edit, self.btn_wizard, self.btn_more), (self.btn_reload, self.btn_new))
+        for i, group in enumerate(groups):
+            if i:
+                line = VerticalSeparator()
+                line.setFixedHeight(20)
+                act.addWidget(line, 0, Qt.AlignmentFlag.AlignVCenter)
+            for b in group:
+                act.addWidget(b)
         bl.addLayout(act)
 
         # ---------- вкладки: логи / статус / unit-файл
         self.detail_tabs = QTabWidget()
+        self.detail_tabs.setDocumentMode(True)
         self.detail_tabs.currentChanged.connect(self._on_detail_tab)
         bl.addWidget(self.detail_tabs, 1)
 
         logs = QWidget()
         ll = QVBoxLayout(logs)
-        ll.setContentsMargins(6, 6, 6, 6)
-        ll.setSpacing(6)
+        ll.setContentsMargins(0, SPACE["sm"], 0, 0)
+        ll.setSpacing(SPACE["sm"])
         lt = QHBoxLayout()
-        lt.setSpacing(8)
-        self.live_label = BodyLabel(_T("○ зупинено"))
-        self.live_label.setStyleSheet("color:#7d8590;font-weight:700;")
+        lt.setSpacing(SPACE["sm"])
+        self.live_label = StatusBadge(plain(_T("○ зупинено")), "neutral")
         lt.addWidget(self.live_label)
-        lt.addWidget(BodyLabel(_T("Рядків:")))
+        lt.addWidget(set_secondary(BodyLabel(_T("Рядків:"))))
         self.lines_combo = ComboBox()
         self.lines_combo.addItems(["100", "200", "500", "1000"])
         self.lines_combo.setCurrentIndex(1)
@@ -343,25 +360,29 @@ class ServiceManagerPanel(QWidget):
         self.log_filter.setClearButtonEnabled(True)
         self.log_filter.textChanged.connect(self._rebuild_log)
         lt.addWidget(self.log_filter, 1)
-        self.chk_problems = QCheckBox(_T("Лише помилки/попередження"))
+        # перемикачі-іконки замість широких чекбоксів: рядок логів вміщається у 1366 px
+        self.chk_problems = TransparentToggleToolButton(FIF.FILTER)
+        self.chk_problems.setToolTip(_T("Лише помилки/попередження"))
         self.chk_problems.toggled.connect(self._rebuild_log)
         lt.addWidget(self.chk_problems)
-        self.chk_scroll = QCheckBox(_T("Автопрокрутка"))
+        self.chk_scroll = TransparentToggleToolButton(FIF.DOWN)
+        self.chk_scroll.setToolTip(_T("Автопрокрутка"))
         self.chk_scroll.setChecked(True)
         lt.addWidget(self.chk_scroll)
-        self.btn_expand = PushButton("⤢")
+        self.btn_expand = TransparentToolButton(FIF.FULL_SCREEN)
         self.btn_expand.setToolTip(_T("Розгорнути логи (сховати список сервісів)"))
         self.btn_expand.setCheckable(True)
         self.btn_expand.toggled.connect(lambda on: self.table.setVisible(not on))
         lt.addWidget(self.btn_expand)
-        self.btn_pause = PushButton(_T("⏸ Пауза"))
+        self.btn_pause = TransparentToolButton(FIF.PAUSE)
+        self.btn_pause.setToolTip(plain(_T("⏸ Пауза")))
         self.btn_pause.clicked.connect(self._toggle_pause)
         lt.addWidget(self.btn_pause)
-        btn_clear = PushButton("🧹")
+        btn_clear = TransparentToolButton(FIF.BROOM)
         btn_clear.setToolTip(_T("Очистити вікно логів"))
         btn_clear.clicked.connect(self._clear_logs)
         lt.addWidget(btn_clear)
-        btn_save = PushButton("💾")
+        btn_save = TransparentToolButton(FIF.SAVE)
         btn_save.setToolTip(_T("Зберегти лог у файл"))
         btn_save.clicked.connect(self._save_logs)
         lt.addWidget(btn_save)
@@ -373,21 +394,20 @@ class ServiceManagerPanel(QWidget):
         self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.log_hl = LogHighlighter(self.log_view.document())
         ll.addWidget(self.log_view, 1)
-        self.log_stats = BodyLabel("")
-        self.log_stats.setStyleSheet("color:#7d8590;")
+        self.log_stats = set_secondary(CaptionLabel(""))
         ll.addWidget(self.log_stats)
-        self.detail_tabs.addTab(logs, _T("📜 Живі логи"))
+        self.detail_tabs.addTab(logs, plain(_T("📜 Живі логи")))
 
         self.status_view = QPlainTextEdit()
         self.status_view.setReadOnly(True)
         self.status_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.status_hl = StatusHighlighter(self.status_view.document())
-        self.detail_tabs.addTab(self.status_view, _T("ℹ️ Статус"))
+        self.detail_tabs.addTab(self.status_view, plain(_T("ℹ️ Статус")))
 
         self.unit_view = QPlainTextEdit()
         self.unit_view.setReadOnly(True)
         self.unit_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.detail_tabs.addTab(self.unit_view, _T("📄 Unit-файл"))
+        self.detail_tabs.addTab(self.unit_view, plain(_T("📄 Unit-файл")))
 
         split.addWidget(bottom)
         split.setStretchFactor(0, 0)
@@ -420,14 +440,19 @@ class ServiceManagerPanel(QWidget):
         bg, fg = settings.get("console_bg"), settings.get("console_fg")
         fam = settings.get("console_font")
         size = max(8, int(settings.get("console_font_size") * 0.8))
-        css = (f"QPlainTextEdit {{ background:{bg}; color:{fg}; border:1px solid rgba(128,128,128,0.4);"
-               f" border-radius:6px; padding:6px; font-family:'{fam}','Ubuntu Mono','DejaVu Sans Mono',monospace;"
+        css = (f"QPlainTextEdit {{ background:{bg}; color:{fg}; border:1px solid {tok()['border']};"
+               f" border-radius:{RADIUS['md']}px; padding:6px; font-family:'{fam}','Ubuntu Mono','DejaVu Sans Mono',monospace;"
                f" font-size:{size}px; }}")
         for v in (self.log_view, self.status_view, self.unit_view):
             v.setStyleSheet(css)
         self.log_hl.refresh_colors()
         self.log_hl.rehighlight()
         self.status_hl.rehighlight()
+        if theme_changed(self):
+            for i, icon in enumerate((FIF.HISTORY, FIF.INFO, FIF.DOCUMENT)):
+                self.detail_tabs.setTabIcon(i, icon.icon())
+            if self.units:
+                self._fill_table()          # кольори станів у таблиці беруться з теми
 
     # ------------------------------------------------------- connection hooks
     @property
@@ -552,14 +577,14 @@ class ServiceManagerPanel(QWidget):
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if c == 1:
-                    it.setForeground(QColor({"active": "#4ade80", "failed": "#f87171",
-                                              "activating": "#facc15", "reloading": "#facc15"}.get(v, "#8a8f98")))
+                    it.setForeground(QColor(kind_color({"active": "ok", "failed": "err", "activating": "warn",
+                                                        "reloading": "warn"}.get(v, "dim"))))
                     f = it.font()
                     f.setBold(v in ("active", "failed"))
                     it.setFont(f)
                 elif c == 3:
-                    it.setForeground(QColor({"enabled": "#4ade80", "masked": "#f87171", "disabled": "#8a8f98",
-                                              "enabled-runtime": "#4ade80"}.get(v, "#6b7280")))
+                    it.setForeground(QColor(kind_color({"enabled": "ok", "masked": "err",
+                                                        "enabled-runtime": "ok"}.get(v, "dim"))))
                 self.table.setItem(r, c, it)
         self.table.setSortingEnabled(True)
         self._apply_filter()
@@ -599,7 +624,7 @@ class ServiceManagerPanel(QWidget):
         running = sum(1 for u in self.units.values() if u["active"] == "active")
         failed = sum(1 for u in self.units.values() if u["active"] == "failed")
         if not total and self.all_units and not self.chk_system.isChecked():
-            self.summary.setText(_T("Власних сервісів не знайдено (створіть кнопкою «➕ Новий сервіс»)"))
+            self.summary.setText(_T("Власних сервісів не знайдено (створіть кнопкою «Новий сервіс»)"))
         else:
             self.summary.setText(_TF('Показано {0} з {1}  •  працює {2}  •  збійних {3}', shown, total, running, failed))
 
@@ -755,9 +780,7 @@ class ServiceManagerPanel(QWidget):
         for label, act in ((_T("↺ Reload (перечитати конфіг)"), "reload"), ("🧯 Reset failed", "reset-failed"),
                            (_T("⛔ Mask (заборонити запуск)"), "mask"), ("✔️ Unmask", "unmask"),
                            ("✅ Enable --now", "enable --now"), ("🚫 Disable --now", "disable --now")):
-            a = QAction(label, self)
-            a.triggered.connect(lambda _=False, x=act: self.do_action(x))
-            m.addAction(a)
+            m.addAction(menu_action(label, self, lambda _=False, x=act: self.do_action(x)))
         m.exec(self.btn_more.mapToGlobal(self.btn_more.rect().bottomLeft()))
 
     def _context_menu(self, pos):
@@ -772,9 +795,7 @@ class ServiceManagerPanel(QWidget):
                           ("🚫 Disable", lambda: self.do_action("disable")),
                           (_T("📝 Редагувати unit-файл"), self.edit_unit_file),
                           (_T("🧙 Редагувати в майстрі"), self.edit_in_wizard)):
-            a = QAction(label, self)
-            a.triggered.connect(lambda _=False, f=fn: f())
-            m.addAction(a)
+            m.addAction(menu_action(label, self, lambda _=False, f=fn: f()))
         m.exec(self.table.viewport().mapToGlobal(pos))
 
     # ------------------------------------------------------------- unit file
@@ -910,14 +931,11 @@ class ServiceManagerPanel(QWidget):
     # ------------------------------------------------------------- live logs
     def _set_live(self, state):
         if state == "live":
-            self.live_label.setText("● LIVE")
-            self.live_label.setStyleSheet("color:#4ade80;font-weight:700;")
+            self.live_label.set("LIVE", "success")
         elif state == "paused":
-            self.live_label.setText(_T("⏸ пауза"))
-            self.live_label.setStyleSheet("color:#facc15;font-weight:700;")
+            self.live_label.set(plain(_T("⏸ пауза")), "warning")
         else:
-            self.live_label.setText(_T("○ зупинено"))
-            self.live_label.setStyleSheet("color:#7d8590;font-weight:700;")
+            self.live_label.set(plain(_T("○ зупинено")), "neutral")
 
     def stop_stream(self):
         self._sid += 1                      # відкидаємо запізнілі шматки старого потоку
@@ -1004,7 +1022,8 @@ class ServiceManagerPanel(QWidget):
 
     def _toggle_pause(self):
         self._paused = not self._paused
-        self.btn_pause.setText(_T("▶ Продовжити") if self._paused else _T("⏸ Пауза"))
+        self.btn_pause.setIcon(FIF.PLAY if self._paused else FIF.PAUSE)
+        self.btn_pause.setToolTip(plain(_T("▶ Продовжити") if self._paused else _T("⏸ Пауза")))
         if self._journal and self._journal.isRunning():
             self._set_live("paused" if self._paused else "live")
 

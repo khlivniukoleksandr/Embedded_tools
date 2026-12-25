@@ -6,8 +6,17 @@ from datetime import datetime
 from functools import partial
 
 from PyQt6 import sip
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QFont, QKeySequence, QShortcut
+from PyQt6.QtCore import QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+    QShortcut,
+)
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -15,7 +24,6 @@ from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -23,33 +31,53 @@ from PyQt6.QtWidgets import (
     QMenu,
     QMessageBox,
     QProgressBar,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QTabWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
+    Action,
     BodyLabel,
-    CardWidget,
+    CaptionLabel,
     ComboBox,
     LineEdit,
     PasswordLineEdit,
     PrimaryPushButton,
     PushButton,
     RadioButton,
+    RoundMenu,
+    StrongBodyLabel,
     SubtitleLabel,
     TextEdit,
+    TransparentDropDownPushButton,
+    TransparentDropDownToolButton,
+    TransparentPushButton,
+    TransparentToolButton,
+    VerticalSeparator,
 )
+from qfluentwidgets import FluentIcon as FIF
 
 from core.app_paths import data_file
 from core.app_settings import settings
 from core.i18n import _T, _TF
 from core.notifier import Notifier
 from core.styles import TERMINAL_STYLE, apply_theme, terminal_style
+from core.theme import FONT_PX, SPACE, color
+from core.ui import (
+    KIND_COLORS_DARK,
+    KIND_COLORS_LIGHT,
+    Card,
+    EmptyState,
+    StatusBadge,
+    set_font_px,
+    set_secondary,
+    theme_changed,
+)
 
 from . import ansi_console as ansi_mod
 from . import profiles_io, secrets_store
@@ -64,6 +92,7 @@ from .docker_panel import DockerPanel
 from .file_tools import ChmodDialog, FileSearchDialog
 from .gpio_panel import GpioPanel
 from .group_status import GroupStatusPanel
+from .menu_icons import menu_action, plain
 from .metrics_panel import MetricsPanel
 from .metrics_store import MetricsStore
 from .nano_editor import NanoEditorDialog
@@ -91,6 +120,35 @@ def _resolve_sessions_file():
 SESSIONS_FILE = _resolve_sessions_file()
 DEFAULT_GROUPS = []
 NO_GROUP_LABEL = _T("Без групи")
+
+
+class _FileItem(QTreeWidgetItem):
+    """Рядок дерева файлів: «..» завжди першим, папки перед файлами, розмір сортується як число."""
+
+    def _rank(self):
+        name = self.data(1, Qt.ItemDataRole.UserRole)
+        if name == "..":
+            return -1
+        return 0 if self.data(0, Qt.ItemDataRole.UserRole) == "DIR" else 1
+
+    def __lt__(self, other):
+        tree = self.treeWidget()
+        col = tree.sortColumn() if tree is not None else 0
+        if col == 0:
+            mine = (
+                self._rank(),
+                (self.data(1, Qt.ItemDataRole.UserRole) or "").lower(),
+            )
+            theirs = (
+                other._rank(),
+                (other.data(1, Qt.ItemDataRole.UserRole) or "").lower(),
+            )
+            return mine < theirs
+        if col == 1:
+            return (self.data(2, Qt.ItemDataRole.UserRole) or 0) < (
+                other.data(2, Qt.ItemDataRole.UserRole) or 0
+            )
+        return super().__lt__(other)
 
 
 class SSHFileManager(QMainWindow):
@@ -139,6 +197,7 @@ class SSHFileManager(QMainWindow):
 
         self.init_ui()
         self.load_sessions_from_file()
+        self._update_badge()
         self.apply_settings()
 
     def init_ui(self):
@@ -256,11 +315,9 @@ class SSHFileManager(QMainWindow):
     def _field(caption, widget_or_layout):
         """Поле з маленьким підписом зверху — охайна сітка форми."""
         box = QVBoxLayout()
-        box.setSpacing(3)
+        box.setSpacing(SPACE["xs"])
         box.setContentsMargins(0, 0, 0, 0)
-        lbl = BodyLabel(caption)
-        lbl.setStyleSheet("color:#8a8f98; font-size:11px; font-weight:600;")
-        box.addWidget(lbl)
+        box.addWidget(set_secondary(CaptionLabel(caption)))
         if isinstance(widget_or_layout, QWidget):
             box.addWidget(widget_or_layout)
         else:
@@ -269,17 +326,16 @@ class SSHFileManager(QMainWindow):
 
     @staticmethod
     def _section_title(text):
-        lbl = BodyLabel(text)
-        lbl.setStyleSheet(
-            "color:#38bdf8; font-size:12px; font-weight:700; letter-spacing:1px;"
+        return set_font_px(
+            StrongBodyLabel(text), FONT_PX["subtitle"], QFont.Weight.DemiBold
         )
-        return lbl
 
-    def _build_connection_panel(self) -> CardWidget:
-        self.conn_panel = CardWidget()
-        root = QHBoxLayout(self.conn_panel)
-        root.setContentsMargins(18, 14, 18, 16)
-        root.setSpacing(22)
+    def _build_connection_panel(self) -> Card:
+        self.conn_panel = Card()
+        root = QHBoxLayout()
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(SPACE["xl"])
+        self.conn_panel.body.addLayout(root)
 
         # ===================== ЛІВА КОЛОНКА: ПРОФІЛІ =====================
         left = QVBoxLayout()
@@ -313,11 +369,6 @@ class SSHFileManager(QMainWindow):
         r2.addLayout(r2_btn)
         left.addLayout(r2)
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet("color: rgba(128,128,128,0.35);")
-        left.addWidget(sep)
-
         self.session_name_input = LineEdit()
         self.session_name_input.setPlaceholderText(_T("Напр. Raspberry Pi #1"))
         self.session_group_combo = ComboBox()
@@ -345,24 +396,23 @@ class SSHFileManager(QMainWindow):
         r3.addLayout(r3_btn)
         left.addLayout(r3)
 
-        # ===================== ПРАВА КОЛОНКА: ПІДКЛЮЧЕННЯ =====================
-        vline = QFrame()
-        vline.setFrameShape(QFrame.Shape.VLine)
-        vline.setStyleSheet("color: rgba(128,128,128,0.35);")
-
+        # ===================== ПІДКЛЮЧЕННЯ =====================
         right = QVBoxLayout()
-        right.setSpacing(10)
+        right.setSpacing(SPACE["md"])
         head = QHBoxLayout()
-        head.addWidget(self._section_title(_T("ПІДКЛЮЧЕННЯ")))
-        head.addSpacing(10)
-        self.profile_badge = BodyLabel("")
-        head.addWidget(self.profile_badge, 1)
-        self.btn_edit_profile = PushButton(_T("✏️ Профіль…"))
+        head.setSpacing(SPACE["md"])
+        head.addWidget(self._section_title(_T("Підключення")))
+        self.profile_badge = StatusBadge("", "neutral")
+        head.addWidget(self.profile_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        head.addStretch(1)
+        self.btn_edit_profile = TransparentPushButton(FIF.EDIT, _T("Профіль…"))
         self.btn_edit_profile.setToolTip(
             _T("Редагувати профіль (група, теги, колір, jump-хост, стартова папка…)")
         )
         self.btn_edit_profile.clicked.connect(self.edit_current_profile)
-        self.btn_save_profile = PushButton(_T("💾 Зберегти як профіль…"))
+        self.btn_save_profile = TransparentPushButton(
+            FIF.SAVE, _T("Зберегти як профіль…")
+        )
         self.btn_save_profile.clicked.connect(self.save_as_profile)
         head.addWidget(self.btn_edit_profile)
         head.addWidget(self.btn_save_profile)
@@ -377,7 +427,7 @@ class SSHFileManager(QMainWindow):
         self.user_input.setPlaceholderText("root")
 
         c_row = QHBoxLayout()
-        c_row.setSpacing(10)
+        c_row.setSpacing(SPACE["md"])
         c_row.addLayout(self._field("Host / IP", self.host_input), 3)
         c_row.addLayout(self._field(_T("Порт"), self.port_input))
         c_row.addLayout(self._field(_T("Користувач"), self.user_input), 2)
@@ -391,10 +441,10 @@ class SSHFileManager(QMainWindow):
         self.auth_bg.addButton(self.radio_key)
         self.radio_pass.toggled.connect(self.toggle_auth_mode)
         radios = QHBoxLayout()
-        radios.setSpacing(14)
+        radios.setContentsMargins(0, 0, 0, 0)
+        radios.setSpacing(SPACE["lg"])
         radios.addWidget(self.radio_pass)
         radios.addWidget(self.radio_key)
-        radios.addStretch()
         radios_box = QWidget()
         radios_box.setLayout(radios)
         radios_box.setFixedHeight(33)
@@ -404,27 +454,30 @@ class SSHFileManager(QMainWindow):
         self.key_path_input = LineEdit()
         self.key_path_input.setPlaceholderText(_T("Шлях до ключа…"))
         self.key_path_input.hide()
-        self.btn_browse_key = PushButton("📂")
-        self.btn_browse_key.setFixedWidth(40)
+        self.btn_browse_key = TransparentToolButton(FIF.FOLDER)
+        self.btn_browse_key.setToolTip(_T("Вибрати файл ключа…"))
         self.btn_browse_key.clicked.connect(self.browse_key_file)
         self.btn_browse_key.hide()
         secret = QHBoxLayout()
-        secret.setSpacing(6)
+        secret.setSpacing(SPACE["xs"])
         secret.addWidget(self.pass_input, 1)
         secret.addWidget(self.key_path_input, 1)
         secret.addWidget(self.btn_browse_key)
 
+        self.btn_connect = PrimaryPushButton(FIF.LINK, _T("Підключитись"))
+        self.btn_connect.setMinimumWidth(150)
+        self.btn_connect.clicked.connect(self.connect_ssh)
+        connect_box = QVBoxLayout()
+        connect_box.setSpacing(SPACE["xs"])
+        connect_box.addStretch(1)
+        connect_box.addWidget(self.btn_connect)
+
         a_row = QHBoxLayout()
-        a_row.setSpacing(10)
+        a_row.setSpacing(SPACE["md"])
         a_row.addLayout(self._field(_T("Авторизація"), radios_box))
         a_row.addLayout(self._field(_T("Пароль / ключ"), secret), 1)
+        a_row.addLayout(connect_box)
         right.addLayout(a_row)
-
-        self.btn_connect = PrimaryPushButton(_T("🔌  Підключитись"))
-        self.btn_connect.setMinimumHeight(38)
-        self.btn_connect.clicked.connect(self.connect_ssh)
-        right.addSpacing(4)
-        right.addWidget(self.btn_connect)
 
         # Старі елементи керування профілями (список/пошук/збереження) замінила бічна панель.
         # Лишаємо їх у прихованому контейнері, щоб не ламати наявний код.
@@ -496,59 +549,105 @@ class SSHFileManager(QMainWindow):
         self.session_group_combo.setCurrentIndex(idx)
         self.log(_TF("[СИСТЕМА] Створено групу профілів: {0}", name))
 
-    def _build_active_connection_panel(self) -> CardWidget:
-        self.active_conn_panel = CardWidget()
-        active_layout = QHBoxLayout(self.active_conn_panel)
-        active_layout.setContentsMargins(12, 8, 12, 8)
+    def _build_active_connection_panel(self) -> Card:
+        self.active_conn_panel = Card()
+        self.active_conn_panel.body.setContentsMargins(
+            SPACE["lg"], SPACE["sm"], SPACE["sm"], SPACE["sm"]
+        )
+        active_layout = QHBoxLayout()
+        active_layout.setSpacing(SPACE["md"])
+        self.active_conn_panel.body.addLayout(active_layout)
 
-        self.active_info_label = SubtitleLabel("🟢 Connected to: -")
-        self.active_info_label.setStyleSheet("color: #4ade80;")
-
-        self.ping_label = BodyLabel("Ping: —")
-        self.ping_label.setStyleSheet("color: #38bdf8; font-weight: 600;")
-
-        self.connection_state_label = BodyLabel("● ONLINE")
-        self.connection_state_label.setStyleSheet("color: #4ade80; font-weight: 700;")
+        self.connection_state_label = StatusBadge(_T("Онлайн"), "success")
+        self.active_info_label = StrongBodyLabel("—")
+        self.active_info_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
 
         self.connection_loader = QProgressBar()
         self.connection_loader.setRange(0, 0)
+        self.connection_loader.setTextVisible(False)
         self.connection_loader.setFixedWidth(90)
-        self.connection_loader.setFixedHeight(6)
+        self.connection_loader.setFixedHeight(4)
         self.connection_loader.hide()
 
-        self.btn_disconnect = PushButton("🔌 Disconnect")
+        self.ping_label = StatusBadge("Ping —", "neutral", dot=False)
+        self.ping_label.setToolTip(_T("Затримка до пристрою"))
+
+        self.btn_disconnect = PushButton(FIF.POWER_BUTTON, _T("Відключитись"))
         self.btn_disconnect.clicked.connect(self.disconnect_ssh)
 
-        active_layout.addWidget(self.active_info_label, stretch=1)
-        active_layout.addWidget(self.connection_state_label)
-        active_layout.addWidget(self.connection_loader)
-        active_layout.addWidget(self.ping_label)
+        active_layout.addWidget(
+            self.connection_state_label, 0, Qt.AlignmentFlag.AlignVCenter
+        )
+        active_layout.addWidget(self.active_info_label, 1)
+        active_layout.addWidget(
+            self.connection_loader, 0, Qt.AlignmentFlag.AlignVCenter
+        )
+        active_layout.addWidget(self.ping_label, 0, Qt.AlignmentFlag.AlignVCenter)
         active_layout.addWidget(self.btn_disconnect)
 
         self.active_conn_panel.hide()
         return self.active_conn_panel
 
+    def _set_link_state(self, state):
+        """Бейдж стану з'єднання: online | unstable (зв'язок не відповідає) | lost (обрив, перепідключення)."""
+        if state == "online":
+            self.connection_state_label.set(_T("Онлайн"), "success")
+            self.connection_loader.hide()
+            return
+        text = (
+            _T("Зв'язок не відповідає…")
+            if state == "unstable"
+            else _T("Зв'язок втрачено — перепідключення…")
+        )
+        self.connection_state_label.set(text, "warning")
+        self.connection_loader.show()
+
     # ------------------ ВКЛАДКИ (Робоча директорія / Сервіси) ------------------
+    # іконки вкладок нижньої частини (порядок = індекси вкладок; command_palette відкриває Docker за індексом 3)
+    TAB_ICONS = (
+        FIF.FOLDER,
+        FIF.SETTING,
+        FIF.DEVELOPER_TOOLS,
+        FIF.APPLICATION,
+        FIF.WIFI,
+    )
+
     def _build_tabs_section(self) -> QWidget:
         self.tab_widget = QTabWidget()
+        self.tab_widget.setDocumentMode(True)
 
         self.work_dir_widget = self._build_files_section()
-        self.tab_widget.addTab(self.work_dir_widget, _T("📁 Робоча директорія"))
+        self.tab_widget.addTab(self.work_dir_widget, _T("Робоча директорія"))
 
         self.services_widget = self._build_services_section()
-        self.tab_widget.addTab(self._scroll_wrap(self.services_widget), _T("⚙️ Сервіси"))
+        self.tab_widget.addTab(self._scroll_wrap(self.services_widget), _T("Сервіси"))
 
         self.gpio_panel = GpioPanel(self)
-        self.tab_widget.addTab(self._scroll_wrap(self.gpio_panel), "🔌 GPIO")
+        self.tab_widget.addTab(self._scroll_wrap(self.gpio_panel), "GPIO")
 
         self.docker_panel = DockerPanel(self)
-        self.tab_widget.addTab(self._scroll_wrap(self.docker_panel), "🐳 Docker")
+        self.tab_widget.addTab(self._scroll_wrap(self.docker_panel), "Docker")
 
         from .network_panel import NetworkPanel
+
         self.network_panel = NetworkPanel(self)
-        self.tab_widget.addTab(self._scroll_wrap(self.network_panel), _T("📶 Мережа і Bluetooth"))
+        self.tab_widget.addTab(
+            self._scroll_wrap(self.network_panel), _T("Мережа і Bluetooth")
+        )
 
         return self.tab_widget
+
+    def _apply_icons(self):
+        """Fluent-іконки вкладок і дерева в кольорі поточної теми (викликається при старті та зміні теми)."""
+        for i, icon in enumerate(self.TAB_ICONS):
+            self.tab_widget.setTabIcon(i, icon.icon())
+        self.term_tabs.setTabIcon(0, FIF.COMMAND_PROMPT.icon())
+        self.term_tabs.setTabIcon(1, FIF.HISTORY.icon())
+        cached = self._dir_cache.get(self.current_remote_dir)
+        if cached and self._fs is not None:
+            self._render_listing(self.current_remote_dir, cached[1])
 
     @staticmethod
     def _scroll_wrap(widget) -> QScrollArea:
@@ -589,7 +688,7 @@ class SSHFileManager(QMainWindow):
 
     def _on_failed_services(self, n):
         try:
-            self.tab_widget.setTabText(1, _T("⚙️ Сервіси") + (f"  ({n} ✖)" if n else ""))
+            self.tab_widget.setTabText(1, _T("Сервіси") + (f"  ({n})" if n else ""))
         except Exception:
             pass
 
@@ -613,30 +712,53 @@ class SSHFileManager(QMainWindow):
         self.load_remote_files("/etc/systemd/system")
         self.tab_widget.setCurrentIndex(0)
 
-    def _build_files_section(self) -> QWidget:
-        splitter = QSplitter(Qt.Orientation.Horizontal)
+    @staticmethod
+    def _tool(icon, tip, slot):
+        """Прозора кнопка-іконка панелі інструментів із підказкою."""
+        b = TransparentToolButton(icon)
+        b.setToolTip(tip)
+        b.clicked.connect(slot)
+        return b
 
+    @staticmethod
+    def _menu_action(menu, icon, text, slot, tip=""):
+        a = Action(icon, text, menu)
+        if tip:
+            a.setToolTip(tip)
+        a.triggered.connect(slot)
+        menu.addAction(a)
+        return a
+
+    def _build_files_section(self) -> QWidget:
+        """Вкладка «Робоча директорія»: рядок шляху, панель дій над деревом файлів, порожній стан без з'єднання."""
         files_widget = QWidget()
         files_layout = QVBoxLayout(files_widget)
-        files_layout.setContentsMargins(0, 0, 0, 0)
-        files_layout.setSpacing(6)
+        files_layout.setContentsMargins(0, SPACE["sm"], 0, 0)
+        files_layout.setSpacing(SPACE["sm"])
 
-        # --- НОВИЙ БЛОК: Шлях та кнопки ---
+        # --- рядок шляху: навігація + поле переходу ---
         path_layout = QHBoxLayout()
-        self.path_label = SubtitleLabel("📂 /")
-        self.path_label.setStyleSheet("color: #38bdf8; font-weight: bold;")
-        # довгий шлях не повинен розпирати сторінку: обрізається, повний — у підказці
-        self.path_label.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        path_layout.setSpacing(SPACE["xs"])
+        # повний шлях показує поле переходу; мітка лишилась для підказки/сумісності, але не займає місця
+        self.path_label = SubtitleLabel("/")
+        self.path_label.hide()
+
+        self.btn_path_up = self._tool(
+            FIF.UP,
+            _T("На рівень вище"),
+            lambda: self.load_remote_files(
+                posixpath.dirname(self.current_remote_dir.rstrip("/")) or "/",
+                sync_terminal=True,
+            ),
         )
-        self.path_label.setMinimumWidth(80)
-
-        self.btn_path_home = PushButton("🏠 Home")
-        self.btn_path_home.clicked.connect(self.go_to_working_dir)
-
-        self.btn_path_services = PushButton("⚙️ Services")
-        self.btn_path_services.clicked.connect(self.go_to_services_dir)
-
+        self.btn_path_home = self._tool(
+            FIF.HOME, _T("Домашня (стартова) папка"), self.go_to_working_dir
+        )
+        self.btn_path_services = self._tool(
+            FIF.SETTING,
+            _T("Папка сервісів /etc/systemd/system"),
+            self.go_to_services_dir,
+        )
         self.path_edit = LineEdit()
         self.path_edit.setPlaceholderText(_T("Перейти до шляху… (Enter)"))
         self.path_edit.setClearButtonEnabled(True)
@@ -646,24 +768,148 @@ class SSHFileManager(QMainWindow):
                 self.path_edit.text().strip() or "/", sync_terminal=True
             )
         )
-        self.btn_path_up = PushButton("⬆")
-        self.btn_path_up.setToolTip(_T("На рівень вище"))
-        self.btn_path_up.setFixedWidth(40)
-        self.btn_path_up.clicked.connect(
-            lambda: self.load_remote_files(
-                posixpath.dirname(self.current_remote_dir.rstrip("/")) or "/",
-                sync_terminal=True,
-            )
+        self.btn_refresh = self._tool(
+            FIF.SYNC,
+            _T("Перечитати вміст папки"),
+            lambda: self.load_remote_files(self.current_remote_dir),
+        )
+        for w in (self.btn_path_up, self.btn_path_home, self.btn_path_services):
+            path_layout.addWidget(w)
+        path_layout.addWidget(self.path_edit, 1)
+        path_layout.addWidget(self.btn_refresh)
+        files_layout.addLayout(path_layout)
+
+        # --- панель дій ---
+        bar = QHBoxLayout()
+        bar.setSpacing(SPACE["xs"])
+        self.btn_upload = TransparentDropDownPushButton(FIF.UP, _T("Завантажити"))
+        self.btn_upload.setToolTip(_T("Завантажити файл або папку на сервер"))
+        upload_menu = RoundMenu(parent=self)
+        self._menu_action(
+            upload_menu, FIF.DOCUMENT, _T("Файл…"), lambda: self.upload_file()
+        )
+        self._menu_action(
+            upload_menu, FIF.FOLDER, _T("Папку…"), lambda: self.upload_folder()
+        )
+        self.btn_upload.setMenu(upload_menu)
+        self.btn_download = self._tool(
+            FIF.DOWNLOAD, _T("Скачати вибраний файл або папку"), self.download_file
         )
 
-        path_layout.addWidget(self.path_label, stretch=1)
-        path_layout.addWidget(self.path_edit, stretch=1)
-        path_layout.addWidget(self.btn_path_up)
-        path_layout.addWidget(self.btn_path_home)
-        path_layout.addWidget(self.btn_path_services)
+        self.btn_new_file = self._tool(
+            FIF.ADD, _T("Створити порожній файл у поточній папці"), self.ctx_create_file
+        )
+        self.btn_new_dir = self._tool(
+            FIF.FOLDER_ADD, _T("Створити папку"), self.ctx_create_dir
+        )
+        self.btn_rename = self._tool(
+            FIF.EDIT, _T("Перейменувати вибране (F2)"), self.act_rename
+        )
+        self.btn_chmod = self._tool(
+            FIF.CERTIFICATE, _T("Змінити права доступу (chmod)"), self.act_chmod
+        )
+        self.btn_copy_path = self._tool(
+            FIF.COPY, _T("Скопіювати повний шлях у буфер обміну"), self.act_copy_path
+        )
+        self.btn_delete = self._tool(
+            FIF.DELETE, _T("Видалити вибране (Delete)"), self.delete_remote_item
+        )
+        self.btn_bookmarks = TransparentToolButton(FIF.TAG)
+        self.btn_bookmarks.setToolTip(
+            _T("Закладки: швидкі переходи до улюблених папок цього пристрою")
+        )
+        self.bookmarks_menu = QMenu(self)
+        self.bookmarks_menu.aboutToShow.connect(self._build_bookmarks_menu)
+        self.btn_bookmarks.clicked.connect(
+            lambda: self.bookmarks_menu.exec(
+                self.btn_bookmarks.mapToGlobal(self.btn_bookmarks.rect().bottomLeft())
+            )
+        )
+        self.btn_search = self._tool(
+            FIF.SEARCH,
+            _T("Пошук файлів за назвою або тексту в файлах"),
+            self.act_search,
+        )
+        self.btn_term_here = self._tool(
+            FIF.COMMAND_PROMPT,
+            _T("Перейти в термінал у цій папці"),
+            self.act_terminal_here,
+        )
+        self.btn_run_sh = self._tool(
+            FIF.PLAY,
+            _T("Виконати вибраний .sh скрипт із показом виводу"),
+            self.run_remote_sh,
+        )
 
-        files_layout.addLayout(path_layout)
-        # ----------------------------------
+        # рідше потрібні системні дії — в одному меню, щоб панель не розпирала сторінку
+        self.btn_system = TransparentDropDownToolButton(FIF.MORE)
+        self.btn_system.setToolTip(
+            _T(
+                "Система: створити сервіс, daemon-reload, метрики, GPIO, Serial цієї плати"
+            )
+        )
+        sys_menu = RoundMenu(parent=self)
+        self.btn_create_service = self._menu_action(
+            sys_menu,
+            FIF.ADD_TO,
+            _T("Створити сервіс…"),
+            self.create_systemd_service,
+            _T("Майстер створення systemd-сервісу з усіма параметрами"),
+        )
+        self.btn_services = self._menu_action(
+            sys_menu,
+            FIF.SETTING,
+            _T("Менеджер сервісів"),
+            lambda: self.tab_widget.setCurrentIndex(1),
+        )
+        self.btn_reload = self._menu_action(
+            sys_menu,
+            FIF.SYNC,
+            "systemctl daemon-reload",
+            self._daemon_reload,
+        )
+        sys_menu.addSeparator()
+        self.btn_metrics = self._menu_action(
+            sys_menu, FIF.SPEED_HIGH, _T("Метрики пристрою"), self.act_metrics
+        )
+        self.btn_gpio = self._menu_action(
+            sys_menu, FIF.DEVELOPER_TOOLS, _T("Стан пінів GPIO"), self.open_gpio_tab
+        )
+        self.btn_board_serial = self._menu_action(
+            sys_menu,
+            FIF.CONNECT,
+            _T("Serial-порт плати…"),
+            self.act_board_serial,
+            _T("Відкрити USB-UART, підключений до цієї плати, у Serial-моніторі"),
+        )
+        self.btn_system.setMenu(sys_menu)
+
+        def separator():
+            line = VerticalSeparator()
+            line.setFixedHeight(20)
+            return line
+
+        groups = (
+            (self.btn_upload, self.btn_download),
+            (
+                self.btn_new_file,
+                self.btn_new_dir,
+                self.btn_rename,
+                self.btn_chmod,
+                self.btn_copy_path,
+                self.btn_delete,
+            ),
+            (self.btn_bookmarks, self.btn_search, self.btn_term_here),
+        )
+        for i, group in enumerate(groups):
+            if i:
+                bar.addWidget(separator(), 0, Qt.AlignmentFlag.AlignVCenter)
+            for w in group:
+                bar.addWidget(w)
+        bar.addStretch(1)
+        bar.addWidget(self.btn_run_sh)
+        bar.addWidget(self.btn_system)
+        files_layout.addLayout(bar)
 
         self.remote_tree = RemoteTreeWidget()
         self.remote_tree.setSelectionMode(
@@ -684,9 +930,9 @@ class SSHFileManager(QMainWindow):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
 
-        self.remote_tree.setColumnWidth(1, 110)
-        self.remote_tree.setColumnWidth(2, 80)
-        self.remote_tree.setColumnWidth(3, 140)
+        self.remote_tree.setColumnWidth(1, 100)
+        self.remote_tree.setColumnWidth(2, 100)
+        self.remote_tree.setColumnWidth(3, 150)
 
         self.remote_tree.itemDoubleClicked.connect(self.on_remote_item_double_click)
         self.remote_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -698,199 +944,61 @@ class SSHFileManager(QMainWindow):
         self.fs_busy.setFixedHeight(3)
         self.fs_busy.hide()
         files_layout.addWidget(self.fs_busy)
-        self.hold_hint = BodyLabel("")
-        self.hold_hint.setStyleSheet("color:#4ade80;font-weight:600;")
+        self.hold_hint = StatusBadge("", "success", dot=False)
         self.hold_hint.hide()
         files_layout.addWidget(self.hold_hint)
         self.remote_tree.hold_state.connect(self._on_hold_hint)
         self.remote_tree.itemSelectionChanged.connect(self._update_actions_state)
         self.remote_tree.move_requested.connect(self.on_move_requested)
-        files_layout.addWidget(self.remote_tree)
 
-        actions_panel = CardWidget()
-        actions_layout = QVBoxLayout(actions_panel)
-        actions_layout.setContentsMargins(12, 12, 12, 12)
-        actions_layout.setSpacing(6)
+        # без з'єднання замість порожнього дерева — підказка, що робити
+        self.files_empty = EmptyState(
+            FIF.FOLDER,
+            _T("Немає підключення"),
+            _T(
+                "Виберіть профіль ліворуч або введіть адресу пристрою вгорі й натисніть «Підключитись»."
+            ),
+        )
+        self.files_stack = QStackedWidget()
+        self.files_stack.addWidget(self.files_empty)
+        self.files_stack.addWidget(self.remote_tree)
+        files_layout.addWidget(self.files_stack, 1)
+        self._set_files_connected(False)
+        return files_widget
 
-        def section(title):
-            lb = BodyLabel(title)
-            lb.setStyleSheet(
-                "color:#38bdf8; font-size:11px; font-weight:700; letter-spacing:1px; margin-top:4px;"
-            )
-            actions_layout.addWidget(lb)
-
-        def grid_of(buttons):
-            g = QGridLayout()
-            g.setSpacing(6)
-            for i, (btn, span) in enumerate(buttons):
-                r, c = divmod(i, 2)
-            row = col = 0
-            for btn, span in buttons:
-                if span == 2 and col == 1:
-                    row += 1
-                    col = 0
-                g.addWidget(btn, row, col, 1, span)
-                col += span
-                if col >= 2:
-                    row += 1
-                    col = 0
-            actions_layout.addLayout(g)
-
-        def mk(text, tip, slot, primary=False):
-            b = PrimaryPushButton(text) if primary else PushButton(text)
-            b.setToolTip(tip)
-            b.clicked.connect(slot)
-            return b
-
-        # ---------------- ФАЙЛИ ----------------
-        section(_T("ФАЙЛИ"))
-        self.btn_upload = PushButton(_T("⬆️ Завантажити ▾"))
-        self.btn_upload.setToolTip(_T("Завантажити файл або папку на сервер"))
-        upload_menu = QMenu(self)
-        action_up_file = QAction(_T("📄 Файл"), self)
-        action_up_file.triggered.connect(lambda: self.upload_file())
-        action_up_dir = QAction(_T("📁 Папку"), self)
-        action_up_dir.triggered.connect(lambda: self.upload_folder())
-        upload_menu.addAction(action_up_file)
-        upload_menu.addAction(action_up_dir)
-        self.btn_upload.setMenu(upload_menu)
-        self.btn_download = mk(
-            _T("⬇️ Скачати"), _T("Скачати вибраний файл або папку"), self.download_file
+    def _set_files_connected(self, connected):
+        """Дерево файлів і панель дій — лише з активним з'єднанням; інакше порожній стан."""
+        self.files_stack.setCurrentWidget(
+            self.remote_tree if connected else self.files_empty
         )
-        self.btn_new_file = mk(
-            _T("📄 Новий файл"),
-            _T("Створити порожній файл у поточній папці"),
-            self.ctx_create_file,
-        )
-        self.btn_new_dir = mk(
-            _T("📁 Нова папка"), _T("Створити папку"), self.ctx_create_dir
-        )
-        self.btn_rename = mk(
-            _T("✏️ Перейменувати"), _T("Перейменувати вибране (F2)"), self.act_rename
-        )
-        self.btn_chmod = mk(
-            _T("🔐 Права…"), _T("Змінити права доступу (chmod)"), self.act_chmod
-        )
-        self.btn_copy_path = mk(
-            _T("📋 Копіювати шлях"),
-            _T("Скопіювати повний шлях у буфер обміну"),
-            self.act_copy_path,
-        )
-        self.btn_delete = mk(
-            _T("🗑️ Видалити"), _T("Видалити вибране (Delete)"), self.delete_remote_item
-        )
-        self.btn_bookmarks = PushButton(_T("⭐ Закладки ▾"))
-        self.btn_bookmarks.setToolTip(
-            _T("Швидкі переходи до улюблених папок цього пристрою")
-        )
-        self.bookmarks_menu = QMenu(self)
-        self.bookmarks_menu.aboutToShow.connect(self._build_bookmarks_menu)
-        self.btn_bookmarks.setMenu(self.bookmarks_menu)
-        self.btn_search = mk(
-            _T("🔎 Пошук…"),
-            _T("Пошук файлів за назвою або тексту в файлах"),
-            self.act_search,
-        )
-        self.btn_refresh = mk(
-            _T("🔄 Оновити"),
-            _T("Перечитати вміст папки"),
-            lambda: self.load_remote_files(self.current_remote_dir),
-        )
-        self.btn_term_here = mk(
-            _T("💻 Термінал тут"),
-            _T("Перейти в термінал у цій папці"),
-            self.act_terminal_here,
-        )
-        grid_of(
-            [
-                (self.btn_upload, 1),
-                (self.btn_download, 1),
-                (self.btn_new_file, 1),
-                (self.btn_new_dir, 1),
-                (self.btn_rename, 1),
-                (self.btn_chmod, 1),
-                (self.btn_copy_path, 1),
-                (self.btn_delete, 1),
-                (self.btn_bookmarks, 1),
-                (self.btn_search, 1),
-                (self.btn_refresh, 1),
-                (self.btn_term_here, 1),
-            ]
-        )
-
-        # ---------------- ВИКОНАННЯ ----------------
-        section(_T("ВИКОНАННЯ"))
-        self.btn_run_sh = mk(
-            _T("🚀 Запустити .sh"),
-            _T("Виконати вибраний .sh скрипт із показом виводу"),
-            self.run_remote_sh,
-            primary=True,
-        )
-        actions_layout.addWidget(self.btn_run_sh)
-
-        # ---------------- СИСТЕМА ----------------
-        section(_T("СИСТЕМА"))
-        self.btn_create_service = mk(
-            _T("⚙️ Створити сервіс"),
-            _T("Майстер створення systemd-сервісу з усіма параметрами"),
-            self.create_systemd_service,
-            primary=True,
-        )
-        actions_layout.addWidget(self.btn_create_service)
-        self.btn_gpio = mk("🔌 GPIO", _T("Стан пінів Raspberry Pi"), self.open_gpio_tab)
-        self.btn_metrics = mk(
-            _T("📈 Метрики"), _T("Графіки та живлення цього пристрою"), self.act_metrics
-        )
-        self.btn_services = mk(
-            _T("🧩 Сервіси"),
-            _T("Менеджер сервісів"),
-            lambda: self.tab_widget.setCurrentIndex(1),
-        )
-        self.btn_board_serial = mk(
-            _T("📟 Serial плати"),
-            _T("Відкрити USB-UART, підключений до цієї плати, у Serial-моніторі"),
-            self.act_board_serial,
-        )
-        self.btn_reload = mk(
-            "♻️ daemon-reload",
-            "sudo systemctl daemon-reload",
-            lambda: self.execute_macro_command("sudo systemctl daemon-reload"),
-        )
-        grid_of(
-            [
-                (self.btn_gpio, 1),
-                (self.btn_metrics, 1),
-                (self.btn_services, 1),
-                (self.btn_reload, 1),
-                (self.btn_board_serial, 1),
-            ]
-        )
-
-        actions_layout.addStretch()
-
-        splitter.addWidget(files_widget)
-        actions_scroll = QScrollArea()
-        actions_scroll.setWidgetResizable(True)
-        actions_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        actions_scroll.setMinimumWidth(340)
-        actions_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-        actions_scroll.setWidget(actions_panel)
-        splitter.addWidget(actions_scroll)
-        splitter.setSizes([860, 350])
-
-        return splitter
+        for w in (
+            self.btn_path_up,
+            self.btn_path_home,
+            self.btn_path_services,
+            self.path_edit,
+            self.btn_refresh,
+            self.btn_upload,
+            self.btn_new_file,
+            self.btn_new_dir,
+            self.btn_bookmarks,
+            self.btn_search,
+            self.btn_term_here,
+            self.btn_run_sh,
+            self.btn_system,
+        ):
+            w.setEnabled(connected)
+        self._update_actions_state()
 
     def _build_terminal_section(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(SPACE["xs"])
 
         macro_scroll = QScrollArea()
         macro_scroll.setWidgetResizable(True)
-        macro_scroll.setFixedHeight(46)
+        macro_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        macro_scroll.setFixedHeight(40)
         macro_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         macro_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
@@ -908,7 +1016,7 @@ class SSHFileManager(QMainWindow):
         self.terminal_view = TerminalView()
         self.terminal_view.send_bytes.connect(self._on_term_keys)
         self.terminal_view.resized.connect(self._on_term_resized)
-        self.term_tabs.addTab(self.terminal_view, _T("🖥️ Термінал"))
+        self.term_tabs.addTab(self.terminal_view, _T("Термінал"))
 
         self.console = TextEdit()
         self.console.setReadOnly(True)
@@ -916,7 +1024,7 @@ class SSHFileManager(QMainWindow):
         self.console.setStyleSheet(TERMINAL_STYLE)
         self.console.setAcceptRichText(False)
         self.console.setLineWrapMode(TextEdit.LineWrapMode.WidgetWidth)
-        self.term_tabs.addTab(self.console, _T("📋 Журнал"))
+        self.term_tabs.addTab(self.console, _T("Журнал"))
         self.term_tabs.currentChanged.connect(self._on_term_tab_changed)
         layout.addWidget(self.term_tabs, stretch=1)
         self.ansi_console = AnsiConsole(self.console)
@@ -978,16 +1086,13 @@ class SSHFileManager(QMainWindow):
     def _update_badge(self):
         n = self._conn_profile_name
         if n:
-            col = (self._conn_profile or {}).get("color") or "#38bdf8"
-            self.profile_badge.setText(
-                f"🏷 <span style='color:{col};font-weight:700'>{n}</span>"
-            )
-            self.profile_badge.setStyleSheet("")
+            self.profile_badge.set(n, "accent")
+            self.profile_badge.setToolTip(_TF("Профіль: {0}", n))
         else:
-            self.profile_badge.setText(_T("незбережене підключення"))
-            self.profile_badge.setStyleSheet("color:#7d8590;")
+            self.profile_badge.set(_T("незбережене підключення"), "neutral")
+            self.profile_badge.setToolTip("")
         self.btn_save_profile.setText(
-            _T("💾 Зберегти як новий…") if n else _T("💾 Зберегти як профіль…")
+            _T("Зберегти як новий…") if n else _T("Зберегти як профіль…")
         )
 
     def _groups_and_names(self):
@@ -1293,8 +1398,13 @@ class SSHFileManager(QMainWindow):
             )
 
             self.conn_panel.hide()
-            self.active_info_label.setText(f"🟢 Connected to: {user}@{host}:{port}")
+            self.active_info_label.setText(f"{user}@{host}:{port}")
+            self.active_info_label.setToolTip(
+                _TF("Підключено до {0}", f"{user}@{host}:{port}")
+            )
+            self._set_link_state("online")
             self.active_conn_panel.show()
+            self._set_files_connected(True)
             self._connection_loss_handled = False
             self._start_connection_monitor(host)
             self._tab_title = self._conn_profile_name or f"{user}@{host}"
@@ -1376,7 +1486,7 @@ class SSHFileManager(QMainWindow):
 
     def _on_term_tab_changed(self, idx):
         if idx == 1:
-            self.term_tabs.setTabText(1, _T("📋 Журнал"))
+            self.term_tabs.setTabText(1, _T("Журнал"))
         elif idx == 0:
             self.terminal_view.setFocus()
 
@@ -1446,40 +1556,23 @@ class SSHFileManager(QMainWindow):
     def _update_ping(self, ms):
         """Показуємо ЛЮБИЙ пінг (навіть > 1000 мс), без обрізання до 'timeout'."""
         if ms is None or ms < 0:
-            self.ping_label.setText("Ping: —")
-            self.ping_label.setStyleSheet("color: #f87171; font-weight: 600;")
+            self.ping_label.set("Ping —", "danger")
             return
         ms = int(ms)
-        self.ping_label.setText(f"Ping: {ms:,} ms".replace(",", " "))
         if ms < 80:
-            color = "#4ade80"
-        elif ms < 250:
-            color = "#facc15"
+            kind = "success"
         elif ms < 1000:
-            color = "#fb923c"
+            kind = "warning"
         else:
-            color = "#f87171"
-        self.ping_label.setStyleSheet(f"color: {color}; font-weight: 600;")
+            kind = "danger"
+        self.ping_label.set(f"Ping {ms:,} ms".replace(",", " "), kind)
 
     def _on_link_state(self, state):
         """'ok' | 'unstable' — лоадер з'являється одразу, щойно зв'язок перестав відповідати,
         не чекаючи, поки TCP остаточно впаде."""
         if self._connection_loss_handled:
             return
-        if state == "unstable":
-            self.connection_state_label.setText(_T("⟳ ЗВ'ЯЗОК ВТРАЧЕНО — ОЧІКУЙТЕ…"))
-            self.connection_state_label.setStyleSheet(
-                "color: #facc15; font-weight: 700;"
-            )
-            self.connection_loader.show()
-            self.active_info_label.setStyleSheet("color: #facc15;")
-        else:
-            self.connection_state_label.setText("● ONLINE")
-            self.connection_state_label.setStyleSheet(
-                "color: #4ade80; font-weight: 700;"
-            )
-            self.connection_loader.hide()
-            self.active_info_label.setStyleSheet("color: #4ade80;")
+        self._set_link_state("unstable" if state == "unstable" else "online")
 
     def handle_connection_loss(self, message, force=False):
         if self._connection_loss_handled:
@@ -1502,10 +1595,7 @@ class SSHFileManager(QMainWindow):
         self.title_changed.emit(self._tab_title, "lost")
 
         self.log(f"[⚠️ CONNECTION LOST] {message}")
-        self.connection_state_label.setText("⟳ CONNECTION LOST — WAITING…")
-        self.connection_state_label.setStyleSheet("color: #facc15; font-weight: 700;")
-        self.connection_loader.show()
-        self.active_info_label.setStyleSheet("color: #facc15;")
+        self._set_link_state("lost")
         self.btn_disconnect.setEnabled(False)
 
         self._stop_connection_monitor()
@@ -1568,15 +1658,9 @@ class SSHFileManager(QMainWindow):
             self.connected_user = c["user"]
             self._connection_loss_handled = False
 
-            self.active_info_label.setText(
-                f"🟢 Connected to: {c['user']}@{c['host']}:{c['port']}"
-            )
-            self.active_info_label.setStyleSheet("color: #4ade80;")
-            self.connection_state_label.setText("● ONLINE")
-            self.connection_state_label.setStyleSheet(
-                "color: #4ade80; font-weight: 700;"
-            )
-            self.connection_loader.hide()
+            self.active_info_label.setText(f"{c['user']}@{c['host']}:{c['port']}")
+            self._set_link_state("online")
+            self._set_files_connected(True)
             self.btn_disconnect.setEnabled(True)
 
             try:
@@ -1666,12 +1750,13 @@ class SSHFileManager(QMainWindow):
 
         self.connected_user = None
         self.remote_tree.clear()
-        self.path_label.setText("📂 /")
+        self.path_label.setText("/")
         self.path_label.setToolTip("/")
         self.log(_T("[СИСТЕМА] Відключено від сервера."))
 
         self.active_conn_panel.hide()
         self.conn_panel.show()
+        self._set_files_connected(False)
         self._tab_title = _T("Нове підключення")
         self._sudo_pw_cache = None
         self.service_panel.on_disconnected()
@@ -1797,14 +1882,14 @@ class SSHFileManager(QMainWindow):
                 path, cached[1]
             )  # миттєво показуємо кеш, свіжі дані прийдуть у фоні
         else:
-            self.path_label.setText(f"📂 ⏳ {path}")
+            self.path_label.setText(path)
         self._fs.list(self._list_gen, path)
 
     def _on_listed(self, gen, path, entries, err):
         if gen != self._list_gen:
             return  # застаріла відповідь (користувач уже пішов далі)
         if entries is None:
-            self.path_label.setText(f"📂 {self.current_remote_dir}")
+            self.path_label.setText(self.current_remote_dir)
             self.path_label.setToolTip(self.current_remote_dir)
             self.log(_TF("[ПОМИЛКА читання папки] {0}: {1}", path, err))
             if "ermission" in (err or ""):
@@ -1845,32 +1930,37 @@ class SSHFileManager(QMainWindow):
         tree.setSortingEnabled(False)
         tree.clear()
         self.current_remote_dir = path
-        self.path_label.setText(f"📂 {path}")
+        self.path_label.setText(path)
         self.path_label.setToolTip(path)
         if hasattr(self, "path_edit") and not self.path_edit.hasFocus():
             self.path_edit.setText(path)
 
         items = []
+        icon_dir, icon_file, icon_link = (
+            FIF.FOLDER.icon(),
+            FIF.DOCUMENT.icon(),
+            FIF.LINK.icon(),
+        )
         if path != "/":
-            up = QTreeWidgetItem([_T("📁 .. (нагору ⬆)"), "", "", ""])
+            up = _FileItem([_T(".. (на рівень вище)"), "", "", ""])
+            up.setIcon(0, FIF.UP.icon())
             up.setData(0, Qt.ItemDataRole.UserRole, "DIR")
             up.setData(1, Qt.ItemDataRole.UserRole, "..")
             items.append(up)
 
         for e in entries:
             is_dir = e["is_dir"]
-            icon = (
-                ("🔗📁 " if e["is_link"] else "📁 ")
-                if is_dir
-                else ("🔗 " if e["is_link"] else "📄 ")
-            )
             size_str = "<DIR>" if is_dir else self._fmt_size(e["size"])
             mtime = (
                 datetime.fromtimestamp(e["mtime"]).strftime("%Y-%m-%d %H:%M:%S")
                 if e["mtime"]
                 else ""
             )
-            item = QTreeWidgetItem([f"{icon}{e['name']}", size_str, e["perm"], mtime])
+            item = _FileItem([e["name"], size_str, e["perm"], mtime])
+            if is_dir:
+                item.setIcon(0, icon_dir)
+            else:
+                item.setIcon(0, icon_link if e["is_link"] else icon_file)
             item.setTextAlignment(
                 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
@@ -1878,6 +1968,7 @@ class SSHFileManager(QMainWindow):
             item.setTextAlignment(3, Qt.AlignmentFlag.AlignCenter)
             item.setData(0, Qt.ItemDataRole.UserRole, "DIR" if is_dir else "FILE")
             item.setData(1, Qt.ItemDataRole.UserRole, e["name"])
+            item.setData(2, Qt.ItemDataRole.UserRole, -1 if is_dir else e["size"])
             if e["is_link"] and e["target"]:
                 item.setToolTip(0, _TF("Символічне посилання → {0}", e["target"]))
             items.append(item)
@@ -2026,7 +2117,7 @@ class SSHFileManager(QMainWindow):
                 self,
                 _T("Метрики"),
                 _T(
-                    "Збережіть підключення як профіль («💾 Зберегти як профіль…»), "
+                    "Збережіть підключення як профіль («Зберегти як профіль…»), "
                     "щоб збирати й дивитись метрики пристрою."
                 ),
             )
@@ -2040,7 +2131,7 @@ class SSHFileManager(QMainWindow):
                 self,
                 "Serial",
                 _T(
-                    "Збережіть підключення як профіль («💾 Зберегти як профіль…») — "
+                    "Збережіть підключення як профіль («Зберегти як профіль…») — "
                     "Serial-монітор підключається до плати за профілем."
                 ),
             )
@@ -2060,21 +2151,21 @@ class SSHFileManager(QMainWindow):
         key = self._bookmark_key()
         marks = list((settings.get("bookmarks") or {}).get(key, []))
         cur = self.current_remote_dir
-        a_add = QAction(_TF("➕ Додати поточну папку ({0})", cur), menu)
+        a_add = menu_action(_TF("➕ Додати поточну папку ({0})", cur), menu)
         a_add.setEnabled(cur not in marks)
         a_add.triggered.connect(lambda: self._add_bookmark(cur))
         menu.addAction(a_add)
         if marks:
             menu.addSeparator()
         for p in marks:
-            a = QAction("📁 " + p, menu)
+            a = menu_action("📁 " + p, menu)
             a.triggered.connect(
                 lambda _=False, path=p: self.load_remote_files(path, sync_terminal=True)
             )
             menu.addAction(a)
         if marks:
             menu.addSeparator()
-            rm = menu.addMenu(_T("🗑 Видалити закладку"))
+            rm = menu.addMenu(FIF.DELETE.icon(), plain(_T("🗑 Видалити закладку")))
             for p in marks:
                 ra = QAction(p, rm)
                 ra.triggered.connect(
@@ -2117,8 +2208,8 @@ class SSHFileManager(QMainWindow):
         item = self.remote_tree.itemAt(position)
         menu = QMenu(self)
 
-        action_new_file = QAction(_T("📄 Новий файл"), self)
-        action_new_dir = QAction(_T("📁 Нова папка"), self)
+        action_new_file = menu_action(_T("📄 Новий файл"), self)
+        action_new_dir = menu_action(_T("📁 Нова папка"), self)
         action_new_file.triggered.connect(self.ctx_create_file)
         action_new_dir.triggered.connect(self.ctx_create_dir)
 
@@ -2133,7 +2224,7 @@ class SSHFileManager(QMainWindow):
                 menu.addSeparator()
 
                 if file_type == "DIR":
-                    action_dl_dir = QAction(_T("⬇️ Скачати папку"), self)
+                    action_dl_dir = menu_action(_T("⬇️ Скачати папку"), self)
                     action_dl_dir.triggered.connect(
                         lambda: self.download_folder(raw_name)
                     )
@@ -2141,10 +2232,10 @@ class SSHFileManager(QMainWindow):
                     menu.addSeparator()
 
                 if file_type == "FILE":
-                    action_dl_file = QAction(_T("⬇️ Скачати файл"), self)
+                    action_dl_file = menu_action(_T("⬇️ Скачати файл"), self)
                     action_dl_file.triggered.connect(self.download_file)
                     menu.addAction(action_dl_file)
-                    action_edit = QAction(
+                    action_edit = menu_action(
                         _T(
                             "📝 Редагувати (nano-редактор, запис через sudo при потребі)"
                         ),
@@ -2154,7 +2245,7 @@ class SSHFileManager(QMainWindow):
                         lambda: self.open_file_sudo_nano(raw_name)
                     )
                     menu.addAction(action_edit)
-                    action_sudo_nano = QAction(
+                    action_sudo_nano = menu_action(
                         _T("⌨️ Відкрити в терміналі: sudo nano"), self
                     )
                     action_sudo_nano.triggered.connect(
@@ -2168,9 +2259,9 @@ class SSHFileManager(QMainWindow):
                     menu.addAction(action_sudo_nano)
                     menu.addSeparator()
 
-                action_rename = QAction(_T("✏️ Перейменувати"), self)
-                action_copy_path = QAction(_T("📋 Скопіювати шлях"), self)
-                action_delete = QAction(_T("🗑️ Видалити"), self)
+                action_rename = menu_action(_T("✏️ Перейменувати"), self)
+                action_copy_path = menu_action(_T("📋 Скопіювати шлях"), self)
+                action_delete = menu_action(_T("🗑️ Видалити"), self)
 
                 action_rename.triggered.connect(lambda: self.ctx_rename(raw_name))
                 action_copy_path.triggered.connect(lambda: self.ctx_copy_path(raw_name))
@@ -2178,7 +2269,7 @@ class SSHFileManager(QMainWindow):
 
                 menu.addAction(action_rename)
                 menu.addAction(action_copy_path)
-                action_chmod = QAction(_T("🔐 Права доступу…"), self)
+                action_chmod = menu_action(_T("🔐 Права доступу…"), self)
                 action_chmod.triggered.connect(
                     lambda: self.ctx_chmod(
                         raw_name, file_type == "DIR", item.text(2) or "0644"
@@ -2342,6 +2433,10 @@ class SSHFileManager(QMainWindow):
 
     def execute_macro_command(self, cmd):
         self.terminal_send_line(cmd)
+
+    def _daemon_reload(self):
+        """Пункт меню «Система»: перечитати unit-файли systemd у терміналі пристрою (як стара кнопка)."""
+        self.execute_macro_command("sudo systemctl daemon-reload")
 
     def open_interactive_terminal(self, command):
         """nano / sudo nano / vim / htop ... тепер працюють просто в головному терміналі."""
@@ -2641,6 +2736,8 @@ class SSHFileManager(QMainWindow):
     # ---------------- Перенесення файлів/папок (drag & drop) ----------------
     def apply_settings(self):
         """Застосовує тему/кольори/шрифт консолі з налаштувань до цієї вкладки."""
+        if theme_changed(self):
+            self._apply_icons()
         try:
             ansi_mod.set_theme_colors(
                 settings.get("console_fg"), settings.get("console_bg")
@@ -2658,7 +2755,7 @@ class SSHFileManager(QMainWindow):
 
     def _on_hold_hint(self, text):
         if text:
-            self.hold_hint.setText(text)
+            self.hold_hint.set(plain(text), "success")
             self.hold_hint.show()
         else:
             self.hold_hint.hide()
@@ -2891,24 +2988,30 @@ class SSHFileManager(QMainWindow):
         if not text or self._gone():
             return
 
-        color = "#7d8590"
         low = text.lower()
+        kind = "dim"
         if (
             text.startswith(_T("[ПОМИЛКА"))
             or "connection lost" in low
             or _T("[безпека]") in low
         ):
-            color = "#f87171"
+            kind = "err"
         elif (
             text.startswith(_T("[УСПІХ"))
             or _T("відновлено") in low
             or _T("підключено") in low
         ):
-            color = "#4ade80"
+            kind = "ok"
         elif text.startswith(_T("[СИСТЕМА")):
-            color = "#38bdf8"
+            kind = "info"
         elif text.startswith("[RECONNECT"):
-            color = "#facc15"
+            kind = "warn"
+        # журнал має тло консолі (налаштовується окремо від теми) — палітру беремо під його яскравість
+        light_console = (
+            QColor(settings.get("console_bg") or "#000000").lightness() > 128
+        )
+        palette = KIND_COLORS_LIGHT if light_console else KIND_COLORS_DARK
+        color = palette[kind]
 
         if self.ansi_console:
             self.ansi_console.write_system_line(text, color=color)
@@ -2917,13 +3020,25 @@ class SSHFileManager(QMainWindow):
 
         # Помилки не губимо: якщо відкрито вкладку "Термінал" — позначаємо "Журнал".
         try:
-            if (
-                color == "#f87171"
-                and self.term_tabs.currentWidget() is not self.console
-            ):
-                self.term_tabs.setTabText(1, _T("📋 Журнал ❗"))
+            if kind == "err" and self.term_tabs.currentWidget() is not self.console:
+                self.term_tabs.setTabText(1, _T("Журнал") + " •")
         except Exception:
             pass
+
+
+def _dot_icon(col):
+    """Кругла кольорова позначка стану вкладки підключення (замість емодзі-кружечків)."""
+    size, dpr = 12, 2
+    pm = QPixmap(QSize(size * dpr, size * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(col))
+    p.drawEllipse(QRectF(2, 2, size - 4, size - 4))
+    p.end()
+    return QIcon(pm)
 
 
 class SshWorkspace(QMainWindow):
@@ -2969,13 +3084,13 @@ class SshWorkspace(QMainWindow):
         )
         self.setCentralWidget(self.split)
 
-        corner = QPushButton(_T("➕ Нове підключення"))
+        corner = TransparentPushButton(FIF.ADD, _T("Нове підключення"))
+        corner.setToolTip(_T("Нова вкладка підключення (Ctrl+T)"))
         corner.clicked.connect(lambda: self.new_connection_tab())
         self.tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
 
         # Кнопка у лівому куті: сховати / показати бічну панель профілів
-        self.btn_sidebar = QPushButton()
-        self.btn_sidebar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_sidebar = TransparentToolButton(FIF.PAGE_LEFT)
         self.btn_sidebar.clicked.connect(lambda: self.toggle_sidebar())
         self.tabs.setCornerWidget(self.btn_sidebar, Qt.Corner.TopLeftCorner)
 
@@ -2996,7 +3111,7 @@ class SshWorkspace(QMainWindow):
         self.dashboard.notify.connect(partial(self.notifier.show_message, source="ssh"))
         self.dashboard.notify.connect(self._badge_dashboard)
         self.dashboard.status_changed.connect(self.sidebar.set_status)
-        self.tabs.addTab(self.dashboard, _T("📊 Стан груп"))
+        self.tabs.addTab(self.dashboard, _T("Стан груп"))
 
         self.metrics = MetricsPanel(self.store, SESSIONS_FILE)
         self.dashboard.sample_added.connect(self.metrics.on_sample)
@@ -3005,7 +3120,7 @@ class SshWorkspace(QMainWindow):
         self.metrics.enable_monitoring.connect(
             lambda: self.dashboard.chk_monitor.setChecked(True)
         )
-        self.tabs.addTab(self.metrics, _T("📈 Метрики"))
+        self.tabs.addTab(self.metrics, _T("Метрики"))
         from .report_scheduler import ReportScheduler
 
         self.report_scheduler = ReportScheduler(self.store, SESSIONS_FILE, self)
@@ -3085,7 +3200,7 @@ class SshWorkspace(QMainWindow):
 
     def _update_sidebar_button(self):
         vis = not self.sidebar.isHidden()
-        self.btn_sidebar.setText("🗂 ◀" if vis else "🗂 ▶")
+        self.btn_sidebar.setIcon(FIF.PAGE_LEFT if vis else FIF.PAGE_RIGHT)
         self.btn_sidebar.setToolTip(
             (_T("Сховати") if vis else _T("Показати")) + _T(" панель профілів (Ctrl+B)")
         )
@@ -3313,11 +3428,11 @@ class SshWorkspace(QMainWindow):
 
     def _badge_dashboard(self, *_):
         if self.tabs.currentIndex() != 0:
-            self.tabs.setTabText(0, _T("📊 Стан груп ●"))
+            self.tabs.setTabText(0, _T("Стан груп") + " •")
 
     def _on_top_tab(self, idx):
         if idx == 0:
-            self.tabs.setTabText(0, _T("📊 Стан груп"))
+            self.tabs.setTabText(0, _T("Стан груп"))
         elif idx == 1:
             self.metrics.reload_devices()
         if idx in (0, 1):
@@ -3346,33 +3461,17 @@ class SshWorkspace(QMainWindow):
                 pass
 
     def _style_tabs(self):
-        acc = settings.get("accent")
-        self.tabs.setStyleSheet(
-            "QTabWidget::pane { border: none; border-top: 1px solid rgba(128,128,128,0.35); }"
-            "QTabBar::tab { padding: 9px 18px; min-width: 110px; margin-right: 2px; border: none;"
-            " border-bottom: 2px solid transparent; background: transparent; }"
-            "QTabBar::tab:hover { background: rgba(128,128,128,0.16); }"
-            f"QTabBar::tab:selected {{ border-bottom: 2px solid {acc}; font-weight: 600; }}"
-        )
-        sb = self.tabs.cornerWidget(Qt.Corner.TopLeftCorner)
-        if sb:
-            sb.setStyleSheet(
-                "QPushButton { background: transparent; border: none; border-radius: 6px;"
-                " padding: 6px 12px; margin: 4px 6px; font-weight: 600; }"
-                "QPushButton:hover { background: rgba(128,128,128,0.22); }"
-            )
-        corner = self.tabs.cornerWidget(Qt.Corner.TopRightCorner)
-        if corner:
-            corner.setStyleSheet(
-                f"QPushButton {{ background: {acc}; color: #ffffff; border: none; border-radius: 6px;"
-                " padding: 6px 14px; font-weight: 600; margin: 4px 8px; }"
-                "QPushButton:hover { opacity: 0.9; }"
-            )
+        """Вкладки стилізує глобальна тема; тут — лише іконки в кольорі поточної теми та відступи кутових кнопок."""
+        self.tabs.setTabIcon(0, FIF.TILES.icon())
+        self.tabs.setTabIcon(1, FIF.PIE_SINGLE.icon())
+        for p in self._pages():
+            self._on_title(p, p._tab_title, getattr(p, "_tab_state", "idle"))
 
     def _apply_all(self):
         try:
             apply_theme(QApplication.instance())
-            self._style_tabs()
+            if theme_changed(self):
+                self._style_tabs()
             for p in self._pages():
                 p.apply_settings()
         except Exception:
@@ -3389,6 +3488,21 @@ class SshWorkspace(QMainWindow):
         page = SSHFileManager()
         page.setWindowFlags(Qt.WindowType.Widget)
         idx = self.tabs.addTab(page, _T("Нове підключення"))
+        self._on_title(page, page._tab_title, "idle")
+        # власна кнопка закриття у стилі теми (стандартна Qt — червоний квадрат, що вибивається з дизайну)
+        close = TransparentToolButton(FIF.CLOSE)
+        close.setFixedSize(22, 22)
+        close.setIconSize(QSize(10, 10))
+        close.setToolTip(_T("Закрити вкладку (Ctrl+W)"))
+        close.clicked.connect(
+            lambda _=False, p=page: self.close_tab(self.tabs.indexOf(p))
+        )
+        # setTabButton не забирає Python-обгортку у власність: без посилання її збирає GC,
+        # і кнопка втрачає Fluent-малювання (лишається порожній квадрат)
+        page._close_button = close
+        self.tabs.tabBar().setTabButton(
+            idx, self.tabs.tabBar().ButtonPosition.RightSide, close
+        )
         page.apply_settings()
         page.profile_used.connect(self._on_profile_used)
         page.show_metrics_requested.connect(self.show_metrics_for)
@@ -3405,8 +3519,10 @@ class SshWorkspace(QMainWindow):
         i = self.tabs.indexOf(page)
         if i < 0:
             return
-        icon = {"online": "🟢", "lost": "🟡", "idle": "⚪"}.get(state, "⚪")
-        self.tabs.setTabText(i, f"{icon} {text}")
+        page._tab_state = state
+        token = {"online": "success", "lost": "warning"}.get(state, "text_disabled")
+        self.tabs.setTabIcon(i, _dot_icon(color(token)))
+        self.tabs.setTabText(i, text)
         self.tabs.setTabToolTip(i, text)
 
     def _on_sessions_changed(self, source, skip_sidebar=False):

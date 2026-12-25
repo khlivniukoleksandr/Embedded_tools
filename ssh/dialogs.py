@@ -6,10 +6,21 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 from qfluentwidgets import (
-    SubtitleLabel, ProgressBar, PushButton, PrimaryPushButton,
+    SubtitleLabel, BodyLabel, ProgressBar, PushButton, PrimaryPushButton,
     LineEdit, PasswordLineEdit, TextEdit
 )
-from core.styles import TERMINAL_STYLE
+from qfluentwidgets import FluentIcon as FIF
+from PyQt6.QtGui import QColor
+from core.styles import terminal_style
+from core.ui import KIND_COLORS_DARK, KIND_COLORS_LIGHT, set_secondary
+from .menu_icons import plain
+
+
+def tone_label(label, kind):
+    """Колір Fluent-мітки за станом (info | ok | err | warn) окремо для світлої й темної теми."""
+    label.setTextColor(QColor(KIND_COLORS_LIGHT[kind]), QColor(KIND_COLORS_DARK[kind]))
+    return label
+
 
 class SudoPasswordDialog(QDialog):
     """Нормальний інтерактивний запит sudo-пароля."""
@@ -23,15 +34,14 @@ class SudoPasswordDialog(QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(10)
 
-        title = SubtitleLabel(_T("🔐 Потрібен пароль sudo"))
-        title.setStyleSheet("color: #facc15;")
+        title = SubtitleLabel(plain(_T("🔐 Потрібен пароль sudo")))
         layout.addWidget(title)
 
         text = prompt.strip() or "[sudo] password:"
         if user and user not in text:
             text = _TF('{0}\nКористувач: {1}', text, user)
 
-        label = SubtitleLabel(text)
+        label = set_secondary(BodyLabel(text))
         label.setWordWrap(True)
         layout.addWidget(label)
 
@@ -70,7 +80,6 @@ class ConnectionStatusDialog(QDialog):
         layout.setSpacing(15)
 
         self.status_label = SubtitleLabel(_TF('Підключення до {0}...', self.target))
-        self.status_label.setStyleSheet("color: #38bdf8;")
         self.status_label.setWordWrap(True)
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.status_label)
@@ -87,13 +96,13 @@ class ConnectionStatusDialog(QDialog):
     def set_success(self):
         self.progress_bar.hide()
         self.status_label.setText(_TF('Успішно підключено!'))
-        self.status_label.setStyleSheet("color: #4ade80;")
+        tone_label(self.status_label, "ok")
         self.btn_close.setText(_T("ОК"))
 
     def set_error(self, err_msg):
         self.progress_bar.hide()
-        self.status_label.setText(_TF('❌ Невдале підключення!\n\n{0}', err_msg))
-        self.status_label.setStyleSheet("color: #f87171;")
+        self.status_label.setText(plain(_TF('❌ Невдале підключення!\n\n{0}', err_msg)))
+        tone_label(self.status_label, "err")
         self.btn_close.setText(_T("Закрити"))
 
 
@@ -110,7 +119,6 @@ class ScriptExecutionDialog(QDialog):
         layout.setSpacing(12)
 
         self.status_label = SubtitleLabel(_TF('Виконується: {0}...', script_name))
-        self.status_label.setStyleSheet("color: #38bdf8;")
         layout.addWidget(self.status_label)
 
         self.progress_bar = ProgressBar()
@@ -120,7 +128,7 @@ class ScriptExecutionDialog(QDialog):
 
         self.log_edit = TextEdit()
         self.log_edit.setReadOnly(True)
-        self.log_edit.setStyleSheet(TERMINAL_STYLE)
+        self.log_edit.setStyleSheet(terminal_style())
         layout.addWidget(self.log_edit)
 
         self.btn_close = PushButton(_T("Виконується..."))
@@ -134,12 +142,12 @@ class ScriptExecutionDialog(QDialog):
     def set_finished(self, exit_code):
         self.progress_bar.hide()
         if exit_code == 0:
-            self.status_label.setText(_T("✅ Скрипт успішно виконано!"))
-            self.status_label.setStyleSheet("color: #4ade80;")
+            self.status_label.setText(plain(_T("✅ Скрипт успішно виконано!")))
+            tone_label(self.status_label, "ok")
             self.btn_close.setText(_T("ОК"))
         else:
-            self.status_label.setText(_TF('❌ Завершено з помилкою (Код: {0})', exit_code))
-            self.status_label.setStyleSheet("color: #f87171;")
+            self.status_label.setText(plain(_TF('❌ Завершено з помилкою (Код: {0})', exit_code)))
+            tone_label(self.status_label, "err")
             self.btn_close.setText(_T("Закрити"))
         self.btn_close.setEnabled(True)
 
@@ -230,17 +238,16 @@ class RemoteFileEditorDialog(QDialog):
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(12)
 
-        self.path_info = SubtitleLabel(_TF('📄 Файл: {0}', self.remote_path))
-        self.path_info.setStyleSheet("color: #38bdf8;")
+        self.path_info = SubtitleLabel(plain(_TF('📄 Файл: {0}', self.remote_path)))
         layout.addWidget(self.path_info)
 
         self.text_edit = TextEdit()
         self.text_edit.setFont(QFont("Consolas", 11))
-        self.text_edit.setStyleSheet(TERMINAL_STYLE)
+        self.text_edit.setStyleSheet(terminal_style())
         layout.addWidget(self.text_edit)
 
         btn_layout = QHBoxLayout()
-        self.btn_save = PrimaryPushButton(_T("💾 Зберегти зміни"))
+        self.btn_save = PrimaryPushButton(FIF.SAVE, plain(_T("💾 Зберегти зміни")))
         self.btn_save.clicked.connect(self.save_file)
 
         self.btn_cancel = PushButton(_T("Скасувати"))

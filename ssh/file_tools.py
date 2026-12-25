@@ -8,6 +8,9 @@ from PyQt6.QtWidgets import (
 )
 from qfluentwidgets import BodyLabel, LineEdit, PrimaryPushButton, PushButton, SubtitleLabel
 
+from core.ui import set_secondary
+from .menu_icons import icon_button, plain
+
 from .service_manager import CmdThread
 
 
@@ -103,20 +106,19 @@ class FileSearchDialog(QDialog):
         row.addWidget(self.q, 1)
         self.chk_text = QCheckBox(_T("шукати текст у файлах"))
         row.addWidget(self.chk_text)
-        self.btn = PrimaryPushButton(_T("🔎 Шукати"))
+        self.btn = icon_button(_T("🔎 Шукати"), PrimaryPushButton)
         self.btn.clicked.connect(self.search)
         row.addWidget(self.btn)
         lay.addLayout(row)
-        self.status = BodyLabel("")
-        self.status.setStyleSheet("color:#7d8590;")
+        self.status = set_secondary(BodyLabel(""))
         lay.addWidget(self.status)
         self.list = QListWidget()
         self.list.itemDoubleClicked.connect(self._reveal)
         lay.addWidget(self.list, 1)
         row2 = QHBoxLayout()
-        b_show = PushButton(_T("📂 Показати в списку"))
+        b_show = icon_button(_T("📂 Показати в списку"))
         b_show.clicked.connect(lambda: self._reveal(self.list.currentItem()))
-        b_open = PushButton(_T("📝 Відкрити в редакторі"))
+        b_open = icon_button(_T("📝 Відкрити в редакторі"))
         b_open.clicked.connect(self._open)
         b_close = PushButton(_T("Закрити"))
         b_close.clicked.connect(self.accept)
@@ -137,7 +139,7 @@ class FileSearchDialog(QDialog):
         else:
             cmd = f"find {base} -iname {shlex.quote('*' + text + '*')} -not -path '*/.git/*' 2>/dev/null | head -300"
         self.list.clear()
-        self.status.setText(_T("⏳ Пошук…"))
+        self.status.setText(plain(_T("⏳ Пошук…")))
         self.btn.setEnabled(False)
         t = CmdThread(self.page.ssh_client, cmd, tag="search", timeout=120)
         t.done.connect(self._done)

@@ -25,9 +25,9 @@ ACCENT_PRESETS = ["#0078d4", "#38bdf8", "#22c55e", "#f59e0b", "#ef4444", "#a855f
 DEFAULTS = {
     "theme": "system",               # system (як в ОС) | dark | light
     "accent": "#0078d4",
-    "console_preset": "Ubuntu",
-    "console_bg": "#300a24",
-    "console_fg": "#eeeeec",
+    "console_preset": "Темний (GitHub)",  # нейтральний фон, що пасує до обох тем
+    "console_bg": "#0d1117",
+    "console_fg": "#c9d1d9",
     "console_font": "Ubuntu Mono",
     "console_font_size": 16,
     "config_version": 2,

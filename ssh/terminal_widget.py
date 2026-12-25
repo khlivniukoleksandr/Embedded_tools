@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import QDialog, QVBoxLayout, QWidget, QLabel, QHBoxLayout, 
 from PyQt6.QtGui import QAction
 
 from core.app_settings import settings
+from core.theme import is_dark, mix, tok
 from . import ansi_console as _ac
 
 UBUNTU_BG = "#300a24"   # залишено для сумісності; реальні кольори беруться з налаштувань
@@ -390,6 +391,7 @@ class TerminalView(QWidget):
         default = scr.default_char
         sel = self._sel_range()
         accent = settings.get("accent")
+        on_accent = tok()["on_accent"]
         cur = scr.cursor
         show_cursor = (self._offset == 0 and not cur.hidden)
         has_focus = self.hasFocus()
@@ -410,7 +412,7 @@ class TerminalView(QWidget):
                 if c.reverse:
                     fg, bg = (bg or bg_default), (fg or fg_default)
                 if sel and (absrow, x) >= sel[0] and (absrow, x) <= sel[1]:
-                    fg, bg = "#ffffff", accent
+                    fg, bg = on_accent, accent
                 elif show_cursor and has_focus and x == cur.x and vy == cur.y:
                     fg, bg = bg_default, fg_default
                 key = (fg, bg, bool(c.bold), bool(c.underscore))
@@ -690,7 +692,6 @@ class InteractiveTerminalDialog(QDialog):
         lay.addWidget(self.view, 1)
 
         self.status = QLabel("")
-        self.status.setStyleSheet("background:#4e9a06;color:#fff;padding:4px 10px;font-weight:600;")
         self.status.hide()
         lay.addWidget(self.status)
 
@@ -743,8 +744,12 @@ class InteractiveTerminalDialog(QDialog):
 
     def _show_status(self, text, error=False):
         self.status.setText(text)
-        self.status.setStyleSheet(
-            f"background:{'#cc0000' if error else '#4e9a06'};color:#fff;padding:4px 10px;font-weight:600;")
+        # смуга стану під терміналом (тло вікна — колір консолі, не теми): суцільний семантичний колір,
+        # у темній темі притемнений, щоб білий текст мав достатній контраст
+        t = tok()
+        kind = "danger" if error else "success"
+        bg = mix(t[kind], "#000000", 0.45) if is_dark() else t[kind]
+        self.status.setStyleSheet(f"background:{bg};color:#ffffff;padding:4px 10px;font-weight:600;")
         self.status.show()
 
     def _on_closed(self, code):

@@ -11,9 +11,14 @@ from PyQt6.QtCore import Qt, QTimer, QMimeData, pyqtSignal, QPoint
 from PyQt6.QtGui import QBrush, QColor, QDrag, QPixmap, QPainter, QFont
 from qfluentwidgets import TreeWidget
 
+from core.theme import color, mix, qcolor
+
 MIME = "application/x-sshfm-remote-items"
-HOLD_COLOR = QColor("#14532d")
-DROP_COLOR = QColor("#1e40af")
+
+
+def _tint(token):
+    """Помітне, але спокійне підсвічування рядка: колір стану, змішаний із тлом картки поточної теми."""
+    return QColor(mix(color(token), color("surface"), 0.7))
 
 
 class RemoteTreeWidget(TreeWidget):
@@ -94,7 +99,7 @@ class RemoteTreeWidget(TreeWidget):
             self.clearSelection()
             self._press_item.setSelected(True)
         self._armed = True
-        self._paint(self._press_item, HOLD_COLOR)
+        self._paint(self._press_item, _tint("success"))
         self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
         self.hold_state.emit(_T("✋ Готово! Тепер перетягніть на папку (або на «..» щоб підняти вище)."))
 
@@ -131,11 +136,11 @@ class RemoteTreeWidget(TreeWidget):
         mime.setData(MIME, json.dumps(names).encode("utf-8"))
         label = names[0] if len(names) == 1 else _TF('{0} елементів', len(names))
         pm = QPixmap(260, 28)
-        pm.fill(QColor("#14532d"))
+        pm.fill(qcolor("accent"))
         p = QPainter(pm)
-        p.setPen(QColor("#ffffff"))
+        p.setPen(qcolor("on_accent"))
         p.setFont(QFont("Segoe UI", 10))
-        p.drawText(8, 19, f"📦 {label}")
+        p.drawText(8, 19, label)
         p.end()
         drag = QDrag(self)
         drag.setMimeData(mime)
@@ -183,7 +188,7 @@ class RemoteTreeWidget(TreeWidget):
             if target is not self._drop_item:
                 self._clear_drop()
                 self._drop_item = target
-                self._paint(target, DROP_COLOR)
+                self._paint(target, _tint("accent"))
             e.acceptProposedAction()
         else:
             self._clear_drop()

@@ -5,27 +5,33 @@ import time
 
 from PyQt6 import sip
 from PyQt6.QtCore import Qt, QPoint, pyqtSignal, QTimer
-from PyQt6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPainter, QPixmap
+from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTreeWidget, QTreeWidgetItem, QMenu, QMessageBox, QInputDialog,
     QAbstractItemView, QHeaderView
 )
-from qfluentwidgets import LineEdit, PushButton, BodyLabel
+from qfluentwidgets import CaptionLabel, LineEdit, PushButton, StrongBodyLabel, TransparentToolButton
 from qfluentwidgets import FluentIcon as FIF
 
 from . import profiles_io
 from core.app_settings import settings
+from core.theme import FONT_PX, SPACE, qcolor
+from core.theme import color as theme_color
+from core.ui import set_font_px, set_secondary, theme_changed
+from .menu_icons import menu_action
 from .profile_editor import ProfileEditorDialog, BulkEditDialog
 
 NO_GROUP = _T("Без групи")
-STATE_COLOR = {"online": "#22c55e", "offline": "#ef4444", "auth": "#f59e0b", "unknown": "#6b7280"}
+# стан доступності → токен теми (колір крапки)
+STATE_TOKEN = {"online": "success", "offline": "danger", "auth": "warning", "unknown": "text_disabled"}
 STATE_TEXT = {"online": _T("онлайн"), "offline": _T("недоступний"), "auth": _T("проблема входу"), "unknown": _T("статус невідомий")}
 ROLE = Qt.ItemDataRole.UserRole
 _icon_cache = {}
 
 
 def make_icon(state, color):
-    key = (state, color)
+    dot = theme_color(STATE_TOKEN.get(state, STATE_TOKEN["unknown"]))
+    key = (state, color, dot)
     if key in _icon_cache:
         return _icon_cache[key]
     pm = QPixmap(22, 14)
@@ -36,8 +42,8 @@ def make_icon(state, color):
         p.setBrush(QColor(color))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(0, 1, 4, 12, 2, 2)
-    p.setBrush(QColor(STATE_COLOR.get(state, STATE_COLOR["unknown"])))
-    p.setPen(QColor(0, 0, 0, 90))
+    p.setBrush(QColor(dot))
+    p.setPen(Qt.PenStyle.NoPen)
     p.drawEllipse(9, 2, 10, 10)
     p.end()
     ic = QIcon(pm)
@@ -64,7 +70,16 @@ class ProfileTree(QTreeWidget):
         h = self.header()
         h.setStretchLastSection(False)
         h.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        h.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+
+    def fit_columns(self):
+        """Колонка адреси не ширша за ~40% панелі — інакше на вузькій панелі назви профілів зникають."""
+        width = min(self.sizeHintForColumn(1), int(self.viewport().width() * 0.42))
+        self.setColumnWidth(1, max(0, width))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit_columns()
 
     @staticmethod
     def kind(item):
@@ -129,28 +144,28 @@ class ProfileSidebar(QWidget):
         self._building = False
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(6)
+        lay.setContentsMargins(SPACE["sm"], SPACE["sm"], SPACE["xs"], SPACE["sm"])
+        lay.setSpacing(SPACE["sm"])
 
         head = QHBoxLayout()
-        head.setSpacing(4)
-        title = BodyLabel(_T("🗂 Профілі"))
-        title.setStyleSheet("font-weight:700;")
+        head.setContentsMargins(SPACE["xs"], 0, 0, 0)
+        head.setSpacing(SPACE["xxs"])
+        title = set_font_px(StrongBodyLabel(_T("Профілі")), FONT_PX["body_strong"], QFont.Weight.DemiBold)
         head.addWidget(title)
         head.addStretch()
-        self.btn_new = PushButton("➕")
+        self.btn_new = TransparentToolButton(FIF.ADD)
         self.btn_new.setToolTip(_T("Новий профіль"))
-        self.btn_group = PushButton("📁")
+        self.btn_group = TransparentToolButton(FIF.FOLDER_ADD)
         self.btn_group.setToolTip(_T("Нова група"))
-        self.btn_check = PushButton("📡")
+        self.btn_check = TransparentToolButton(FIF.SYNC)
         self.btn_check.setToolTip(_T("Перевірити доступність усіх пристроїв"))
-        self.btn_fold = PushButton("⇅")
+        self.btn_fold = TransparentToolButton(FIF.CHEVRON_DOWN_MED)
         self.btn_fold.setToolTip(_T("Згорнути / розгорнути всі групи"))
-        self.btn_hide = PushButton("◀")
+        self.btn_hide = TransparentToolButton(FIF.PAGE_LEFT)
         self.btn_hide.setToolTip(_T("Сховати панель профілів (Ctrl+B)"))
         self.btn_hide.clicked.connect(self.hide_requested.emit)
         for b in (self.btn_new, self.btn_group, self.btn_check, self.btn_fold, self.btn_hide):
-            b.setFixedWidth(36)
+            b.setFixedSize(30, 30)
             head.addWidget(b)
         lay.addLayout(head)
 
@@ -168,8 +183,7 @@ class ProfileSidebar(QWidget):
         lay.addWidget(self.btn_discover)
         self._discovery = None
 
-        self.footer = BodyLabel("")
-        self.footer.setStyleSheet("color:#7d8590; font-size:11px;")
+        self.footer = set_secondary(CaptionLabel(""))
         lay.addWidget(self.footer)
 
         self._debounce = QTimer(self)
@@ -190,6 +204,12 @@ class ProfileSidebar(QWidget):
         self.tree.keyPressEvent = self._tree_key
 
         self.reload()
+        theme_changed(self)
+        settings.changed.connect(self._on_settings_changed)
+
+    def _on_settings_changed(self):
+        if theme_changed(self):
+            self.rebuild()
 
     # -------------------------------------------------------------- data
     def reload(self):
@@ -227,7 +247,7 @@ class ProfileSidebar(QWidget):
         it.setData(0, ROLE, ("profile", name))
         it.setIcon(0, make_icon(self.status.get(name, "unknown"), p.get("color", "")))
         it.setFlags(it.flags() | Qt.ItemFlag.ItemIsDragEnabled)
-        it.setForeground(1, QBrush(QColor("#7d8590")))
+        it.setForeground(1, QBrush(qcolor("text_secondary")))
         st = self.status.get(name, "unknown")
         tip = [f"<b>{name}</b> — {STATE_TEXT[st]}", f"{p.get('username', '')}@{p.get('host', '')}:{p.get('port', 22)}"]
         if p.get("group"):
@@ -241,8 +261,10 @@ class ProfileSidebar(QWidget):
         it.setToolTip(0, "<br>".join(tip))
         return it
 
-    def _header(self, key, text, kind="group"):
+    def _header(self, key, text, kind="group", icon=None):
         it = QTreeWidgetItem([text, ""])
+        if icon is not None:
+            it.setIcon(0, icon.icon())
         it.setData(0, ROLE, (kind, key))
         f = QFont()
         f.setBold(True)
@@ -262,7 +284,7 @@ class ProfileSidebar(QWidget):
         if not searching:
             favs = sorted((n for n, p in items.items() if p.get("favorite")), key=str.lower)
             if favs:
-                h = self._header("fav", _T("⭐ Обрані"), "virtual")
+                h = self._header("fav", _T("Обрані"), "virtual", FIF.HEART)
                 self.tree.addTopLevelItem(h)
                 for n in favs:
                     h.addChild(self._make_item(n, items[n]))
@@ -270,7 +292,7 @@ class ProfileSidebar(QWidget):
             recent = sorted((n for n, p in items.items() if p.get("last_used")),
                             key=lambda n: -items[n]["last_used"])[:5]
             if recent:
-                h = self._header("recent", _T("🕘 Нещодавні"), "virtual")
+                h = self._header("recent", _T("Нещодавні"), "virtual", FIF.HISTORY)
                 self.tree.addTopLevelItem(h)
                 for n in recent:
                     ago = self._ago(items[n]["last_used"])
@@ -289,7 +311,7 @@ class ProfileSidebar(QWidget):
             on = sum(1 for n in names if self.status.get(n) == "online")
             known = sum(1 for n in names if self.status.get(n) in ("online", "offline", "auth"))
             label = f"{g}  ({on}/{len(names)})" if known else f"{g}  ({len(names)})"
-            h = self._header(g, "📁 " + label)
+            h = self._header(g, label, icon=FIF.FOLDER)
             self.tree.addTopLevelItem(h)
             for n in names:
                 h.addChild(self._make_item(n, items[n]))
@@ -303,6 +325,7 @@ class ProfileSidebar(QWidget):
         online = sum(1 for n in self.profiles if self.status.get(n) == "online")
         shown = _TF(' • показано {0}', len(items)) if searching else ""
         self.footer.setText(_TF('{0} профілів • онлайн {1}{2}', total, online, shown))
+        self.tree.fit_columns()
 
     @staticmethod
     def _ago(ts):
@@ -500,9 +523,7 @@ class ProfileSidebar(QWidget):
         kind = self.tree.kind(item) if item else None
 
         def act(text, fn):
-            a = QAction(text, self)
-            a.triggered.connect(lambda _=False: fn())
-            menu.addAction(a)
+            menu.addAction(menu_action(text, self, lambda _=False: fn()))
 
         if kind == "profile" and item.data(0, ROLE)[1] not in names:
             self.tree.clearSelection()

@@ -37,13 +37,13 @@ def decode(v):
 
 
 def short(v):
-    """Короткий статус для таблиці."""
+    """Короткий статус для таблиці: (текст, стан ok | warn | err | None)."""
     if v is None:
         return "—", None
     if v & 1:
-        return _T("⚡ Недостатня напруга"), "#f87171"
+        return _T("⚡ Недостатня напруга"), "err"
     if v & 0b1110:
-        return _T("🔥 Тротлінг"), "#fb923c"
+        return _T("🔥 Тротлінг"), "warn"
     if v & 0xF0000:
-        return _T("⚠ Були просідання"), "#facc15"
-    return _T("✔ ОК"), "#4ade80"
+        return _T("⚠ Були просідання"), "warn"
+    return _T("✔ ОК"), "ok"

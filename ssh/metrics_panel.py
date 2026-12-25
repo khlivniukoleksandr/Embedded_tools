@@ -5,15 +5,20 @@ from core.i18n import _T, _TF
 import json
 import time
 
-from PyQt6.QtCore import QDateTime, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QDateTime, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QScrollArea, QFrame, QFileDialog, QMessageBox, QListWidget,
     QListWidgetItem, QTabWidget, QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView, QDateTimeEdit, QLabel
 )
-from qfluentwidgets import ComboBox, PushButton, PrimaryPushButton, BodyLabel, SubtitleLabel, CardWidget, CaptionLabel
+from qfluentwidgets import (ComboBox, PushButton, PrimaryPushButton, BodyLabel, StrongBodyLabel, CardWidget,
+                            CaptionLabel, TransparentPushButton, TransparentToolButton)
+from qfluentwidgets import FluentIcon as FIF
 
 from core.app_settings import settings
+from core.theme import FONT_PX, RADIUS, SPACE, tok
+from core.ui import kind_color, set_font_px, set_secondary, theme_changed
+from .menu_icons import plain
 from core.bg import LatestJob
 from core.charts import LineChart, FlagTimeline, downsample, flag_runs
 from . import metrics_report as mr
@@ -22,7 +27,9 @@ from . import power_status
 RANGES = [(_T("1 година"), 3600), (_T("6 годин"), 6 * 3600), (_T("24 години"), 24 * 3600), (_T("3 доби"), 3 * 86400),
           (_T("7 днів"), 7 * 86400), (_T("30 днів"), 30 * 86400), (_T("Уся історія"), -1), (_T("Свій період…"), 0)]
 RETENTION = [7, 14, 30, 90, 180]
-LEVEL_COLOR = {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171"}
+# рівень показника → стан палітри логів/бейджів (колір залежить від теми)
+LEVEL_KIND = {"ok": "ok", "warn": "warn", "bad": "err"}
+EVENT_KIND = {"offline": "err", "online": "ok", "alert": "warn"}
 # для огляду не потрібні clock/volts — менше колонок, швидше читання
 STAT_COLS = ("ping", "temp", "load", "mem", "disk", "throttled", "failed")
 CHARTS = (("temp", "max"), ("mem", "mean"), ("load", "max"), ("ping", "max"), ("disk", "mean"))
@@ -56,31 +63,54 @@ class _NumItem(QTableWidgetItem):
         return super().__lt__(other)
 
 
+def level_color(lvl):
+    """Колір рівня ok / warn / bad у поточній темі (None — без підсвічування)."""
+    kind = LEVEL_KIND.get(lvl)
+    return kind_color(kind) if kind else None
+
+
+def dot(kind):
+    """Кольорова крапка стану для rich-text міток (замість емодзі-кружечків)."""
+    return f"<span style='color:{kind_color(kind)}'>●</span>"
+
+
 class KpiTile(QFrame):
     def __init__(self, title):
         super().__init__()
         self.setObjectName("kpi")
-        self.setStyleSheet("QFrame#kpi { border: 1px solid rgba(128,128,128,0.28); border-radius: 10px; }")
+        self._lvl = None
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
         lay.setSpacing(0)
-        t = CaptionLabel(title)
-        t.setStyleSheet("color: gray;")
-        lay.addWidget(t)
+        lay.addWidget(set_secondary(CaptionLabel(title)))
         self.value = QLabel("—")
         f = self.value.font()
         f.setPointSizeF(f.pointSizeF() * 1.6)
         f.setBold(True)
         self.value.setFont(f)
         lay.addWidget(self.value)
-        self.sub = CaptionLabel("")
-        self.sub.setStyleSheet("color: gray;")
+        self.sub = set_secondary(CaptionLabel(""))
         self.sub.setWordWrap(True)
         lay.addWidget(self.sub)
+        self._restyle()
+        settings.changed.connect(self._restyle)
+
+    def _restyle(self):
+        if not theme_changed(self):
+            return
+        t = tok()
+        self.setStyleSheet(f"QFrame#kpi {{ background: {t['surface']}; border: 1px solid {t['border']};"
+                           f" border-radius: {RADIUS['lg']}px; }}")
+        self._paint_value()
+
+    def _paint_value(self):
+        col = level_color(self._lvl)
+        self.value.setStyleSheet(f"color: {col};" if col else "")
 
     def set(self, value, sub="", lvl=None):
         self.value.setText(value)
-        self.value.setStyleSheet(f"color: {LEVEL_COLOR[lvl]};" if lvl in LEVEL_COLOR else "")
+        self._lvl = lvl
+        self._paint_value()
         self.sub.setText(sub)
 
 
@@ -98,15 +128,13 @@ class MetricsPanel(QWidget):
         self._dev_job = LatestJob(self, "metrics-dev")
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(8)
+        root.setContentsMargins(SPACE["lg"], SPACE["lg"], SPACE["lg"], SPACE["md"])
+        root.setSpacing(SPACE["md"])
 
         # ---------------- верхня панель ----------------
         top = QHBoxLayout()
-        top.setSpacing(8)
-        top.addWidget(SubtitleLabel(_T("📈 Метрики")))
-        top.addSpacing(8)
-        top.addWidget(BodyLabel(_T("Період:")))
+        top.setSpacing(SPACE["sm"])
+        top.addWidget(set_secondary(BodyLabel(_T("Період:"))))
         self.range_combo = ComboBox()
         self.range_combo.addItems([r[0] for r in RANGES])
         self.range_combo.setCurrentIndex(2)
@@ -121,21 +149,19 @@ class MetricsPanel(QWidget):
             w.setVisible(False)
         self.from_edit.dateTimeChanged.connect(lambda *_: self._debounce.start())
         self.to_edit.dateTimeChanged.connect(lambda *_: self._debounce.start())
-        btn = PushButton("🔄")
+        btn = TransparentToolButton(FIF.SYNC)
         btn.setToolTip(_T("Оновити"))
         btn.clicked.connect(self.refresh_all)
         top.addWidget(btn)
-        self.busy_lbl = CaptionLabel("")
-        self.busy_lbl.setStyleSheet("color:#7d8590;")
+        self.busy_lbl = set_secondary(CaptionLabel(""))
         top.addWidget(self.busy_lbl)
         for j in (self._ov_job, self._dev_job):
             j.busy_changed.connect(self._on_busy)
         top.addStretch()
-        self.btn_report = PrimaryPushButton(_T("📄 Звіт…"))
+        self.btn_report = PrimaryPushButton(FIF.DOCUMENT, plain(_T("📄 Звіт…")))
         self.btn_report.setToolTip(_T("PDF / Excel: зведений документ по кількох пристроях: статистика, оцінка, графіки, події"))
         self.btn_report.clicked.connect(self.open_report)
-        top.addWidget(self.btn_report)
-        top.addWidget(BodyLabel(_T("Зберігати:")))
+        top.addWidget(set_secondary(BodyLabel(_T("Зберігати:"))))
         self.retention = ComboBox()
         self.retention.addItems([_TF('{0} днів', d) for d in RETENTION])
         cur = int(settings.get("metrics_retention_days") or 30)
@@ -143,36 +169,38 @@ class MetricsPanel(QWidget):
         self.retention.setToolTip(_T("Скільки днів зберігати історію вимірювань (довше — більше даних для звітів)"))
         self.retention.currentIndexChanged.connect(self._on_retention)
         top.addWidget(self.retention)
-        self.btn_clear_all = PushButton(_T("🗑 Очистити все"))
+        self.btn_clear_all = TransparentToolButton(FIF.DELETE)
         self.btn_clear_all.setToolTip(_T("Видалити всю історію вимірювань і подій усіх пристроїв і стиснути файл бази"))
         self.btn_clear_all.clicked.connect(self.clear_all)
         top.addWidget(self.btn_clear_all)
+        top.addSpacing(SPACE["sm"])
+        top.addWidget(self.btn_report)
         root.addLayout(top)
 
         # Банер: без фонового моніторингу метрики не збираються — раніше вкладка просто лишалась порожньою
         self.banner = QFrame()
         self.banner.setObjectName("mbanner")
-        self.banner.setStyleSheet("QFrame#mbanner { background: rgba(251,191,36,0.12);"
-                                  " border: 1px solid rgba(251,191,36,0.45); border-radius: 8px; }")
         bl = QHBoxLayout(self.banner)
-        bl.setContentsMargins(12, 8, 12, 8)
+        bl.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
+        bl.setSpacing(SPACE["sm"])
         self.banner_text = BodyLabel("")
         self.banner_text.setWordWrap(True)
         bl.addWidget(self.banner_text, 1)
-        b_now = PushButton(_T("🔄 Зібрати зараз"))
+        b_now = TransparentPushButton(FIF.SYNC, plain(_T("🔄 Зібрати зараз")))
         b_now.clicked.connect(self.collect_now.emit)
         bl.addWidget(b_now)
-        b_on = PrimaryPushButton(_T("▶ Увімкнути збір у фоні"))
+        b_on = PrimaryPushButton(FIF.PLAY, plain(_T("▶ Увімкнути збір у фоні")))
         b_on.clicked.connect(self.enable_monitoring.emit)
         bl.addWidget(b_on)
         root.addWidget(self.banner)
         settings.changed.connect(self._update_banner)
         self._update_banner()
+        settings.changed.connect(self._on_theme)
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_overview(), _T("📊 Огляд усіх пристроїв"))
-        self.tabs.addTab(self._build_device(), _T("📈 Пристрій"))
+        self.tabs.addTab(self._build_overview(), plain(_T("📊 Огляд усіх пристроїв")))
+        self.tabs.addTab(self._build_device(), plain(_T("📈 Пристрій")))
         self.tabs.currentChanged.connect(lambda _: self.refresh_all())
         root.addWidget(self.tabs, 1)
 
@@ -186,6 +214,23 @@ class MetricsPanel(QWidget):
         self._debounce.timeout.connect(self.refresh_all)
 
         self.reload_devices()
+        theme_changed(self)
+        self._paint_chrome()
+
+    def _paint_chrome(self):
+        """Кольори банера та іконки вкладок у поточній темі."""
+        t = tok()
+        self.banner.setStyleSheet(f"QFrame#mbanner {{ background: {t['warning_soft']};"
+                                  f" border: 1px solid {t['warning_border']}; border-radius: {RADIUS['lg']}px; }}")
+        self.tabs.setTabIcon(0, FIF.TILES.icon())
+        self.tabs.setTabIcon(1, FIF.PIE_SINGLE.icon())
+
+    def _on_theme(self):
+        if not theme_changed(self):
+            return
+        self._paint_chrome()
+        self._invalidate()
+        self.refresh_all()          # кольори рівнів у таблиці/подіях беруться з теми під час заповнення
 
     def _update_banner(self):
         on = bool(settings.get("monitor_enabled"))
@@ -193,8 +238,8 @@ class MetricsPanel(QWidget):
         last = self.store.last_sample_ts()
         when = (_TF("Останній вимір: {0}.", time.strftime("%Y-%m-%d %H:%M", time.localtime(last))) if last
                 else _T("Вимірів ще немає."))
-        self.banner_text.setText(_T("⏸ Фоновий збір метрик вимкнено: нові дані з'являються лише під час відкриття "
-                                    "цієї вкладки або після «Оновити зараз» у «Стані груп».") + " " + when)
+        self.banner_text.setText(plain(_T("⏸ Фоновий збір метрик вимкнено: нові дані з'являються лише під час відкриття "
+                                    "цієї вкладки або після «Оновити зараз» у «Стані груп».")) + " " + when)
 
     @staticmethod
     def _dt(ts):
@@ -225,12 +270,12 @@ class MetricsPanel(QWidget):
         self.ov.setToolTip(_T("Подвійний клік — детальні графіки пристрою. Клік по заголовку — сортування."))
         lay.addWidget(self.ov, 1)
         r = QHBoxLayout()
-        b = PushButton(_T("📄 Звіт по виділених…"))
+        b = PushButton(FIF.DOCUMENT, plain(_T("📄 Звіт по виділених…")))
         b.clicked.connect(lambda: self.open_report(self._ov_selected()))
         r.addWidget(b)
         hint = CaptionLabel(_T("Оцінка: зелений — норма, жовтий — увага, червоний — проблема. Наведіть на оцінку, щоб "
                             "побачити причини."))
-        hint.setStyleSheet("color: gray;")
+        set_secondary(hint)
         hint.setWordWrap(True)
         r.addWidget(hint, 1)
         lay.addLayout(r)
@@ -299,8 +344,8 @@ class MetricsPanel(QWidget):
                 (_NumItem(mr.fmt_dt(last), last), None),
             ]
             for c, (it, lvl) in enumerate(cells):
-                if lvl in LEVEL_COLOR:
-                    it.setForeground(QColor(LEVEL_COLOR[lvl]))
+                if lvl in LEVEL_KIND:
+                    it.setForeground(QColor(level_color(lvl)))
                 if c == 2:
                     it.setToolTip("\n".join(st["reasons"]))
                     f = it.font()
@@ -312,33 +357,34 @@ class MetricsPanel(QWidget):
         parts = [_TF('Пристроїв: {0}', len(names))]
         for k, label in (("ok", _T("🟢 норма")), ("warn", _T("🟡 увага")), ("bad", _T("🔴 проблема")), ("nodata", _T("⚪ без даних"))):
             if counts[k]:
-                parts.append(f"{label}: {counts[k]}")
+                parts.append(f"{dot(LEVEL_KIND.get(k, 'dim'))} {plain(label)}: {counts[k]}")
         self.ov_summary.setText("   ·   ".join(parts) + _TF('   ·   період {0}', mr.fmt_period(t0, t1)))
 
     # ================================ пристрій ================================
     def _build_device(self):
         w = QWidget()
         outer = QVBoxLayout(w)
-        outer.setContentsMargins(0, 8, 0, 0)
+        outer.setContentsMargins(0, SPACE["sm"], 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(BodyLabel(_T("Пристрій:")))
+        bar.setSpacing(SPACE["sm"])
+        bar.addWidget(set_secondary(BodyLabel(_T("Пристрій:"))))
         self.device_combo = ComboBox()
-        self.device_combo.setMinimumWidth(240)
+        self.device_combo.setMinimumWidth(200)
         self.device_combo.currentIndexChanged.connect(self.refresh)
         bar.addWidget(self.device_combo)
-        btn_csv = PushButton("📥 CSV")
+        btn_csv = TransparentPushButton(FIF.DOWNLOAD, "CSV")
         btn_csv.setToolTip(_T("Сирі вимірювання пристрою за період у CSV"))
         btn_csv.clicked.connect(self.export_csv)
         bar.addWidget(btn_csv)
-        btn_rep = PushButton(_T("📄 Звіт по пристрою"))
+        btn_rep = TransparentPushButton(FIF.DOCUMENT, plain(_T("📄 Звіт по пристрою")))
         btn_rep.clicked.connect(lambda: self.open_report([self.device_combo.currentText()]))
         bar.addWidget(btn_rep)
-        btn_clear = PushButton(_T("🗑 Очистити історію"))
+        btn_clear = TransparentToolButton(FIF.DELETE)
+        btn_clear.setToolTip(plain(_T("🗑 Очистити історію")))
         btn_clear.clicked.connect(self.clear_history)
         bar.addWidget(btn_clear)
         bar.addStretch()
-        self.info = BodyLabel("")
-        self.info.setStyleSheet("color:#7d8590;")
+        self.info = set_secondary(CaptionLabel(""))
         bar.addWidget(self.info)
         outer.addLayout(bar)
 
@@ -371,7 +417,7 @@ class MetricsPanel(QWidget):
         pl = QVBoxLayout(self.power_card)
         pl.setContentsMargins(16, 12, 16, 12)
         pl.setSpacing(6)
-        pl.addWidget(SubtitleLabel(_T("⚡ Живлення та охолодження")))
+        pl.addWidget(set_font_px(StrongBodyLabel(plain(_T("⚡ Живлення та охолодження"))), FONT_PX["body_strong"]))
         self.power_verdict = BodyLabel("")
         self.power_verdict.setWordWrap(True)
         pl.addWidget(self.power_verdict)
@@ -379,8 +425,7 @@ class MetricsPanel(QWidget):
         self.power_grid.setHorizontalSpacing(24)
         self.power_grid.setVerticalSpacing(4)
         pl.addLayout(self.power_grid)
-        self.power_stats = BodyLabel("")
-        self.power_stats.setStyleSheet("color:#7d8590;")
+        self.power_stats = set_secondary(CaptionLabel(""))
         self.power_stats.setWordWrap(True)
         pl.addWidget(self.power_stats)
 
@@ -408,7 +453,7 @@ class MetricsPanel(QWidget):
         ev_card = CardWidget()
         el = QVBoxLayout(ev_card)
         el.setContentsMargins(16, 10, 16, 10)
-        el.addWidget(SubtitleLabel(_T("🔔 Події пристрою")))
+        el.addWidget(set_font_px(StrongBodyLabel(plain(_T("🔔 Події пристрою"))), FONT_PX["body_strong"]))
         self.events = QListWidget()
         self.events.setMinimumHeight(150)
         el.addWidget(self.events)
@@ -572,7 +617,7 @@ class MetricsPanel(QWidget):
         self.kpi["samples"].set(str(st["samples"]),
                                 _TF('покриття {0}', mr.fmt_v(st['coverage'], 0, '%')) +
                                 (_TF(' · крок ~{0}', mr.fmt_duration(st['interval'])) if st.get("interval") else ""))
-        col = {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171"}.get(v, "#9ca3af")
+        col = level_color(v) or kind_color("dim")
         self.reasons.setText("".join(f"<div style='color:{col}'>• {r}</div>" for r in st["reasons"]))
 
     def _update_power(self, latest_vals, thr_counts):
@@ -582,8 +627,8 @@ class MetricsPanel(QWidget):
                 it.widget().deleteLater()
         latest = latest_vals.get("throttled")
         if latest is None:
-            self.power_verdict.setText(_T("ℹ️ Даних про живлення ще немає. Потрібна Raspberry Pi OS із `vcgencmd`; дані "
-                                       "з'являються після опитування пристрою (вкладка «Стан груп»)."))
+            self.power_verdict.setText(plain(_T("ℹ️ Даних про живлення ще немає. Потрібна Raspberry Pi OS із `vcgencmd`; дані "
+                                       "з'являються після опитування пристрою (вкладка «Стан груп»).")))
             self.power_verdict.setStyleSheet("")
             self.power_stats.setText("")
             return
@@ -591,28 +636,28 @@ class MetricsPanel(QWidget):
         age = int(time.time() - latest[0])
         d = power_status.decode(v)
         if d["undervolt"]:
-            verdict, col = _T("⚡ Недостатня напруга ЗАРАЗ! Перевірте блок живлення (5 В / 3 А) і якість кабелю."), "#f87171"
+            verdict, col = _T("⚡ Недостатня напруга ЗАРАЗ! Перевірте блок живлення (5 В / 3 А) і якість кабелю."), "err"
         elif d["throttled"]:
-            verdict, col = _T("🔥 Процесор знижує частоту (тротлінг/перегрів). Перевірте охолодження."), "#fb923c"
+            verdict, col = _T("🔥 Процесор знижує частоту (тротлінг/перегрів). Перевірте охолодження."), "warn"
         elif d["hist"]:
-            verdict, col = _T("⚠️ Зараз усе гаразд, але з моменту завантаження були проблеми з живленням/охолодженням."), "#facc15"
+            verdict, col = _T("⚠️ Зараз усе гаразд, але з моменту завантаження були проблеми з живленням/охолодженням."), "warn"
         else:
-            verdict, col = _T("✅ Живлення й охолодження в нормі."), "#4ade80"
-        self.power_verdict.setText(verdict)
-        self.power_verdict.setStyleSheet(f"color:{col}; font-weight:700;")
+            verdict, col = _T("✅ Живлення й охолодження в нормі."), "ok"
+        self.power_verdict.setText(plain(verdict))
+        self.power_verdict.setStyleSheet(f"color:{kind_color(col)}; font-weight:700;")
         self.power_grid.addWidget(BodyLabel(_T("<b>Зараз</b>")), 0, 0)
         self.power_grid.addWidget(BodyLabel(_T("<b>З моменту завантаження</b>")), 0, 1)
         row = 1
         for bit, (name, hint) in power_status.NOW.items():
             on = bool(v & (1 << bit))
-            lb = BodyLabel(("🔴 " if on else "🟢 ") + name)
+            lb = BodyLabel(f"{dot('err' if on else 'ok')} {name}")
             lb.setToolTip(hint)
             self.power_grid.addWidget(lb, row, 0)
             row += 1
         row = 1
         for bit, name in power_status.HIST.items():
             on = bool(v & (1 << bit))
-            self.power_grid.addWidget(BodyLabel(("🟠 " if on else "⚪ ") + name), row, 1)
+            self.power_grid.addWidget(BodyLabel(f"{dot('warn' if on else 'dim')} {name}"), row, 1)
             row += 1
         total, under, thr = thr_counts
         raw = _TF('get_throttled = 0x{0:X} (оновлено {1} с тому)', v, age)
@@ -631,9 +676,9 @@ class MetricsPanel(QWidget):
         self.events.clear()
         for ts, device, kind, text in events:
             it = QListWidgetItem(f"[{time.strftime('%d.%m %H:%M:%S', time.localtime(ts))}]  {text}")
-            col = {"offline": "#f87171", "online": "#4ade80", "alert": "#fbbf24"}.get(kind or "")
+            col = EVENT_KIND.get(kind or "")
             if col:
-                it.setForeground(QColor(col))
+                it.setForeground(QColor(kind_color(col)))
             self.events.addItem(it)
         if self.events.count() == 0:
             self.events.addItem(_T("Подій за цей період немає."))

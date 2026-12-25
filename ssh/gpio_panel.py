@@ -11,9 +11,15 @@ from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QGuiApplication
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, QAbstractItemView, QListWidget,
-    QCheckBox, QSplitter, QToolTip
+    QSplitter, QToolTip
 )
-from qfluentwidgets import BodyLabel, ComboBox, PrimaryPushButton, PushButton, SubtitleLabel, LineEdit
+from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, PrimaryPushButton, SearchLineEdit,
+                            StrongBodyLabel, TransparentToolButton)
+from qfluentwidgets import FluentIcon as FIF
+
+from core.theme import FONT_PX, SPACE
+from core.ui import KIND_COLORS_DARK, KIND_COLORS_LIGHT, SectionTitle, kind_color, set_font_px, set_secondary
+from .menu_icons import icon_button, plain
 
 from .service_manager import CmdThread
 
@@ -156,7 +162,9 @@ class GpioHeaderWidget(QWidget):
         self.state = {}
         self.changed = {}                  # bcm -> час, до якого підсвічуємо
         self.selected = None
-        self.setMinimumSize(520, 560)
+        # 380 px вистачає для підписів обабіч роз'єму (довші з режимом пінів можна відкрити сплітером);
+        # більше — і SSH-сторінка не влазить у 1366 px без горизонтальної прокрутки
+        self.setMinimumSize(380, 560)
         self.setMouseTracking(True)
         self._hit = []
 
@@ -203,7 +211,7 @@ class GpioHeaderWidget(QWidget):
                 p.drawEllipse(QPointF(cx, cy), r + 4, r + 4)
             if bcm is not None and self.selected == bcm:
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(QColor("#ffffff"), 2, Qt.PenStyle.DotLine))
+                p.setPen(QPen(text, 2, Qt.PenStyle.DotLine))
                 p.drawEllipse(QPointF(cx, cy), r + 6, r + 6)
             label = name
             if info:
@@ -260,38 +268,37 @@ class GpioPanel(QWidget):
         self._tools = []
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(0, SPACE["sm"], 0, 0)
+        root.setSpacing(SPACE["sm"])
 
         top = QHBoxLayout()
-        top.setSpacing(8)
-        top.addWidget(SubtitleLabel(_T("🔌 Стан GPIO")))
-        self.model_lbl = BodyLabel("")
-        self.model_lbl.setStyleSheet("color:#38bdf8;")
+        top.setSpacing(SPACE["sm"])
+        top.addWidget(set_font_px(StrongBodyLabel(plain(_T("🔌 Стан GPIO"))), FONT_PX["subtitle"]))
+        self.model_lbl = set_secondary(BodyLabel(""))
         top.addWidget(self.model_lbl)
         top.addStretch()
-        top.addWidget(BodyLabel(_T("Оновлення:")))
+        top.addWidget(set_secondary(BodyLabel(_T("Оновлення:"))))
         self.interval = ComboBox()
         self.interval.addItems([i[0] for i in self.INTERVALS])
         self.interval.setCurrentIndex(2)
         self.interval.currentIndexChanged.connect(self._apply_interval)
         top.addWidget(self.interval)
-        self.btn_refresh = PrimaryPushButton(_T("🔄 Прочитати"))
+        self.btn_refresh = icon_button(_T("🔄 Прочитати"), PrimaryPushButton)
         self.btn_refresh.clicked.connect(lambda: self.refresh())
         top.addWidget(self.btn_refresh)
-        self.chk_sudo = QCheckBox(_T("через sudo"))
+        self.chk_sudo = CheckBox(_T("через sudo"))
         self.chk_sudo.setToolTip(_T("Якщо без sudo з'являється «Permission denied» / «Unable to open /dev/gpiomem»"))
         self.chk_sudo.toggled.connect(lambda v: setattr(self, "_use_sudo", v))
         top.addWidget(self.chk_sudo)
-        btn_copy = PushButton("📋")
+        btn_copy = TransparentToolButton(FIF.COPY)
         btn_copy.setToolTip(_T("Копіювати стан таблицею"))
         btn_copy.clicked.connect(self.copy_state)
         top.addWidget(btn_copy)
         root.addLayout(top)
 
-        self.status = BodyLabel("")
+        self.status = CaptionLabel("")
         self.status.setWordWrap(True)
-        self.status.setStyleSheet("color:#7d8590;")
+        self._status_kind("dim")
         root.addWidget(self.status)
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -304,22 +311,28 @@ class GpioPanel(QWidget):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        rl.setSpacing(6)
+        rl.setSpacing(SPACE["sm"])
         flt = QHBoxLayout()
-        self.filter = LineEdit()
-        self.filter.setPlaceholderText(_T("🔎 Фільтр: GPIO17, alt, output, SDA…"))
+        flt.setSpacing(SPACE["sm"])
+        self.filter = SearchLineEdit()
+        self.filter.setPlaceholderText(plain(_T("🔎 Фільтр: GPIO17, alt, output, SDA…")))
         self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self._fill_table)
         flt.addWidget(self.filter, 1)
-        self.chk_active = QCheckBox(_T("лише використовувані"))
+        rl.addLayout(flt)
+        # перемикачі — окремим рядком під фільтром, щоб права панель лишалась вузькою
+        flt = QHBoxLayout()
+        flt.setSpacing(SPACE["md"])
+        self.chk_active = CheckBox(_T("лише використовувані"))
         self.chk_active.setToolTip(_T("Сховати піни у режимі input без підтяжки (типовий «вільний» стан)"))
         self.chk_active.toggled.connect(self._fill_table)
         flt.addWidget(self.chk_active)
-        self.chk_internal = QCheckBox(_T("внутрішні піни"))
+        self.chk_internal = CheckBox(_T("внутрішні піни"))
         self.chk_internal.setToolTip(_T("Показати піни, яких немає на 40-піновому роз'ємі: Pi 4 — GPIO28–57 (SD, Wi-Fi/BT),\n"
                                      "Pi 5 — RP1 GPIO28–53 і контролери BCM2712 (номери 100+ / 200+). Зазвичай не потрібні."))
         self.chk_internal.toggled.connect(self._fill_table)
         flt.addWidget(self.chk_internal)
+        flt.addStretch(1)
         rl.addLayout(flt)
 
         self.table = QTableWidget(0, 7)
@@ -336,16 +349,17 @@ class GpioPanel(QWidget):
         self.iface_lbl = BodyLabel("")
         self.iface_lbl.setWordWrap(True)
         rl.addWidget(self.iface_lbl)
-        rl.addWidget(BodyLabel(_T("🕒 Зміни рівнів")))
+        rl.addWidget(SectionTitle(plain(_T("🕒 Зміни рівнів"))))
         self.log = QListWidget()
         self.log.setMaximumHeight(120)
         rl.addWidget(self.log, 1)
         split.addWidget(right)
-        split.setSizes([560, 520])
+        split.setSizes([420, 520])
+        split.setStretchFactor(1, 1)
 
-        legend = BodyLabel(_T("● синій — input (темний = 0, світлий = 1)  ● зелений — output  ● фіолетовий — альтернативна функція "
+        legend = CaptionLabel(_T("● синій — input (темний = 0, світлий = 1)  ● зелений — output  ● фіолетовий — альтернативна функція "
                            "(I²C, SPI, UART…)  ● жовте кільце — рівень щойно змінився"))
-        legend.setStyleSheet("color:#7d8590; font-size:11px;")
+        set_secondary(legend)
         legend.setWordWrap(True)
         root.addWidget(legend)
 
@@ -355,6 +369,14 @@ class GpioPanel(QWidget):
         self._anim.setInterval(400)
         self._anim.timeout.connect(self.header.update)
         self._apply_interval()
+
+    def _status_kind(self, kind):
+        """Колір рядка стану: dim — звичайний, warn — проблема (з палітри теми)."""
+        if kind == "dim":
+            set_secondary(self.status)
+        else:
+            # світла / темна тема — qfluentwidgets сам перемикає колір мітки
+            self.status.setTextColor(QColor(KIND_COLORS_LIGHT[kind]), QColor(KIND_COLORS_DARK[kind]))
 
     @property
     def ssh(self):
@@ -443,8 +465,8 @@ class GpioPanel(QWidget):
                            "sudo apt install raspi-gpio"))
                 else:
                     msg = _T("⚠️ Не вдалося розібрати вивід GPIO: ") + (raw.strip()[:200] or _T("порожньо"))
-                self.status.setText(msg)
-                self.status.setStyleSheet("color:#fbbf24;")
+                self.status.setText(plain(msg))
+                self._status_kind("warn")
                 return
             self._update_state(state)
             n_head = sum(1 for i in state.values() if i.get("header", True))
@@ -453,7 +475,7 @@ class GpioPanel(QWidget):
             self.status.setText(_TF("Інструмент: {0} • оновлено {1} • роз'єм: {2} пінів", 'pinctrl' if 'pinctrl' in tools else 'raspi-gpio', time.strftime('%H:%M:%S'), n_head)
                                 + (_TF(' • внутрішніх / інших контролерів: {0} (сховано)', n_int) if n_int and not
                                    self.chk_internal.isChecked() else _TF(' • внутрішніх: {0}', n_int) if n_int else ""))
-            self.status.setStyleSheet("color:#7d8590;")
+            self._status_kind("dim")
         except Exception as e:
             self.status.setText(_TF('Помилка розбору: {0}', e))
 
@@ -463,12 +485,15 @@ class GpioPanel(QWidget):
         uart = [i for i in ifaces if "serial0" in i or "ttyAMA" in i or "ttyS0" in i]
         w1 = [i for i in ifaces if i.startswith("w1:")]
 
+        def dot(on):
+            return f"<span style='color:{kind_color('ok' if on else 'dim')}'>●</span>"
+
         def mark(lst, label):
-            return f"{'🟢' if lst else '⚪'} {label}" + (
+            return f"{dot(lst)} {label}" + (
                 f" ({', '.join(x.split('/')[-1] for x in lst[:3])})" if lst else _T(" (вимкнено)"))
         self.iface_lbl.setText(_T("Інтерфейси: ") + "   ".join([
             mark(i2c, "I²C"), mark(spi, "SPI"), mark(uart, "UART"),
-            f"{'🟢' if w1 else '⚪'} 1-Wire" + (_TF(' ({0} пристр.)', len(w1)) if w1 else _T(" (немає)"))]))
+            f"{dot(w1)} 1-Wire" + (_TF(' ({0} пристр.)', len(w1)) if w1 else _T(" (немає)"))]))
 
     def _update_state(self, state):
         now = time.time()
@@ -519,9 +544,9 @@ class GpioPanel(QWidget):
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if c == 5 and lvl is not None:
-                    it.setForeground(QColor("#4ade80" if lvl else "#9ca3af"))
+                    it.setForeground(QColor(kind_color("ok" if lvl else "dim")))
                 if c == 2 and info["mode"] == "alt":
-                    it.setForeground(QColor("#c084fc"))
+                    it.setForeground(QColor(kind_color("sys")))
                 if self.changed.get(bcm, 0) > time.time():
                     it.setBackground(QColor(250, 204, 21, 60))
                 self.table.setItem(r, c, it)

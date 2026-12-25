@@ -11,9 +11,14 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView,
                              QInputDialog, QLabel, QMenu, QMessageBox, QPlainTextEdit, QSplitter, QTableWidget,
                              QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
-from qfluentwidgets import CheckBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import (BodyLabel, CheckBox, LineEdit, PrimaryPushButton, PushButton, SearchLineEdit,
+                            StrongBodyLabel, TransparentToolButton)
+from qfluentwidgets import FluentIcon as FIF
 
-from core.ui import Chip, copy_text, kind_color, mono_font
+from core.app_settings import settings
+from core.theme import SPACE
+from core.ui import Chip, copy_text, kind_color, mono_font, set_secondary, theme_changed
+from .menu_icons import icon_button, menu_action, plain
 from . import docker_tools as dt
 from .service_manager import CmdThread, LogHighlighter, is_problem
 
@@ -194,12 +199,13 @@ class DockerPanel(QWidget):
         self._paused = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(0, SPACE["sm"], 0, 0)
+        root.setSpacing(SPACE["sm"])
         top = QHBoxLayout()
+        top.setSpacing(SPACE["sm"])
         self.chip = Chip(_T("Не підключено"))
         top.addWidget(self.chip)
-        self.search = LineEdit()
+        self.search = SearchLineEdit()
         self.search.setPlaceholderText(_T("Пошук: назва, образ, проєкт…"))
         self.search.textChanged.connect(self._apply_filter)
         top.addWidget(self.search, 1)
@@ -209,14 +215,14 @@ class DockerPanel(QWidget):
         self.chk_auto = CheckBox(_T("Авто 5 с"))
         self.chk_auto.setChecked(True)
         top.addWidget(self.chk_auto)
-        self.btn_refresh = PushButton(_T("🔄 Оновити"))
+        self.btn_refresh = icon_button(_T("🔄 Оновити"))
         self.btn_refresh.clicked.connect(lambda: self.refresh())
         top.addWidget(self.btn_refresh)
-        self.btn_new = PushButton(_T("＋ Контейнер"))
+        self.btn_new = icon_button(_T("＋ Контейнер"), PrimaryPushButton)
         self.btn_new.clicked.connect(self._new_container)
         top.addWidget(self.btn_new)
         root.addLayout(top)
-        self.hint = QLabel("")
+        self.hint = set_secondary(BodyLabel(""))
         self.hint.setWordWrap(True)
         self.hint.setVisible(False)
         root.addWidget(self.hint)
@@ -237,15 +243,21 @@ class DockerPanel(QWidget):
         self.table.doubleClicked.connect(lambda *_: self._shell())
         ul.addWidget(self.table, 1)
         acts = QHBoxLayout()
-        self.sel_label = QLabel(_T("Оберіть контейнер"))
-        self.sel_label.setStyleSheet("font-weight:600;")
-        acts.addWidget(self.sel_label)
-        acts.addStretch()
+        acts.setSpacing(SPACE["xs"])
+        self.sel_label = StrongBodyLabel(_T("Оберіть контейнер"))
+        self.sel_label.setMinimumWidth(80)
+        acts.addWidget(self.sel_label, 1)
         self.act_btns = {}
-        for key, text in (("start", _T("▶ Старт")), ("stop", _T("⏹ Стоп")), ("restart", _T("🔁 Перезапуск")),
-                          ("pause", _T("⏸ Пауза")), ("shell", _T("🖥 Оболонка")), ("web", _T("🌐 Відкрити")),
-                          ("rm", _T("🗑 Видалити"))):
-            b = PushButton(text)
+        # основні дії — з підписом, решта — іконки з підказками (панель не розпирає вкладку)
+        for key, text, icon in (("start", _T("▶ Старт"), FIF.PLAY), ("stop", _T("⏹ Стоп"), FIF.POWER_BUTTON),
+                                ("restart", _T("🔁 Перезапуск"), FIF.SYNC), ("pause", _T("⏸ Пауза"), FIF.PAUSE),
+                                ("shell", _T("🖥 Оболонка"), FIF.COMMAND_PROMPT), ("web", _T("🌐 Відкрити"), FIF.GLOBE),
+                                ("rm", _T("🗑 Видалити"), FIF.DELETE)):
+            if key in ("start", "stop", "restart"):
+                b = PushButton(icon, plain(text))
+            else:
+                b = TransparentToolButton(icon)
+                b.setToolTip(plain(text))
             b.clicked.connect(lambda _=False, k=key: self._button(k))
             acts.addWidget(b)
             self.act_btns[key] = b
@@ -254,13 +266,13 @@ class DockerPanel(QWidget):
 
         self.bottom = QTabWidget()
         self.bottom.setDocumentMode(True)
-        self.bottom.addTab(self._build_logs(), _T("📜 Логи"))
+        self.bottom.addTab(self._build_logs(), plain(_T("📜 Логи")))
         self.inspect_view = QPlainTextEdit()
         self.inspect_view.setReadOnly(True)
         self.inspect_view.setFont(mono_font())
-        self.bottom.addTab(self.inspect_view, _T("🔍 Інспектор"))
-        self.bottom.addTab(self._build_images(), _T("💿 Образи"))
-        self.bottom.addTab(self._build_compose(), "🧩 Compose")
+        self.bottom.addTab(self.inspect_view, plain(_T("🔍 Інспектор")))
+        self.bottom.addTab(self._build_images(), plain(_T("💿 Образи")))
+        self.bottom.addTab(self._build_compose(), "Compose")
         self.bottom.currentChanged.connect(self._on_bottom_tab)
         split.addWidget(self.bottom)
         split.setSizes([330, 330])
@@ -273,13 +285,23 @@ class DockerPanel(QWidget):
         self._flush.timeout.connect(self._flush_lines)
         self._flush.start()
         self._update_buttons()
+        self._tab_icons()
+        settings.changed.connect(self._tab_icons)
+
+    def _tab_icons(self):
+        """Іконки вкладок у кольорі поточної теми."""
+        if not theme_changed(self):
+            return
+        for i, icon in enumerate((FIF.HISTORY, FIF.SEARCH, FIF.ALBUM, FIF.TILES)):
+            self.bottom.setTabIcon(i, icon.icon())
 
     # ------------------------------------------------------------ лог
     def _build_logs(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setContentsMargins(0, SPACE["sm"], 0, 0)
         row = QHBoxLayout()
+        row.setSpacing(SPACE["xs"])
         self.log_filter = LineEdit()
         self.log_filter.setPlaceholderText(_T("Фільтр рядків…"))
         self.log_filter.textChanged.connect(self._refilter_log)
@@ -287,14 +309,17 @@ class DockerPanel(QWidget):
         self.chk_errors = CheckBox(_T("Лише помилки"))
         self.chk_errors.toggled.connect(self._refilter_log)
         row.addWidget(self.chk_errors)
-        self.btn_pause = PushButton(_T("⏸ Пауза"))
+        self.btn_pause = TransparentToolButton(FIF.PAUSE)
+        self.btn_pause.setToolTip(plain(_T("⏸ Пауза")))
         self.btn_pause.setCheckable(True)
         self.btn_pause.toggled.connect(self._toggle_pause)
         row.addWidget(self.btn_pause)
-        b = PushButton(_T("🧹 Очистити"))
+        b = TransparentToolButton(FIF.BROOM)
+        b.setToolTip(plain(_T("🧹 Очистити")))
         b.clicked.connect(lambda: (self._lines.clear(), self.log_view.clear()))
         row.addWidget(b)
-        b = PushButton(_T("📋 Копіювати"))
+        b = TransparentToolButton(FIF.COPY)
+        b.setToolTip(plain(_T("📋 Копіювати")))
         b.clicked.connect(lambda: copy_text(self.log_view.toPlainText()))
         row.addWidget(b)
         lay.addLayout(row)
@@ -331,7 +356,8 @@ class DockerPanel(QWidget):
 
     def _toggle_pause(self, on):
         self._paused = on
-        self.btn_pause.setText(_T("▶ Далі") if on else _T("⏸ Пауза"))
+        self.btn_pause.setIcon(FIF.PLAY if on else FIF.PAUSE)
+        self.btn_pause.setToolTip(plain(_T("▶ Далі") if on else _T("⏸ Пауза")))
 
     def stop_stream(self):
         if self._stream:
@@ -366,18 +392,19 @@ class DockerPanel(QWidget):
     def _build_images(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setContentsMargins(0, SPACE["sm"], 0, 0)
         row = QHBoxLayout()
-        b = PushButton(_T("🔄 Оновити"))
+        row.setSpacing(SPACE["xs"])
+        b = icon_button(_T("🔄 Оновити"))
         b.clicked.connect(self.load_images)
         row.addWidget(b)
-        b = PushButton(_T("⬇ Завантажити образ…"))
+        b = icon_button(_T("⬇ Завантажити образ…"))
         b.clicked.connect(self._pull)
         row.addWidget(b)
-        b = PushButton(_T("🗑 Видалити образ"))
+        b = icon_button(_T("🗑 Видалити образ"))
         b.clicked.connect(self._rmi)
         row.addWidget(b)
-        b = PushButton(_T("🧹 Прибрати непотрібне"))
+        b = icon_button(_T("🧹 Прибрати непотрібне"))
         b.setToolTip(_T("Видалити зупинені контейнери й образи без тегів (docker container/image prune)"))
         b.clicked.connect(self._prune)
         row.addWidget(b)
@@ -403,7 +430,7 @@ class DockerPanel(QWidget):
                 r = self.img_tbl.rowCount()
                 self.img_tbl.insertRow(r)
                 ref = d["id"] if d["dangling"] else f"{d['repo']}:{d['tag']}"
-                self.img_tbl.setItem(r, 0, _it(d["repo"], "#7d8590" if d["dangling"] else None, ref))
+                self.img_tbl.setItem(r, 0, _it(d["repo"], kind_color("dim") if d["dangling"] else None, ref))
                 self.img_tbl.setItem(r, 1, _it(d["tag"]))
                 self.img_tbl.setItem(r, 2, _it(d["id"].replace("sha256:", "")[:12]))
                 self.img_tbl.setItem(r, 3, _it(d["size"]))
@@ -436,13 +463,13 @@ class DockerPanel(QWidget):
     def _build_compose(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setContentsMargins(0, SPACE["sm"], 0, 0)
         self.cmp_tbl = _tbl([_T("Проєкт"), _T("Тека"), _T("Контейнери"), _T("Запущено")], 1)
         lay.addWidget(self.cmp_tbl, 1)
         row = QHBoxLayout()
         for act, text in (("up", _T("▶ up -d")), ("down", _T("⏹ down")), ("restart", _T("🔁 restart")),
                           ("update", _T("⬆ Оновити (pull + up)")), ("ps", "ps")):
-            b = PushButton(text)
+            b = icon_button(text)
             b.clicked.connect(lambda _=False, a=act: self._compose(a))
             row.addWidget(b)
         row.addStretch()
@@ -754,7 +781,8 @@ class DockerPanel(QWidget):
         self.act_btns["stop"].setEnabled(running or paused or (ok and c.state == "restarting"))
         self.act_btns["restart"].setEnabled(ok)
         self.act_btns["pause"].setEnabled(running or paused)
-        self.act_btns["pause"].setText(_T("▶ Продовжити") if paused else _T("⏸ Пауза"))
+        self.act_btns["pause"].setIcon(FIF.PLAY if paused else FIF.PAUSE)
+        self.act_btns["pause"].setToolTip(plain(_T("▶ Продовжити") if paused else _T("⏸ Пауза")))
         self.act_btns["shell"].setEnabled(running)
         self.act_btns["web"].setEnabled(running and bool(c.web_ports()))
         self.act_btns["rm"].setEnabled(ok)
@@ -844,18 +872,18 @@ class DockerPanel(QWidget):
             return
         m = QMenu(self.table)
         if c.state in ("exited", "created", "dead"):
-            m.addAction(_T("▶ Старт"), lambda: self.action("start"))
+            m.addAction(menu_action(_T("▶ Старт"), m, lambda: self.action("start")))
         else:
-            m.addAction(_T("⏹ Стоп"), lambda: self.action("stop"))
-        m.addAction(_T("🔁 Перезапуск"), lambda: self.action("restart"))
+            m.addAction(menu_action(_T("⏹ Стоп"), m, lambda: self.action("stop")))
+        m.addAction(menu_action(_T("🔁 Перезапуск"), m, lambda: self.action("restart")))
         if c.state == "running":
-            m.addAction(_T("🖥 Оболонка в терміналі"), self._shell)
+            m.addAction(menu_action(_T("🖥 Оболонка в терміналі"), m, self._shell))
         if c.web_ports():
-            m.addAction(_T("🌐 Відкрити в браузері"), lambda: self._open_web(c))
+            m.addAction(menu_action(_T("🌐 Відкрити в браузері"), m, lambda: self._open_web(c)))
         m.addSeparator()
-        m.addAction(_T("📋 Копіювати назву"), lambda: copy_text(c.name))
-        m.addAction(_T("📋 Копіювати ID"), lambda: copy_text(c.id[:12]))
-        m.addAction(_T("📋 Копіювати команду логів"), lambda: copy_text(dt.logs_cmd(c.name, follow=True)))
+        m.addAction(menu_action(_T("📋 Копіювати назву"), m, lambda: copy_text(c.name)))
+        m.addAction(menu_action(_T("📋 Копіювати ID"), m, lambda: copy_text(c.id[:12])))
+        m.addAction(menu_action(_T("📋 Копіювати команду логів"), m, lambda: copy_text(dt.logs_cmd(c.name, follow=True))))
         m.addSeparator()
-        m.addAction(_T("🗑 Видалити…"), lambda: self._remove(c))
+        m.addAction(menu_action(_T("🗑 Видалити…"), m, lambda: self._remove(c)))
         m.exec(self.table.viewport().mapToGlobal(pos))

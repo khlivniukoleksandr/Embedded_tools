@@ -10,11 +10,15 @@ from PyQt6.QtWidgets import (QButtonGroup, QDateTimeEdit, QDialog, QFileDialog, 
                              QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter,
                              QTimeEdit, QVBoxLayout, QWidget)
 from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, LineEdit, PrimaryPushButton, PushButton,
-                            SpinBox, StrongBodyLabel, SubtitleLabel)
+                            SpinBox, StrongBodyLabel, SubtitleLabel, TransparentPushButton, TransparentToolButton)
+from qfluentwidgets import FluentIcon as FIF
 
 from core.app_settings import settings
 from core.bg import LatestJob
-from core.ui import Card, is_dark
+from core.theme import color, qcolor
+from core.ui import Card, icon_pixmap, is_dark, set_secondary
+from .dialogs import tone_label
+from .menu_icons import icon_button, plain, split_emoji
 from . import metrics_report as mr
 from . import report_scheduler as sched
 
@@ -105,13 +109,13 @@ class Spark(QWidget):
             p.setPen(QPen(self.color, 1.4))
             p.drawPath(path)
         else:
-            p.setPen(QColor("#94a3b8"))
+            p.setPen(qcolor("text_secondary"))
             p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, _T("немає даних за період"))
         if self.cover:
             n = len(self.cover)
             bw = w / n
             for i, c in enumerate(self.cover):
-                col = QColor("#e2e8f0" if not is_dark() else "#334155") if c is None else \
+                col = qcolor("border") if c is None else \
                     QColor("#22c55e" if c >= 99.9 else "#f59e0b" if c > 0 else "#ef4444")
                 p.fillRect(QRectF(i * bw, h + 2, bw + 0.3, 3), col)
         p.end()
@@ -132,7 +136,7 @@ class Ring(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         s = self.width()
         r = QRectF(7, 7, s - 14, s - 14)
-        pen = QPen(QColor("#334155" if is_dark() else "#e2e8f0"), 9)
+        pen = QPen(qcolor("border"), 9)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p.setPen(pen)
         p.drawArc(r, 0, 360 * 16)
@@ -144,12 +148,12 @@ class Ring(QWidget):
         f.setPointSizeF(s * 0.2)
         f.setBold(True)
         p.setFont(f)
-        p.setPen(QColor("#e2e8f0" if is_dark() else "#0f172a"))
+        p.setPen(qcolor("text"))
         p.drawText(QRectF(0, s * 0.22, s, s * 0.4), Qt.AlignmentFlag.AlignCenter, "—" if self.score is None else str(self.score))
         f.setPointSizeF(s * 0.07)
         f.setBold(False)
         p.setFont(f)
-        p.setPen(QColor("#94a3b8"))
+        p.setPen(qcolor("text_secondary"))
         p.drawText(QRectF(0, s * 0.58, s, s * 0.2), Qt.AlignmentFlag.AlignCenter, self.sub)
         p.end()
 
@@ -192,7 +196,7 @@ class DeviceCard(QFrame):
         self.spark = Spark()
         v.addWidget(self.spark)
         self.info = CaptionLabel(self._span_text())
-        self.info.setStyleSheet("color:#94a3b8;")
+        set_secondary(self.info)
         self.info.setWordWrap(True)
         self.info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         v.addWidget(self.info)
@@ -257,7 +261,7 @@ class DeviceCard(QFrame):
         self.stats = res
         if not res:
             self.verdict = "nodata"
-            self.spark.set_data([], [], "#94a3b8")
+            self.spark.set_data([], [], color("text_secondary"))
             self.badge.setText(_T("немає даних"))
             self.info.setText(self._span_text())
         else:
@@ -278,8 +282,8 @@ class DeviceCard(QFrame):
     def restyle(self):
         dark = is_dark()
         acc = _accent()
-        bg = "#1e2330" if dark else "#ffffff"
-        border = "#2e3546" if dark else "#e2e8f0"
+        bg = color("surface")
+        border = color("border")
         if self.checked:
             bg = _rgba(acc, 0.16 if dark else 0.07)
             border = acc.name()
@@ -291,7 +295,7 @@ class DeviceCard(QFrame):
         self.setStyleSheet(
             f"#devcard {{ background:{bg}; border:{2 if self.checked else 1}px solid {border}; border-radius:12px; }}"
             f"#devcard:hover {{ border-color:{acc.name()}; }}"
-            f"#chip {{ color:{'#cbd5e1' if dark else '#475569'}; background:{'#2e3546' if dark else '#f1f5f9'};"
+            f"#chip {{ color:{color('text_secondary')}; background:{color('surface_alt')};"
             f" border-radius:9px; padding:1px 8px; font-size:11px; }}"
             f"#badge {{ color:white; background:{bcol}; border-radius:9px; padding:1px 8px; font-weight:bold; font-size:11px; }}")
         self.badge.setVisible(bool(self.badge.text()))
@@ -310,8 +314,10 @@ class Tile(QFrame):
         v.setContentsMargins(10, 8, 10, 8)
         v.setSpacing(1)
         r = QHBoxLayout()
-        ic = QLabel(icon)
-        ic.setStyleSheet("font-size:20px; background:transparent;")
+        # емодзі формату → Fluent-іконка в кольорі теми
+        ic = QLabel()
+        fluent, _rest = split_emoji(icon + " x")
+        ic.setPixmap(icon_pixmap(fluent or FIF.DOCUMENT, 20))
         r.addWidget(ic)
         r.addWidget(StrongBodyLabel(title))
         r.addStretch(1)
@@ -320,7 +326,7 @@ class Tile(QFrame):
         v.addLayout(r)
         d = CaptionLabel(desc)
         d.setWordWrap(True)
-        d.setStyleSheet("color:#94a3b8; background:transparent;")
+        set_secondary(d)
         v.addWidget(d)
         self.restyle()
 
@@ -336,8 +342,8 @@ class Tile(QFrame):
     def restyle(self):
         dark = is_dark()
         acc = _accent()
-        bg = _rgba(acc, 0.16 if dark else 0.08) if self.on else ("#1e2330" if dark else "#ffffff")
-        border = acc.name() if self.on else ("#2e3546" if dark else "#e2e8f0")
+        bg = _rgba(acc, 0.16 if dark else 0.08) if self.on else color("surface")
+        border = acc.name() if self.on else color("border")
         self.setStyleSheet(f"#tile {{ background:{bg}; border:{2 if self.on else 1}px solid {border}; border-radius:12px; }}")
         self.mark.setText("✓" if self.on else "")
         self.mark.setStyleSheet(f"color:{acc.name()}; font-weight:bold; font-size:15px; background:transparent;")
@@ -345,11 +351,10 @@ class Tile(QFrame):
 
 def _seg_qss():
     acc = _accent()
-    dark = is_dark()
-    return (f"QPushButton {{ border:1px solid {'#2e3546' if dark else '#d0d5dd'}; border-radius:14px; padding:5px 12px;"
-            f" background:{'#1e2330' if dark else '#ffffff'}; color:{'#e2e8f0' if dark else '#0f172a'}; }}"
+    return (f"QPushButton {{ border:1px solid {color('border_strong')}; border-radius:14px; padding:5px 12px;"
+            f" background:{color('surface')}; color:{color('text')}; }}"
             f"QPushButton:hover {{ border-color:{acc.name()}; }}"
-            f"QPushButton:checked {{ background:{acc.name()}; border-color:{acc.name()}; color:white; font-weight:bold; }}")
+            f"QPushButton:checked {{ background:{acc.name()}; border-color:{acc.name()}; color:{color('on_accent')}; font-weight:bold; }}")
 
 
 def _seg_button(text):
@@ -377,10 +382,10 @@ class MetricsExportDialog(QDialog):
         head = QHBoxLayout()
         tl = QVBoxLayout()
         tl.setSpacing(0)
-        tl.addWidget(SubtitleLabel(_T("📊 Звіт по метриках пристроїв")))
+        tl.addWidget(SubtitleLabel(plain(_T("📊 Звіт по метриках пристроїв"))))
         sub = CaptionLabel(_T("Оберіть пристрої, період і формат — буде дашборд з оцінкою стану, динамікою, інцидентами, "
                               "прогнозом, тепловою картою й графіками."))
-        sub.setStyleSheet("color:#94a3b8;")
+        set_secondary(sub)
         tl.addWidget(sub)
         head.addLayout(tl, 1)
         root.addLayout(head)
@@ -448,8 +453,7 @@ class MetricsExportDialog(QDialog):
                               (_T("✕ Жодного"), "", lambda: self._quick("none")),
                               (_T("📈 З даними"), _T("Пристрої, для яких є вимірювання за обраний період"), lambda: self._quick("data")),
                               (_T("⚠ Проблемні"), _T("Пристрої зі станом «Увага» або «Проблема» за період"), lambda: self._quick("bad"))):
-            b = PushButton(text)
-            b.setToolTip(tip)
+            b = icon_button(text, TransparentPushButton, tip)
             b.clicked.connect(fn)
             r.addWidget(b)
         r.addStretch(1)
@@ -471,7 +475,7 @@ class MetricsExportDialog(QDialog):
         v.addWidget(self.cards_area, 1)
         self.empty_lbl = BodyLabel(_T("Нічого не знайдено"))
         self.empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_lbl.setStyleSheet("color:#94a3b8;")
+        set_secondary(self.empty_lbl)
         self.empty_lbl.hide()
         v.addWidget(self.empty_lbl)
         return w
@@ -506,7 +510,7 @@ class MetricsExportDialog(QDialog):
         v.addWidget(c)
 
         # ---------------- період ----------------
-        c = Card(_T("🗓 Період"))
+        c = Card(plain(_T("🗓 Період")))
         grid = QGridLayout()
         grid.setSpacing(6)
         self.preset_btns = QButtonGroup(self)
@@ -535,7 +539,7 @@ class MetricsExportDialog(QDialog):
         v.addWidget(c)
 
         # ---------------- формат ----------------
-        c = Card(_T("📦 Формат"))
+        c = Card(plain(_T("📦 Формат")))
         r = QHBoxLayout()
         r.setSpacing(8)
         fmts = settings.get("report_formats") or ["pdf", "xlsx"]
@@ -550,7 +554,7 @@ class MetricsExportDialog(QDialog):
         v.addWidget(c)
 
         # ---------------- вміст ----------------
-        c = Card(_T("🧩 Вміст"))
+        c = Card(plain(_T("🧩 Вміст")))
         g = QGridLayout()
         self.chk_charts = CheckBox(_T("Графіки й теплові карти"))
         self.chk_charts.setChecked(True)
@@ -575,14 +579,14 @@ class MetricsExportDialog(QDialog):
         v.addWidget(c)
 
         # ---------------- куди ----------------
-        c = Card(_T("💾 Куди зберегти"))
+        c = Card(plain(_T("💾 Куди зберегти")))
         r = QHBoxLayout()
         self.dir_edit = LineEdit()
         docs = os.path.expanduser("~/Documents")
         self.dir_edit.setText(settings.get("report_dir") or (docs if os.path.isdir(docs) else os.path.expanduser("~")))
         r.addWidget(self.dir_edit, 1)
-        b = PushButton("📂")
-        b.setFixedWidth(44)
+        b = TransparentToolButton(FIF.FOLDER)
+        b.setToolTip(_T("Вибрати папку…"))
         b.clicked.connect(self._pick_dir)
         r.addWidget(b)
         c.body.addLayout(r)
@@ -603,7 +607,7 @@ class MetricsExportDialog(QDialog):
 
     def _build_schedule(self):
         cfg = sched.config()
-        c = Card(_T("⏰ Розклад автозвітів"), _T("Програма сама сформує звіт у вказану папку (поки вона запущена). "
+        c = Card(plain(_T("⏰ Розклад автозвітів")), _T("Програма сама сформує звіт у вказану папку (поки вона запущена). "
                                                  "Пристрої, формати й вміст — як обрано в цьому вікні; без вибору — "
                                                  "усі пристрої з даними."))
         self.sch_on = CheckBox(_T("Формувати звіт автоматично"))
@@ -638,7 +642,7 @@ class MetricsExportDialog(QDialog):
         self.sch_period.setCurrentIndex(per.index(cfg["period"]) if cfg["period"] in per else 1)
         r.addWidget(self.sch_period)
         r.addStretch(1)
-        b = PushButton(_T("💾 Зберегти розклад"))
+        b = icon_button(_T("💾 Зберегти розклад"))
         b.clicked.connect(self._save_schedule)
         r.addWidget(b)
         c.body.addLayout(r)
@@ -658,7 +662,7 @@ class MetricsExportDialog(QDialog):
         col = QVBoxLayout()
         col.setSpacing(2)
         self.status = CaptionLabel("")
-        self.status.setStyleSheet("color:#94a3b8;")
+        set_secondary(self.status)
         col.addWidget(self.status)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
@@ -668,14 +672,14 @@ class MetricsExportDialog(QDialog):
         self.progress.hide()
         col.addWidget(self.progress)
         r.addLayout(col, 1)
-        self.btn_folder = PushButton(_T("📂 Відкрити папку"))
+        self.btn_folder = icon_button(_T("📂 Відкрити папку"))
         self.btn_folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.dir_edit.text())))
         self.btn_folder.hide()
         r.addWidget(self.btn_folder)
         b_close = PushButton(_T("Закрити"))
         b_close.clicked.connect(self.reject)
         r.addWidget(b_close)
-        self.btn_go = PrimaryPushButton(_T("📄 Сформувати звіт"))
+        self.btn_go = icon_button(_T("📄 Сформувати звіт"), PrimaryPushButton)
         self.btn_go.setMinimumWidth(200)
         self.btn_go.clicked.connect(self.generate)
         r.addWidget(self.btn_go)
@@ -883,7 +887,7 @@ class MetricsExportDialog(QDialog):
             name, col = ra.grade(s)
             self.ring.set(s, col, name)
         else:
-            self.ring.set(None, "#94a3b8", _T("оцінка"))
+            self.ring.set(None, color("text_secondary"), _T("оцінка"))
         counts = {}
         for c in sel:
             counts[c.verdict] = counts.get(c.verdict, 0) + 1
@@ -957,7 +961,7 @@ class MetricsExportDialog(QDialog):
         self.btn_go.setEnabled(False)
         self.btn_folder.hide()
         self.progress.show()
-        self.status.setStyleSheet("color:#94a3b8;")
+        set_secondary(self.status)
         self.progress.setValue(0)
         self.thread = _ReportThread(self.store, items, self.meta, outputs, opts)
         self.thread.progress.connect(lambda v, t: (self.progress.setValue(v), self.status.setText(f"{v}%  {t}")))
@@ -967,8 +971,8 @@ class MetricsExportDialog(QDialog):
 
     def _done(self, paths):
         self.progress.setValue(100)
-        self.status.setText("✅ " + _T("Готово: ") + ", ".join(os.path.basename(p) for p in paths))
-        self.status.setStyleSheet("color:#22c55e;")
+        self.status.setText(_T("Готово: ") + ", ".join(os.path.basename(p) for p in paths))
+        tone_label(self.status, "ok")
         self.btn_folder.show()
         self._update_summary()
         if self.chk_open.isChecked():
@@ -978,7 +982,7 @@ class MetricsExportDialog(QDialog):
 
     def _failed(self, msg):
         self.status.setText(_T("Помилка"))
-        self.status.setStyleSheet("color:#ef4444;")
+        tone_label(self.status, "err")
         self._update_summary()
         QMessageBox.critical(self, _T("Звіт"), msg)
 

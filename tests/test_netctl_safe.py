@@ -4,12 +4,17 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 
 import pytest
 
 from ssh.netctl import detect, nm, safe, wpa
 from ssh.netctl.models import Capabilities, Route
+
+# sh з Git for Windows інакше обробляє CRLF/шляхи — тести, що запускають згенеровані скрипти, лише на POSIX.
+_NO_SH = sys.platform == "win32" or not shutil.which("sh")
+
 
 NetctlError = safe.NetctlError
 U1 = "11111111-2222-3333-4444-555555555555"
@@ -192,7 +197,7 @@ def _sh(cmd):
     return subprocess.run(["sh", "-c", shlex.split(cmd)[2]], check=False, capture_output=True, text=True).stdout
 
 
-@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+@pytest.mark.skipif(_NO_SH, reason="немає sh")
 def test_decision_protocol_is_atomic(tmp_path):
     """Функціональна перевірка підтвердження/статусу/відкату на штучному каталозі стану (без nmcli)."""
     import os
@@ -215,7 +220,7 @@ def test_decision_protocol_is_atomic(tmp_path):
     assert safe.parse_status(_sh(safe.build_status(oid))) == "unknown"
 
 
-@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+@pytest.mark.skipif(_NO_SH, reason="немає sh")
 def test_guarded_stdin_marker_and_notroot():
     """Скрипт без маркера в stdin зупиняється до будь-яких змін; з маркером доходить до перевірки root."""
     import os
@@ -230,7 +235,7 @@ def test_guarded_stdin_marker_and_notroot():
         assert "EDT_ABORT notroot" in r2.stdout
 
 
-@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+@pytest.mark.skipif(_NO_SH, reason="немає sh")
 def test_failing_wpa_step_is_isolated_in_subshell(tmp_path):
     """`exit 1` у кроці wpa не має зупиняти весь скрипт: EDT_STEP fail, allfailed, відкат. wpa_cli — заглушка."""
     bindir = tmp_path / "bin"
@@ -304,7 +309,7 @@ def _run_in(cmd, bindir):
                           env=env).stdout
 
 
-@pytest.mark.skipif(not shutil.which("sh") or not shutil.which("setsid"), reason="немає sh/setsid")
+@pytest.mark.skipif(_NO_SH or not shutil.which("setsid"), reason="немає sh/setsid")
 def test_status_left_and_detached_revert(tmp_path):
     """left= рахується з лічильника сторожа; revert_now фіксує рішення і запускає revert.sh відокремлено."""
     import os
@@ -345,7 +350,7 @@ def _overlap_run(root):
     return subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False).stdout.strip()
 
 
-@pytest.mark.skipif(not shutil.which("sh") or not os.path.exists("/proc/self/cmdline"), reason="немає sh або /proc")
+@pytest.mark.skipif(_NO_SH or not os.path.exists("/proc/self/cmdline"), reason="немає sh або /proc")
 def test_overlap_guard_aborts_when_other_op_alive(tmp_path):
     """Захист від накладання: лише процес САМЕ тієї операції, нерішені/незавершені рішення, у межах T+420 с."""
     oid = "0123456789abcdef"
@@ -375,7 +380,7 @@ def test_overlap_guard_aborts_when_other_op_alive(tmp_path):
         proc.wait()
 
 
-@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+@pytest.mark.skipif(_NO_SH, reason="немає sh")
 def test_confirm_cp_marks_confirming_until_destroy(tmp_path):
     """cp: до успішного CheckpointDestroy рішення — confirming (статус pending, revert_now → busy); невдалий
     Destroy → відкат, а не хибне «confirmed»."""
@@ -421,7 +426,7 @@ def test_confirm_cp_marks_confirming_until_destroy(tmp_path):
         subprocess.run(["rm", "-rf", d], check=False)
 
 
-@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+@pytest.mark.skipif(_NO_SH, reason="немає sh")
 def test_steps_skip_after_decision_and_revert_waits_for_steps():
     s = safe.build_guarded(["true", "true"], "nm", 45, op_id=OID).script
     assert 'if [ -d "$D/decided" ]; then echo "EDT_STEP 1 skip"' in s
@@ -433,7 +438,7 @@ def test_steps_skip_after_decision_and_revert_waits_for_steps():
     _syntax_ok(rv)
 
 
-@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+@pytest.mark.skipif(_NO_SH, reason="немає sh")
 def test_status_reports_dead_watchdog():
     oid = os.urandom(8).hex()
     d = f"/tmp/edt-net-{oid}"

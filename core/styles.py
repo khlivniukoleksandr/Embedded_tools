@@ -4,6 +4,7 @@ setup_app_theme(app) викликається один раз при запус�
 зміну схеми кольорів ОС (для вибору "system"). apply_theme(app) можна викликати будь-коли — якщо тема й акцент не
 змінились, він нічого не робить."""
 
+import gc
 import os
 import sys
 import tempfile
@@ -278,6 +279,26 @@ def _apply_font(app):
         app.setFont(font)
 
 
+def _set_fluent_theme(dark, accent):
+    """setTheme/setThemeColor обходять WeakKeyDictionary віджетів qfluentwidgets: якщо збирач сміття посеред обходу
+    знищить віджет (з попереднього вікна/тесту), буде "RuntimeError: dictionary changed size during iteration" —
+    у слоті PyQt6 це аварійне завершення процесу. Тому GC на час виклику вимкнений, а збій повторюється."""
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        for attempt in range(3):
+            try:
+                setTheme(Theme.DARK if dark else Theme.LIGHT, save=False)
+                setThemeColor(QColor(accent), save=False)
+                return
+            except RuntimeError:
+                if attempt == 2:
+                    raise
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
 def apply_theme(app):
     """Застосувати поточну тему (світла / темна / системна) й акцент до всього застосунку.
     Повертає True, якщо щось змінилось (False — тема й акцент ті самі, нічого не робилось)."""
@@ -289,8 +310,7 @@ def apply_theme(app):
         app.setStyle("Fusion")
     _apply_font(app)
     t = tok(dark, accent)
-    setTheme(Theme.DARK if dark else Theme.LIGHT, save=False)
-    setThemeColor(QColor(accent), save=False)
+    _set_fluent_theme(dark, accent)
     app.setPalette(app_palette(t))
     app.setStyleSheet(app_qss(t))
     _state["sig"] = sig

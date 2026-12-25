@@ -20,6 +20,16 @@ _TEST_HOME = os.environ.get("EDT_TEST_HOME") or tempfile.mkdtemp(prefix="edt_tes
 os.environ["EDT_TEST_HOME"] = os.environ["SSHFM_HOME"] = _TEST_HOME
 
 
+def _print_excepthook(exc_type, exc, tb):
+    """Виняток у Qt-слоті/подієвому обробнику з типовим sys.excepthook PyQt6 перетворює на abort() усього процесу
+    (на CI видно лише «Fatal Python error: Aborted»). Друкуємо traceback, щоб було видно винний слот."""
+    import traceback
+    traceback.print_exception(exc_type, exc, tb)
+
+
+sys.excepthook = _print_excepthook
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _data_home():
     """Профілі, налаштування й crash.log тестів не змішуються з даними користувача."""

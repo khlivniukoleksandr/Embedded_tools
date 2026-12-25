@@ -2,6 +2,7 @@
 import shlex
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -23,6 +24,10 @@ from ssh.netctl.models import (
 U1 = "11111111-2222-3333-4444-555555555555"
 U2 = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 U3 = "99999999-8888-7777-6666-555555555555"
+
+# sh з Git for Windows інакше обробляє CRLF/шляхи — тести, що запускають згенеровані скрипти, лише на POSIX.
+_NO_SH = sys.platform == "win32" or not shutil.which("sh")
+
 
 SCAN = (
     " :Home\\: 5G:AA\\:BB\\:CC\\:DD\\:EE\\:01:70:WPA2:36:5180 MHz\n"
@@ -327,7 +332,7 @@ def _run_sh(script, stdin):
                           check=False)
 
 
-@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+@pytest.mark.skipif(_NO_SH, reason="немає sh")
 def test_stdin_marker_protocol():
     """Cmd із секретом локально (лише printf): зайві рядки перед маркером ігноруються, без маркера — abort."""
     from ssh.netctl.models import Cmd

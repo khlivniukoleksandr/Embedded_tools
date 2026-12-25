@@ -3,6 +3,7 @@
 from core.i18n import _T, _TF
 import time
 
+from PyQt6 import sip
 from PyQt6.QtCore import Qt, QPoint, pyqtSignal, QTimer
 from PyQt6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
@@ -10,6 +11,7 @@ from PyQt6.QtWidgets import (
     QAbstractItemView, QHeaderView
 )
 from qfluentwidgets import LineEdit, PushButton, BodyLabel
+from qfluentwidgets import FluentIcon as FIF
 
 from . import profiles_io
 from core.app_settings import settings
@@ -159,6 +161,12 @@ class ProfileSidebar(QWidget):
 
         self.tree = ProfileTree()
         lay.addWidget(self.tree, 1)
+
+        self.btn_discover = PushButton(FIF.SEARCH, _T("Знайти пристрої в мережі"))
+        self.btn_discover.setToolTip(_T("Знайти плати й комп'ютери в локальній мережі та додати їх як SSH-профілі"))
+        self.btn_discover.clicked.connect(lambda: self.show_discovery())
+        lay.addWidget(self.btn_discover)
+        self._discovery = None
 
         self.footer = BodyLabel("")
         self.footer.setStyleSheet("color:#7d8590; font-size:11px;")
@@ -381,6 +389,19 @@ class ProfileSidebar(QWidget):
                 self.status[new] = self.status.pop(name)
             self._changed()
 
+    def show_discovery(self):
+        """Вікно пошуку пристроїв у мережі (одне на панель): нові профілі одразу з'являються в дереві,
+        «Підключитись» відкриває вкладку так само, як подвійний клік по профілю."""
+        from .discovery_dialog import open_discovery
+        dlg = self._discovery
+        if dlg is not None and not sip.isdeleted(dlg) and dlg.isVisible():
+            dlg.raise_()
+            dlg.activateWindow()
+            return dlg
+        self._discovery = open_discovery(self.window(), on_added=lambda _n: self._changed(),
+                                         on_connect=lambda n: self.open_requested.emit([n]))
+        return self._discovery
+
     def new_group(self):
         name, ok = QInputDialog.getText(self, _T("Нова група"), _T("Назва групи:"))
         name = (name or "").strip()
@@ -522,5 +543,7 @@ class ProfileSidebar(QWidget):
         else:
             act(_T("➕ Новий профіль"), self.new_profile)
             act(_T("📁 Нова група"), self.new_group)
+            menu.addSeparator()
+            act(_T("🔎 Знайти пристрої в мережі…"), self.show_discovery)
         if not menu.isEmpty():
             menu.exec(self.tree.viewport().mapToGlobal(pos))

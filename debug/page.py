@@ -10,15 +10,16 @@ from collections import deque
 
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QTextCursor
-from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QListWidget,
+from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QListWidget,
                              QListWidgetItem,
                              QMessageBox, QPlainTextEdit, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
-                             QVBoxLayout, QWidget)
-from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton)
+                             QSizePolicy, QVBoxLayout, QWidget)
+from qfluentwidgets import (FluentIcon as FIF, BodyLabel, CaptionLabel, CheckBox, ComboBox, EditableComboBox, LineEdit,
+                            PrimaryPushButton, PushButton, ToolButton)
 
 from core.app_settings import settings
 from core.charts import LineChart
-from core.ui import Card, Chip, PageHeader, copy_text, field, kind_color, mono_font, parse_int
+from core.ui import Card, PageHeader, StatusBadge, copy_text, field, kind_color, mono_font, parse_int, set_secondary
 from serial_tools.ports import PortWatcher
 from . import backends as be
 from . import itm, rtt, svd
@@ -180,16 +181,19 @@ class DebugPage(QWidget):
         hdr = PageHeader("🐞", _T("Налагодження"),
                          _T("SWD/JTAG через ST-Link, CMSIS-DAP, J-Link (pyOCD) або OpenOCD: RTT-консоль, регістри "
                          "периферії з SVD, пам'ять і живі змінні, SWO/ITM — без IDE"))
-        self.chip = Chip(_T("Не підключено"), "dim")
-        hdr.right.addWidget(self.chip)
+        self.chip = StatusBadge(_T("Не підключено"), "neutral")
+        hdr.right.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(hdr)
         lay.addWidget(self._build_conn())
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_rtt(), "📟 RTT")
-        self.tabs.addTab(self._build_regs(), _T("🧾 Регістри (SVD)"))
-        self.tabs.addTab(self._build_mem(), _T("🧠 Пам'ять і змінні"))
-        self.tabs.addTab(self._build_swo(), "📡 SWO / ITM")
+        self.tabs.addTab(self._build_rtt(), "RTT")
+        self.tabs.addTab(self._build_regs(), _T("Регістри (SVD)"))
+        self.tabs.addTab(self._build_mem(), _T("Пам'ять і змінні"))
+        self.tabs.addTab(self._build_swo(), "SWO / ITM")
+        # бажана висота вкладок не роздуває сторінку (інакше на 1366×768 з'являється прокрутка) — лише мінімум
+        self.tabs.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        self.tabs.setMinimumHeight(300)
         lay.addWidget(self.tabs, 1)
         self._set_connected(False)
 
@@ -203,7 +207,7 @@ class DebugPage(QWidget):
     def _done(self, tok, res, err):
         cb = self._cbs.pop(tok, None)
         if err:
-            self.chip.set(f"✖ {err[:120]}", "err")
+            self.chip.set(err[:120], "err")
             self.chip.setToolTip(err)
             return
         if cb:
@@ -222,7 +226,7 @@ class DebugPage(QWidget):
         self.probe = ComboBox()
         self.probe.setMinimumWidth(260)
         r.addLayout(field(_T("Програматор"), self.probe), 2)
-        b = PushButton("⟳")
+        b = ToolButton(FIF.SYNC)
         b.setToolTip(_T("Шукати програматори"))
         b.clicked.connect(self.refresh_probes)
         r.addLayout(field(" ", b))
@@ -258,25 +262,26 @@ class DebugPage(QWidget):
         self.elf.setText(settings.get("dbg_elf") or "")
         self.elf.textChanged.connect(lambda t: settings.put(dbg_elf=t))
         r.addLayout(field("ELF", self.elf), 2)
-        b = PushButton("📂")
+        b = ToolButton(FIF.FOLDER)
+        b.setToolTip(_T("Обрати ELF"))
         b.clicked.connect(self._pick_elf)
         r.addLayout(field(" ", b))
         c.body.addLayout(r)
         r = QHBoxLayout()
-        self.btn_conn = PrimaryPushButton(_T("🔌 Підключитися"))
+        self.btn_conn = PrimaryPushButton(FIF.CONNECT, _T("Підключитися"))
         self.btn_conn.clicked.connect(self.toggle_connect)
         r.addWidget(self.btn_conn)
         self.ctl = []
-        for t, fn in (("⏸ Halt", lambda: self._call(lambda: self.w.target.halt())),
-                      ("▶ Resume", lambda: self._call(lambda: self.w.target.resume())),
-                      ("🔁 Reset", lambda: self._call(lambda: self.w.target.reset(False))),
-                      ("⏮ Reset + Halt", lambda: self._call(lambda: self.w.target.reset(True)))):
-            b = PushButton(t)
+        for ic, t, fn in ((FIF.PAUSE, "Halt", lambda: self._call(lambda: self.w.target.halt())),
+                          (FIF.PLAY, "Resume", lambda: self._call(lambda: self.w.target.resume())),
+                          (FIF.UPDATE, "Reset", lambda: self._call(lambda: self.w.target.reset(False))),
+                          (FIF.UPDATE, "Reset + Halt", lambda: self._call(lambda: self.w.target.reset(True)))):
+            b = PushButton(ic, t)
             b.clicked.connect(fn)
             r.addWidget(b)
             self.ctl.append(b)
         r.addStretch(1)
-        self.core_lbl = QLabel("")
+        self.core_lbl = set_secondary(CaptionLabel(""))
         self.core_lbl.setFont(mono_font(10))
         r.addWidget(self.core_lbl)
         c.body.addLayout(r)
@@ -329,7 +334,7 @@ class DebugPage(QWidget):
         else:
             settings.put(dbg_oo_iface=self.oo_iface.text(), dbg_oo_target=self.oo_target.text())
             t = be.OpenOcdTarget(interface_cfg=self.oo_iface.text().strip(), target_cfg=self.oo_target.text().strip())
-        self.chip.set(_T("⏳ Підключення…"), "info")
+        self.chip.set(_T("Підключення…"), "info")
 
         def fn():
             t.connect()
@@ -353,13 +358,15 @@ class DebugPage(QWidget):
         self._call(fn, lambda name: self._set_connected(True, name), need_target=False)
 
     def _set_connected(self, ok, name=""):
-        self.btn_conn.setText(_T("✖ Відключитися") if ok else _T("🔌 Підключитися"))
+        self.btn_conn.setText(_T("Відключитися") if ok else _T("Підключитися"))
+        self.btn_conn.setIcon(FIF.CLOSE if ok else FIF.CONNECT)
         for b in self.ctl:
             b.setEnabled(ok)
-        self.chip.set(f"● {name}" if ok else _T("Не підключено"), "ok" if ok else "dim")
+        self.chip.set(name if ok else _T("Не підключено"), "ok" if ok else "dim")
         if not ok:
             self.core_lbl.setText("")
-            self.rtt_btn.setText(_T("▶ Старт RTT"))
+            self.rtt_btn.setText(_T("Старт RTT"))
+            self.rtt_btn.setIcon(FIF.PLAY)
 
     def _status(self, st):
         s = st.get("state", "?")
@@ -369,7 +376,7 @@ class DebugPage(QWidget):
         self.core_lbl.setText(txt)
 
     def _lost(self, err):
-        self.chip.set(_TF("⚠ Зв'язок втрачено: {0}", err[:80]), "warn")
+        self.chip.set(_TF("Зв'язок втрачено: {0}", err[:80]), "warn")
 
     # ------------------------------ RTT ------------------------------
     def _build_rtt(self):
@@ -388,16 +395,17 @@ class DebugPage(QWidget):
         self.rtt_addr = LineEdit()
         self.rtt_addr.setPlaceholderText(_T("або адреса _SEGGER_RTT (з ELF — автоматично)"))
         r.addLayout(field(_T("Адреса блоку"), self.rtt_addr), 1)
-        self.rtt_btn = PrimaryPushButton(_T("▶ Старт RTT"))
+        self.rtt_btn = PrimaryPushButton(FIF.PLAY, _T("Старт RTT"))
         self.rtt_btn.clicked.connect(self.toggle_rtt)
         r.addLayout(field(" ", self.rtt_btn))
-        self.rtt_info = Chip("", "dim")
+        self.rtt_info = StatusBadge(_T("RTT не запущено"), "neutral")
         r.addLayout(field(" ", self.rtt_info))
         lay.addLayout(r)
         self.rtt_out = QPlainTextEdit()
         self.rtt_out.setReadOnly(True)
         self.rtt_out.setFont(mono_font(10))
         self.rtt_out.setMaximumBlockCount(20000)
+        self.rtt_out.setPlaceholderText(_T("Вивід RTT з'явиться тут: підключіться до МК і натисніть «Старт RTT»."))
         lay.addWidget(self.rtt_out, 1)
         r = QHBoxLayout()
         self.rtt_in = LineEdit()
@@ -407,10 +415,11 @@ class DebugPage(QWidget):
         self.rtt_eol = ComboBox()
         self.rtt_eol.addItems(["\\n", "\\r\\n", _T("без")])
         r.addWidget(self.rtt_eol)
-        b = PushButton("🧹")
+        b = ToolButton(FIF.BROOM)
+        b.setToolTip(_T("Очистити"))
         b.clicked.connect(self.rtt_out.clear)
         r.addWidget(b)
-        b = PushButton("💾")
+        b = ToolButton(FIF.SAVE)
         b.setToolTip(_T("Зберегти лог"))
         b.clicked.connect(self._rtt_save)
         r.addWidget(b)
@@ -432,7 +441,8 @@ class DebugPage(QWidget):
     def toggle_rtt(self):
         if self.w.rtt:
             self.w.rtt = None
-            self.rtt_btn.setText(_T("▶ Старт RTT"))
+            self.rtt_btn.setText(_T("Старт RTT"))
+            self.rtt_btn.setIcon(FIF.PLAY)
             self.rtt_info.set(_T("Зупинено"), "dim")
             return
         addr = parse_int(self.rtt_addr.text()) if self.rtt_addr.text().strip() else self._elf_symbol("_SEGGER_RTT")
@@ -450,8 +460,9 @@ class DebugPage(QWidget):
     def _rtt_started(self, res):
         a, r = res
         names = ", ".join(f"{c.index}:{c.name or '—'}({c.size})" for c in r.up)
-        self.rtt_info.set(_TF('● блок 0x{0:08X} · up {1} · down {2}', a, names, len(r.down)), "ok")
-        self.rtt_btn.setText(_T("⏹ Стоп RTT"))
+        self.rtt_info.set(_TF('блок 0x{0:08X} · up {1} · down {2}', a, names, len(r.down)), "ok")
+        self.rtt_btn.setText(_T("Стоп RTT"))
+        self.rtt_btn.setIcon(FIF.CLOSE)
         if not self.rtt_addr.text().strip():
             self.rtt_addr.setText(f"0x{a:08X}")
 
@@ -496,12 +507,11 @@ class DebugPage(QWidget):
         self.svd_combo.setMinimumWidth(240)
         self.svd_combo.currentIndexChanged.connect(self._svd_selected)
         r.addLayout(field(_T("Опис чипа (SVD)"), self.svd_combo))
-        b = PushButton(_T("📂 Файл SVD…"))
+        b = PushButton(FIF.FOLDER, _T("Файл SVD…"))
         b.setToolTip(_T("Зі STM32CubeIDE, Keil-пака або github.com/cmsis-svd/cmsis-svd-data"))
         b.clicked.connect(self._svd_open)
         r.addLayout(field(" ", b))
-        self.svd_info = QLabel("")
-        self.svd_info.setStyleSheet("color: gray;")
+        self.svd_info = set_secondary(CaptionLabel(""))
         r.addLayout(field(" ", self.svd_info), 1)
         self.chk_write = CheckBox(_T("Дозволити запис"))
         self.chk_write.setToolTip(_T("Зміна регістрів периферії на живому МК може його «покласти» — вмикайте свідомо"))
@@ -523,7 +533,7 @@ class DebugPage(QWidget):
         ml = QVBoxLayout(mid)
         ml.setContentsMargins(6, 0, 0, 0)
         r = QHBoxLayout()
-        b = PrimaryPushButton(_T("📖 Прочитати периферію"))
+        b = PrimaryPushButton(FIF.VIEW, _T("Прочитати периферію"))
         b.clicked.connect(self._read_peripheral)
         r.addWidget(b)
         self.reg_auto = CheckBox(_T("Оновлювати щосекунди"))
@@ -676,7 +686,7 @@ class DebugPage(QWidget):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
         split = QSplitter(Qt.Orientation.Horizontal)
-        left = Card(_T("🧠 Пам'ять"))
+        left = Card(_T("Пам'ять"))
         r = QHBoxLayout()
         self.mem_addr = LineEdit()
         self.mem_addr.setText("0x20000000")
@@ -687,7 +697,7 @@ class DebugPage(QWidget):
             self.mem_len.addItem(_TF('{0} Б', v), userData=v)
         self.mem_len.setCurrentIndex(1)
         r.addWidget(self.mem_len)
-        b = PrimaryPushButton(_T("📖 Читати"))
+        b = PrimaryPushButton(FIF.VIEW, _T("Читати"))
         b.clicked.connect(self._mem_read)
         r.addWidget(b)
         self.mem_auto = CheckBox(_T("Авто"))
@@ -706,15 +716,15 @@ class DebugPage(QWidget):
         self.mem_wdata = LineEdit()
         self.mem_wdata.setPlaceholderText(_T("байти HEX, напр. 01 00 00 00"))
         r.addWidget(self.mem_wdata, 1)
-        b = PushButton(_T("✏ Записати"))
+        b = PushButton(FIF.EDIT, _T("Записати"))
         b.clicked.connect(self._mem_write)
         r.addWidget(b)
         left.body.addLayout(r)
         split.addWidget(left)
 
-        right = Card(_T("👁 Живі змінні (з ELF)"))
+        right = Card(_T("Живі змінні (з ELF)"))
         r = QHBoxLayout()
-        b = PushButton(_T("⟳ Завантажити символи з ELF"))
+        b = PushButton(FIF.SYNC, _T("Завантажити символи з ELF"))
         b.clicked.connect(self._load_symbols)
         r.addWidget(b)
         self.sym_filter = LineEdit()
@@ -731,7 +741,7 @@ class DebugPage(QWidget):
         self.watch_type = ComboBox()
         for t in ("unsigned", "signed", "float", "double", "hex"):
             self.watch_type.addItem(t)
-        r.addWidget(QLabel(_T("Тип нових:")))
+        r.addWidget(BodyLabel(_T("Тип нових:")))
         r.addWidget(self.watch_type)
         self.watch_period = ComboBox()
         for t, v in ((_T("10 Гц"), 0.1), (_T("2 Гц"), 0.5), (_T("1 Гц"), 1.0)):
@@ -740,7 +750,7 @@ class DebugPage(QWidget):
         self.watch_period.currentIndexChanged.connect(lambda *_: setattr(self.w, "watch_period",
                                                                          self.watch_period.currentData()))
         r.addWidget(self.watch_period)
-        b = PushButton("－")
+        b = ToolButton(FIF.REMOVE)
         b.setToolTip(_T("Прибрати вибрану"))
         b.clicked.connect(self._del_watch)
         r.addWidget(b)
@@ -904,7 +914,7 @@ class DebugPage(QWidget):
         self.swo_ports.setToolTip(_T("Стимул-порти для показу, через кому (0 — printf)"))
         self.swo_ports.setFixedWidth(90)
         r.addLayout(field(_T("ITM-порти"), self.swo_ports))
-        self.swo_btn = PrimaryPushButton(_T("▶ Старт"))
+        self.swo_btn = PrimaryPushButton(FIF.PLAY, _T("Старт"))
         self.swo_btn.clicked.connect(self.toggle_swo)
         r.addLayout(field(" ", self.swo_btn))
         r.addStretch(1)
@@ -914,23 +924,23 @@ class DebugPage(QWidget):
         self.swo_cpu.setText("72000000")
         self.swo_cpu.setFixedWidth(120)
         r.addLayout(field(_T("Частота ядра, Гц"), self.swo_cpu))
-        b = PushButton(_T("📋 Команда OpenOCD для SWO"))
+        b = PushButton(FIF.COPY, _T("Команда OpenOCD для SWO"))
         b.clicked.connect(lambda: copy_text(itm.openocd_swo_command(parse_int(self.swo_cpu.text(), 72_000_000),
                                                                     parse_int(self.swo_baud.text(), 2_000_000))))
         r.addLayout(field(" ", b))
-        self.swo_stats = QLabel("")
-        self.swo_stats.setStyleSheet("color: gray;")
+        self.swo_stats = set_secondary(CaptionLabel(""))
         r.addLayout(field(" ", self.swo_stats), 1)
         lay.addLayout(r)
         self.swo_out = QPlainTextEdit()
         self.swo_out.setReadOnly(True)
         self.swo_out.setFont(mono_font(10))
         self.swo_out.setMaximumBlockCount(20000)
+        self.swo_out.setPlaceholderText(_T("Вивід SWO/ITM з'явиться тут після «Старт»."))
         lay.addWidget(self.swo_out, 1)
-        hint = QLabel(_T("У прошивці: ITM_SendChar() (CMSIS) або _write() → ITM. Без OpenOCD можна під'єднати пін SWO "
+        hint = CaptionLabel(_T("У прошивці: ITM_SendChar() (CMSIS) або _write() → ITM. Без OpenOCD можна під'єднати пін SWO "
                       "(PB3 на STM32F1/F4) до RX будь-якого USB-UART, що тягне 2 Мбод, і обрати «USB-UART»."))
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: gray;")
+        set_secondary(hint)
         lay.addWidget(hint)
         self.swo_thread = None
         self._swo_src_changed()
@@ -945,7 +955,8 @@ class DebugPage(QWidget):
         if self.swo_thread:
             self.swo_thread.stop()
             self.swo_thread = None
-            self.swo_btn.setText(_T("▶ Старт"))
+            self.swo_btn.setText(_T("Старт"))
+            self.swo_btn.setIcon(FIF.PLAY)
             return
         ports = {int(x) for x in self.swo_ports.text().replace(" ", "").split(",") if x.isdigit()} or {0}
         if self.swo_src.currentData() == "tcp":
@@ -957,7 +968,8 @@ class DebugPage(QWidget):
         self.swo_thread.text.connect(self._swo_text)
         self.swo_thread.failed.connect(lambda e: (self.swo_out.appendPlainText(f"✖ {e}"), self.toggle_swo()))
         self.swo_thread.start()
-        self.swo_btn.setText(_T("⏹ Стоп"))
+        self.swo_btn.setText(_T("Стоп"))
+        self.swo_btn.setIcon(FIF.CLOSE)
 
     def _swo_text(self, text, stats):
         cur = self.swo_out.textCursor()

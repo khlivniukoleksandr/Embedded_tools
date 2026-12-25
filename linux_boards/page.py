@@ -10,12 +10,14 @@ from PyQt6.QtCore import QProcess, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                              QHeaderView, QInputDialog, QLabel, QLineEdit, QMessageBox, QProgressBar, QScrollArea,
-                             QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
-from qfluentwidgets import CheckBox, LineEdit, PasswordLineEdit, PrimaryPushButton, PushButton
+                             QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+from qfluentwidgets import (FluentIcon as FIF, BodyLabel, CaptionLabel, CheckBox, LineEdit, PasswordLineEdit,
+                            PrimaryPushButton, PushButton)
 
 from cameras.view import Jobs
 from core.app_settings import settings
-from core.ui import Card, Chip, LogView, PageHeader, is_dark, mono_font
+from core.ui import (Card, EmptyState, LogView, PageHeader, StatusBadge, is_dark, kind_color, mono_font,
+                     set_secondary)
 from core.widgets import HistoryLineEdit
 from . import flash as fl
 from . import hostnet
@@ -24,6 +26,7 @@ from .link import AdbLink, LinkError, SshLink, check
 
 LEVEL_KIND = {"err": "err", "warn": "warn", "info": "info", "ok": "ok"}
 LEVEL_ICON = {"err": "⛔", "warn": "⚠️", "info": "ℹ️", "ok": "✅"}
+LEVEL_TEXT = {"err": _T("Важливо"), "warn": _T("Увага"), "info": _T("Порада"), "ok": _T("Гаразд")}
 
 
 def _wrap(widget):
@@ -49,9 +52,8 @@ def _row(*widgets, stretch=True):
 
 
 def _note(text):
-    l = QLabel(text)
+    l = set_secondary(BodyLabel(text))
     l.setWordWrap(True)
-    l.setStyleSheet("color: gray;")
     l.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return l
 
@@ -85,6 +87,7 @@ class LinuxBoardsPage(QWidget):
                                      "перше налаштування, піни, мережа, прошивка")))
         root.addWidget(self._build_connection())
         self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
         self.tabs.addTab(_wrap(self._build_overview()), _T("Огляд"))
         self.tabs.addTab(_wrap(self._build_setup()), _T("Перше налаштування"))
         self.tabs.addTab(_wrap(self._build_pins()), _T("Піни й інтерфейси"))
@@ -94,11 +97,15 @@ class LinuxBoardsPage(QWidget):
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(self.tabs)
         self.log = LogView(max_lines=3000)
-        self.log.setMinimumHeight(90)
+        self.log.setMinimumHeight(70)
+        self.log.setPlaceholderText(_T("Тут з'явиться журнал: підключення, команди на платі, прошивка…"))
         split.addWidget(self.log)
         split.setStretchFactor(0, 4)
         split.setStretchFactor(1, 1)
-        split.setSizes([620, 150])
+        split.setSizes([620, 110])
+        # бажана висота тіла не роздуває сторінку (інакше на 1366×768 з'являється прокрутка) — лише мінімум
+        split.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        split.setMinimumHeight(320)
         root.addWidget(split, 1)
 
         self.timer = QTimer(self)
@@ -121,24 +128,24 @@ class LinuxBoardsPage(QWidget):
         self.ed_host.setToolTip(_T("Адреса плати для ADB (USB-мережа — 172.32.0.93)"))
         self.btn_connect = PrimaryPushButton(_T("Підключити"))
         self.btn_connect.clicked.connect(self.toggle_connect)
-        self.btn_refresh = PushButton(_T("⟳ Оновити"))
+        self.btn_refresh = PushButton(FIF.SYNC, _T("Оновити"))
         self.btn_refresh.clicked.connect(self.refresh)
-        self.chip = Chip(_T("не підключено"))
-        top.addWidget(QLabel(_T("Через:")))
+        self.chip = StatusBadge(_T("не підключено"), "neutral")
+        top.addWidget(BodyLabel(_T("Через:")))
         top.addWidget(self.cmb_via)
         top.addWidget(self.ed_host)
         top.addWidget(self.btn_connect)
         top.addWidget(self.btn_refresh)
         top.addWidget(self.chip)
         top.addStretch(1)
-        b = PushButton(_T("📖 Документація"))
+        b = PushButton(FIF.VIEW, _T("Документація"))
         b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(L.DOCS)))
         top.addWidget(b)
         card.body.addLayout(top)
         self.lbl_usb = QLabel()
         self.lbl_usb.setWordWrap(True)
         self.lbl_usb.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.btn_hostnet = PushButton(_T("🔧 Налаштувати мережу ПК"))
+        self.btn_hostnet = PushButton(FIF.SETTING, _T("Налаштувати мережу ПК"))
         self.btn_hostnet.clicked.connect(self.setup_hostnet)
         self.btn_hostnet.hide()
         h = QHBoxLayout()
@@ -151,11 +158,11 @@ class LinuxBoardsPage(QWidget):
         cur = self.cmb_via.currentData()
         self.cmb_via.blockSignals(True)
         self.cmb_via.clear()
-        self.cmb_via.addItem(_T("🔌 USB-кабель / мережа (ADB)"), "adb")
+        self.cmb_via.addItem(FIF.CONNECT.qicon(), _T("USB-кабель / мережа (ADB)"), "adb")
         try:
             from ssh import profiles_io
             for name in sorted(profiles_io.load_profiles()):
-                self.cmb_via.addItem(f"🖧 SSH: {name}", "ssh:" + name)
+                self.cmb_via.addItem(FIF.COMMAND_PROMPT.qicon(), f"SSH: {name}", "ssh:" + name)
         except Exception:
             pass
         i = self.cmb_via.findData(cur or settings.get("lf_via") or "adb")
@@ -372,7 +379,15 @@ class LinuxBoardsPage(QWidget):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 8, 0, 0)
+        # плату ще не підключено — замість порожньої картки підказка з кнопкою
+        self.ov_empty = EmptyState(FIF.LEAF, _T("Плата не підключена"),
+                                   _T("Підключіть Luckfox кабелем USB-C — програма знайде її сама, або натисніть "
+                                      "«Підключити»."), _T("Підключити"))
+        self.ov_empty.action_clicked.connect(self.toggle_connect)
+        self.ov_empty.setMinimumHeight(220)
+        v.addWidget(self.ov_empty)
         card = Card(_T("Плата"))
+        self.card_board = card
         self.lbl_model = QLabel()
         f = self.lbl_model.font()
         f.setPointSize(f.pointSize() + 3)
@@ -389,15 +404,15 @@ class LinuxBoardsPage(QWidget):
         self.card_problems.body.addLayout(self.box_problems)
         v.addWidget(self.card_problems)
         self.card_quick = Card(_T("Швидкі дії"))
-        self.btn_cam = PushButton(_T("📷 Камера плати в «Камерах»"))
+        self.btn_cam = PushButton(FIF.CAMERA, _T("Камера плати в «Камерах»"))
         self.btn_cam.setToolTip(_T("rkipc на платі віддає відео з CSI-камери по RTSP: rtsp://<плата>/live/0"))
         self.btn_cam.clicked.connect(self.open_board_camera)
-        self.btn_ssh_open = PushButton(_T("🖥 Відкрити в SSH"))
+        self.btn_ssh_open = PushButton(FIF.COMMAND_PROMPT, _T("Відкрити в SSH"))
         self.btn_ssh_open.clicked.connect(self.open_in_ssh)
-        self.btn_serial = PushButton(_T("📟 UART плати в Serial-моніторі"))
+        self.btn_serial = PushButton(FIF.COMMAND_PROMPT, _T("UART плати в Serial-моніторі"))
         self.btn_serial.setToolTip(_T("Порти /dev/ttyS* плати через SSH (потрібен SSH і python3 на платі)"))
         self.btn_serial.clicked.connect(self.open_board_serial)
-        self.btn_reboot = PushButton(_T("🔁 Перезавантажити"))
+        self.btn_reboot = PushButton(FIF.UPDATE, _T("Перезавантажити"))
         self.btn_reboot.clicked.connect(self.reboot)
         self.card_quick.body.addLayout(_row(self.btn_ssh_open, self.btn_serial, self.btn_cam, self.btn_reboot))
         v.addWidget(self.card_quick)
@@ -433,13 +448,14 @@ class LinuxBoardsPage(QWidget):
         info = self.info
         self.card_quick.setVisible(bool(info))
         self.card_problems.setVisible(bool(info))
+        self.card_board.setVisible(bool(info))
+        self.ov_empty.setVisible(not info)
         if not info:
             return
         self.lbl_model.setText(info.get("board", "?"))
         for r, (k, val) in enumerate(L.summary_rows(info)):
-            a = QLabel(k)
-            a.setStyleSheet("color: gray;")
-            b = QLabel(val)
+            a = set_secondary(CaptionLabel(k))
+            b = BodyLabel(val)
             b.setWordWrap(True)
             b.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.grid_info.addWidget(a, r, 0, Qt.AlignmentFlag.AlignTop)
@@ -447,13 +463,14 @@ class LinuxBoardsPage(QWidget):
         self.grid_info.setColumnStretch(1, 1)
         probs = L.problems(info)
         if not probs:
-            self.box_problems.addWidget(QLabel(_T("✅ Усе гаразд")))
+            self.box_problems.addWidget(StatusBadge(_T("Усе гаразд"), "ok"), 0, Qt.AlignmentFlag.AlignLeft)
         actions = {"ssh": (_T("Увімкнути SSH"), self.enable_ssh), "time": (_T("Синхронізувати час"), self.sync_time),
                    "telnet": (_T("Вимкнути telnet"), lambda: self.set_telnet(False)),
                    "password": (_T("Змінити пароль"), lambda: self.tabs.setCurrentIndex(1))}
         for level, text, act in probs:
             h = QHBoxLayout()
-            lab = QLabel(f"{LEVEL_ICON[level]} {text}")
+            h.addWidget(StatusBadge(LEVEL_TEXT[level], LEVEL_KIND[level]), 0, Qt.AlignmentFlag.AlignTop)
+            lab = BodyLabel(text)
             lab.setWordWrap(True)
             h.addWidget(lab, 1)
             if act in actions:
@@ -478,7 +495,7 @@ class LinuxBoardsPage(QWidget):
         c = Card(_T("Усе рекомендоване одним кліком"),
                  _T("Час із ПК і часовий пояс → SSH (з виправленням образу, якщо треба) → ваш SSH-ключ → "
                     "вимкнути telnet → профіль у розділі SSH. Пароль змінюється окремо нижче."))
-        self.btn_all = PrimaryPushButton(_T("✨ Налаштувати плату"))
+        self.btn_all = PrimaryPushButton(FIF.SETTING, _T("Налаштувати плату"))
         self.btn_all.clicked.connect(self.setup_all)
         c.body.addLayout(_row(self.btn_all))
         v.addWidget(c)
@@ -491,7 +508,7 @@ class LinuxBoardsPage(QWidget):
         self.chk_autotime = CheckBox(_T("Ставити час щоразу при підключенні"))
         self.chk_autotime.setChecked(bool(settings.get("lf_autotime")))
         self.chk_autotime.toggled.connect(lambda v: settings.put(lf_autotime=v))
-        b = PushButton(_T("🕒 Синхронізувати з ПК"))
+        b = PushButton(FIF.DATE_TIME, _T("Синхронізувати з ПК"))
         b.clicked.connect(self.sync_time)
         c.body.addLayout(_row(self.lbl_time, b))
         c.body.addLayout(_row(self.chk_tz, self.chk_autotime))
@@ -501,13 +518,13 @@ class LinuxBoardsPage(QWidget):
         self.lbl_ssh = QLabel()
         self.lbl_ssh.setWordWrap(True)
         c.body.addWidget(self.lbl_ssh)
-        self.btn_ssh = PushButton(_T("🔐 Увімкнути SSH"))
+        self.btn_ssh = PushButton(FIF.VPN, _T("Увімкнути SSH"))
         self.btn_ssh.clicked.connect(self.enable_ssh)
         self.cmb_key = QComboBox()
         self.cmb_key.setMinimumWidth(260)
-        self.btn_key = PushButton(_T("🔑 Додати ключ на плату"))
+        self.btn_key = PushButton(FIF.VPN, _T("Додати ключ на плату"))
         self.btn_key.clicked.connect(self.install_key)
-        self.btn_profile = PushButton(_T("➕ Профіль у розділі SSH"))
+        self.btn_profile = PushButton(FIF.ADD, _T("Профіль у розділі SSH"))
         self.btn_profile.clicked.connect(self.create_profile)
         c.body.addLayout(_row(self.btn_ssh, self.cmb_key, self.btn_key))
         c.body.addLayout(_row(self.btn_profile))
@@ -794,7 +811,7 @@ class LinuxBoardsPage(QWidget):
         title, rows, funcs = self.pins
         self.lbl_pins_title.setText(title or (_T("luckfox-config на платі не знайдено") if self.info else ""))
         self.tbl_pins.setRowCount(len(rows))
-        on_color = QColor("#22c55e")
+        on_color = QColor(kind_color("ok"))
         for r, (lf, lp, rp, rf) in enumerate(rows):
             for c, val in enumerate((" · ".join(x.lstrip("*") for x in lf), lp, rp,
                                      " · ".join(x.lstrip("*") for x in rf))):
@@ -802,9 +819,9 @@ class LinuxBoardsPage(QWidget):
                 if c in (1, 2):
                     it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     if val in ("GND",):
-                        it.setForeground(QColor("#9ca3af"))
+                        it.setForeground(QColor(kind_color("dim")))
                     elif val in ("VBUS", "3V3", "1V8", "VSYS", "5V"):
-                        it.setForeground(QColor("#ef4444"))
+                        it.setForeground(QColor(kind_color("err")))
                 marked = [x for x in (lf if c == 0 else rf if c == 3 else []) if x.startswith("*")]
                 if marked:
                     it.setForeground(on_color)
@@ -1018,7 +1035,7 @@ class LinuxBoardsPage(QWidget):
         b1.clicked.connect(self.pick_image)
         b2 = PushButton(_T("Папка…"))
         b2.clicked.connect(self.pick_image_dir)
-        b3 = PushButton(_T("⬇ Образи Luckfox"))
+        b3 = PushButton(FIF.DOWNLOAD, _T("Образи Luckfox"))
         b3.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(L.IMAGES_URL)))
         h = QHBoxLayout()
         h.addWidget(self.ed_image, 1)
@@ -1033,11 +1050,11 @@ class LinuxBoardsPage(QWidget):
         c = Card(_T("2. Утиліта прошивки"))
         self.lbl_tool = QLabel()
         self.lbl_tool.setWordWrap(True)
-        self.btn_tool = PushButton(_T("⬇ Завантажити upgrade_tool з wiki Luckfox"))
+        self.btn_tool = PushButton(FIF.DOWNLOAD, _T("Завантажити upgrade_tool з wiki Luckfox"))
         self.btn_tool.clicked.connect(self.download_tool)
         self.btn_tool_pick = PushButton(_T("Вказати файл…"))
         self.btn_tool_pick.clicked.connect(self.pick_tool)
-        self.btn_udev = PushButton(_T("🔓 Доступ до USB без sudo (udev)"))
+        self.btn_udev = PushButton(FIF.VPN, _T("Доступ до USB без sudo (udev)"))
         self.btn_udev.clicked.connect(self.install_udev)
         c.body.addWidget(self.lbl_tool)
         c.body.addLayout(_row(self.btn_tool, self.btn_tool_pick, self.btn_udev))
@@ -1047,7 +1064,7 @@ class LinuxBoardsPage(QWidget):
                                              "працює, перезавантажте її в Loader кнопкою нижче."))
         self.lbl_flashdev = QLabel()
         self.lbl_flashdev.setWordWrap(True)
-        self.btn_loader = PushButton(_T("⤵ Перевести підключену плату в режим прошивки"))
+        self.btn_loader = PushButton(FIF.DOWNLOAD, _T("Перевести підключену плату в режим прошивки"))
         self.btn_loader.clicked.connect(self.reboot_loader)
         c.body.addWidget(self.lbl_flashdev)
         c.body.addLayout(_row(self.btn_loader))
@@ -1056,14 +1073,14 @@ class LinuxBoardsPage(QWidget):
         c = Card(_T("4. Прошивка"), _T("Записує весь образ: усі дані й налаштування на платі буде стерто. "
                                        "Якщо плата зараз підключена й працює, програма сама переведе її в режим "
                                        "прошивки."))
-        self.btn_flash = PrimaryPushButton("")
+        self.btn_flash = PrimaryPushButton(FIF.SEND, "")
         self.btn_flash.clicked.connect(self.start_flash)
         self.chk_flash_setup = CheckBox(_T("Після прошивки одразу налаштувати: час, SSH, ваш ключ, без telnet, "
                                            "профіль SSH"))
         self.chk_flash_setup.setChecked(bool(settings.get("lf_setup_after_flash")))
         self.chk_flash_setup.toggled.connect(lambda v: (settings.put(lf_setup_after_flash=v), self._flash_btn_text()))
         self._flash_btn_text()
-        self.btn_flash_stop = PushButton(_T("Зупинити"))
+        self.btn_flash_stop = PushButton(FIF.CLOSE, _T("Зупинити"))
         self.btn_flash_stop.clicked.connect(self.stop_flash)
         self.btn_flash_stop.setEnabled(False)
         self.bar = QProgressBar()
@@ -1322,7 +1339,7 @@ class LinuxBoardsPage(QWidget):
             self.notify.emit(_T("Прошивка не вдалась"), why, "alert")
 
     def _flash_btn_text(self):
-        self.btn_flash.setText(_T("⚡ Прошити й налаштувати") if self.chk_flash_setup.isChecked() else _T("⚡ Прошити"))
+        self.btn_flash.setText(_T("Прошити й налаштувати") if self.chk_flash_setup.isChecked() else _T("Прошити"))
 
     def _flow_begin(self, stage, src=""):
         self._flow = stage
@@ -1390,11 +1407,11 @@ class LinuxBoardsPage(QWidget):
                                            self.run_cmd()) if quick.itemData(i) else None)
         h.addWidget(quick)
         v.addLayout(h)
-        b_up = PushButton(_T("📤 Надіслати файл на плату…"))
+        b_up = PushButton(FIF.SHARE, _T("Надіслати файл на плату…"))
         b_up.clicked.connect(self.upload)
-        b_down = PushButton(_T("📥 Забрати файл з плати…"))
+        b_down = PushButton(FIF.DOWNLOAD, _T("Забрати файл з плати…"))
         b_down.clicked.connect(self.download)
-        b_off = PushButton(_T("⏻ Вимкнути"))
+        b_off = PushButton(FIF.POWER_BUTTON, _T("Вимкнути"))
         b_off.clicked.connect(self.poweroff)
         v.addLayout(_row(b_up, b_down, b_off))
         return w

@@ -11,17 +11,22 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
                              QPlainTextEdit, QProgressBar, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
-                             QVBoxLayout, QWidget)
-from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton, SpinBox)
+                             QSizePolicy, QVBoxLayout, QWidget)
+from qfluentwidgets import (FluentIcon as FIF, CaptionLabel, CheckBox, ComboBox, EditableComboBox, LineEdit,
+                            PrimaryPushButton, PushButton, SpinBox, ToolButton)
 
 from core.app_settings import settings
-from core.ui import Card, Chip, LogView, PageHeader, field, human_size, is_dark, kind_color, mono_font, parse_int
+from core.theme import qcolor
+from core.ui import (Card, LogView, PageHeader, StatusBadge, field, human_size, is_dark, kind_color, mono_font, parse_int,
+                     set_secondary)
 from firmware.common import Cancelled, FirmwareJob, PortLease, PortPicker
 from . import backends as b
 from . import devices as dv
 from . import tools as tl
 
 CH_COLORS = ["#38bdf8", "#f472b6", "#a3e635", "#fbbf24", "#a78bfa", "#34d399", "#fb7185", "#60a5fa"]
+# ті самі відтінки, темніші — для світлої теми (світлі лаймовий і жовтий на білому майже не видно)
+CH_COLORS_LIGHT = ["#0284c7", "#db2777", "#4d7c0f", "#b45309", "#7c3aed", "#047857", "#e11d48", "#2563eb"]
 
 
 class AdapterPicker(QWidget):
@@ -38,7 +43,7 @@ class AdapterPicker(QWidget):
         lay.addLayout(field(_T("Адаптер"), self.combo), 2)
         self.port = PortPicker()
         lay.addLayout(field(_T("Порт Bus Pirate"), self.port), 2)
-        btn = PushButton("⟳")
+        btn = ToolButton(FIF.SYNC)
         btn.setToolTip(_T("Оновити список адаптерів"))
         btn.clicked.connect(self.refresh)
         lay.addLayout(field(" ", btn))
@@ -138,8 +143,8 @@ class Waveform(QWidget):
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        fg = QColor("#d4d4d4" if is_dark() else "#374151")
-        grid = QColor(255, 255, 255, 25) if is_dark() else QColor(0, 0, 0, 25)
+        fg = qcolor("text_secondary")
+        grid = qcolor("divider")
         if not self.data:
             p.setPen(fg)
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, _T("Немає даних — захопіть сигнал або відкрийте .vcd"))
@@ -168,7 +173,8 @@ class Waveform(QWidget):
             hi, lo = y0 + 4, y0 + lane_h - 6
             p.setPen(fg)
             p.drawText(QRectF(4, y0, left - 8, lane_h), Qt.AlignmentFlag.AlignVCenter, name)
-            pen = QPen(QColor(CH_COLORS[i % len(CH_COLORS)]))
+            colors = CH_COLORS if is_dark() else CH_COLORS_LIGHT
+            pen = QPen(QColor(colors[i % len(colors)]))
             pen.setWidthF(1.5)
             p.setPen(pen)
             pts = self.data[name]
@@ -216,7 +222,10 @@ class BusesPage(QWidget):
         self._lease = None
         self.action_buttons = []
         self.log = LogView()
-        self.log.setMinimumHeight(150)
+        self.log.setMinimumHeight(110)
+        self.log.setPlaceholderText(_T("Тут з'явиться хід операцій з адаптером: сканування, читання, запис…"))
+        # бажана висота логу не роздуває сторінку (інакше на 1366×768 з'являється прокрутка) — лише мінімум
+        self.log.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(10)
@@ -225,16 +234,19 @@ class BusesPage(QWidget):
                                  "SPI-flash (flashrom); логічний аналізатор (sigrok) з декодерами протоколів")))
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_i2c(), "🔗 I2C")
-        self.tabs.addTab(self._build_spi(), "🔀 SPI")
-        self.tabs.addTab(self._build_flash(), "💾 SPI-flash (flashrom)")
-        self.tabs.addTab(self._build_la(), _T("📈 Логічний аналізатор"))
+        self.tabs.addTab(self._build_i2c(), "I2C")
+        self.tabs.addTab(self._build_spi(), "SPI")
+        self.tabs.addTab(self._build_flash(), "SPI-flash (flashrom)")
+        self.tabs.addTab(self._build_la(), _T("Логічний аналізатор"))
         lay.addWidget(self.tabs, 3)
         r = QHBoxLayout()
+        r.setSpacing(10)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         r.addWidget(self.progress, 1)
-        self.btn_cancel = PushButton(_T("✖ Скасувати"))
+        self.job_state = StatusBadge(_T("Очікування"), "neutral")
+        r.addWidget(self.job_state)
+        self.btn_cancel = PushButton(FIF.CLOSE, _T("Скасувати"))
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(lambda: self.job and self.job.cancel())
         r.addWidget(self.btn_cancel)
@@ -242,8 +254,8 @@ class BusesPage(QWidget):
         lay.addWidget(self.log, 1)
 
     # ------------------------------ спільне ------------------------------
-    def _act(self, text, fn, primary=False):
-        btn = PrimaryPushButton(text) if primary else PushButton(text)
+    def _act(self, icon, text, fn, primary=False):
+        btn = PrimaryPushButton(icon, text) if primary else PushButton(icon, text)
         btn.clicked.connect(fn)
         self.action_buttons.append(btn)
         return btn
@@ -266,6 +278,7 @@ class BusesPage(QWidget):
         self.btn_cancel.setEnabled(True)
         self.progress.setValue(0)
         if not quiet:
+            self.job_state.set(title + "…", "accent")
             self.log.log(f"▶ {title}", "sys")
         self._t0 = time.time()
         self.job.start()
@@ -288,11 +301,13 @@ class BusesPage(QWidget):
             self.progress.setValue(100)
             self.progress.setFormat(_T("готово"))
             if not quiet:
+                self.job_state.set(_T("Готово"), "success")
                 self.log.log(_TF('✔ Готово за {0:.1f} с', time.time() - self._t0), "ok")
             if on_ok:
                 on_ok(res)
         else:
             self.progress.setFormat(_T("помилка"))
+            self.job_state.set(_T("Помилка"), "danger")
             self.log.log(f"✖ {res}", "err")
         if self._lease:
             lease, self._lease = self._lease, None
@@ -357,10 +372,10 @@ class BusesPage(QWidget):
         for t, v in ((_T("100 кГц"), 100_000), (_T("400 кГц"), 400_000), (_T("50 кГц"), 50_000), (_T("10 кГц"), 10_000)):
             self.i2c_speed.addItem(t, userData=v)
         r.addLayout(field(_T("Швидкість"), self.i2c_speed))
-        r.addLayout(field(" ", self._act(_T("🔍 Сканувати шину"), self.i2c_scan, True)))
+        r.addLayout(field(" ", self._act(FIF.SEARCH, _T("Сканувати шину"), self.i2c_scan, True)))
         lay.addLayout(r)
         split = QSplitter(Qt.Orientation.Horizontal)
-        c = Card(_T("🗺 Карта адрес (як i2cdetect)"))
+        c = Card(_T("Карта адрес (як i2cdetect)"))
         self.i2c_grid = QTableWidget(8, 16)
         self.i2c_grid.setHorizontalHeaderLabels([f"{i:X}" for i in range(16)])
         self.i2c_grid.setVerticalHeaderLabels([f"{i:X}0" for i in range(8)])
@@ -380,7 +395,7 @@ class BusesPage(QWidget):
         self.i2c_found.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         c.body.addWidget(self.i2c_found)
         split.addWidget(c)
-        c = Card(_T("🧾 Регістри"))
+        c = Card(_T("Регістри"))
         r = QHBoxLayout()
         self.i2c_addr = LineEdit()
         self.i2c_addr.setPlaceholderText("0x76")
@@ -400,12 +415,12 @@ class BusesPage(QWidget):
         r.addStretch(1)
         c.body.addLayout(r)
         r = QHBoxLayout()
-        r.addWidget(self._act(_T("📖 Читати"), self.i2c_read, True))
-        r.addWidget(self._act(_T("📚 Дамп 256 регістрів"), self.i2c_dump))
+        r.addWidget(self._act(FIF.VIEW, _T("Читати"), self.i2c_read, True))
+        r.addWidget(self._act(FIF.LIBRARY, _T("Дамп 256 регістрів"), self.i2c_dump))
         self.i2c_data = LineEdit()
         self.i2c_data.setPlaceholderText(_T("дані HEX для запису, напр. 0F A0"))
         r.addWidget(self.i2c_data, 1)
-        r.addWidget(self._act(_T("✏ Записати"), self.i2c_write))
+        r.addWidget(self._act(FIF.EDIT, _T("Записати"), self.i2c_write))
         c.body.addLayout(r)
         self.i2c_out = QPlainTextEdit()
         self.i2c_out.setReadOnly(True)
@@ -547,7 +562,7 @@ class BusesPage(QWidget):
         self.spi_mode.addItems(["Mode 0", "Mode 1", "Mode 2", "Mode 3"])
         r.addLayout(field(_T("Режим"), self.spi_mode))
         lay.addLayout(r)
-        c = Card(_T("🔀 Обмін"))
+        c = Card(_T("Обмін"))
         r = QHBoxLayout()
         self.spi_tx = LineEdit()
         self.spi_tx.setPlaceholderText(_T("байти HEX, що надсилаються (CS↓ … CS↑), напр. 9F"))
@@ -556,8 +571,8 @@ class BusesPage(QWidget):
         self.spi_rx.setRange(0, 4096)
         self.spi_rx.setValue(4)
         r.addLayout(field(_T("Прочитати байтів"), self.spi_rx))
-        r.addLayout(field(" ", self._act(_T("▶ Надіслати"), self.spi_xfer, True)))
-        r.addLayout(field(" ", self._act(_T("🆔 JEDEC ID флешки"), self.spi_jedec)))
+        r.addLayout(field(" ", self._act(FIF.PLAY, _T("Надіслати"), self.spi_xfer, True)))
+        r.addLayout(field(" ", self._act(FIF.TAG, _T("JEDEC ID флешки"), self.spi_jedec)))
         c.body.addLayout(r)
         self.spi_out = QPlainTextEdit()
         self.spi_out.setReadOnly(True)
@@ -598,7 +613,7 @@ class BusesPage(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
-        c = Card(_T("💾 Програматор SPI-flash"), _T("Прочитати/записати мікросхему 25Qxx: BIOS, роутери, ESP-модулі, "
+        c = Card(_T("Програматор SPI-flash"), _T("Прочитати/записати мікросхему 25Qxx: BIOS, роутери, ESP-модулі, "
                                              "дампи прошивок. Прищіпка SOIC8 або колодка"))
         r = QHBoxLayout()
         self.fr_prog = ComboBox()
@@ -610,26 +625,26 @@ class BusesPage(QWidget):
         self.fr_chip = EditableComboBox()
         self.fr_chip.setPlaceholderText(_T("авто"))
         r.addLayout(field(_T("Чип (якщо кілька збігів)"), self.fr_chip))
-        self.fr_state = Chip("", "dim")
+        self.fr_state = StatusBadge("", "neutral")
         r.addLayout(field(" ", self.fr_state))
         c.body.addLayout(r)
         r = QHBoxLayout()
-        r.addWidget(self._act(_T("🔍 Визначити чип"), lambda: self.fr("probe"), True))
-        r.addWidget(self._act(_T("📥 Прочитати → файл"), lambda: self.fr("read")))
-        r.addWidget(self._act(_T("⚡ Записати файл"), lambda: self.fr("write")))
-        r.addWidget(self._act(_T("✔ Звірити з файлом"), lambda: self.fr("verify")))
-        r.addWidget(self._act(_T("🧽 Стерти"), lambda: self.fr("erase")))
+        r.addWidget(self._act(FIF.SEARCH, _T("Визначити чип"), lambda: self.fr("probe"), True))
+        r.addWidget(self._act(FIF.DOWNLOAD, _T("Прочитати → файл"), lambda: self.fr("read")))
+        r.addWidget(self._act(FIF.SEND, _T("Записати файл"), lambda: self.fr("write")))
+        r.addWidget(self._act(FIF.COMPLETED, _T("Звірити з файлом"), lambda: self.fr("verify")))
+        r.addWidget(self._act(FIF.ERASE_TOOL, _T("Стерти"), lambda: self.fr("erase")))
         r.addStretch(1)
         c.body.addLayout(r)
-        self.fr_info = QLabel(_T("Порада: прочитайте чип двічі й порівняйте файли (кнопка «Звірити») — так видно "
+        self.fr_info = CaptionLabel(_T("Порада: прочитайте чип двічі й порівняйте файли (кнопка «Звірити») — так видно "
                               "поганий контакт прищіпки до того, як щось записувати."))
         self.fr_info.setWordWrap(True)
-        self.fr_info.setStyleSheet("color: gray;")
+        set_secondary(self.fr_info)
         c.body.addWidget(self.fr_info)
         lay.addWidget(c)
         lay.addStretch(1)
         p = tl.flashrom()
-        self.fr_state.set("✔ flashrom" if p else "✖ sudo apt install flashrom", "ok" if p else "warn")
+        self.fr_state.set("flashrom" if p else "sudo apt install flashrom", "ok" if p else "warn")
         return w
 
     def fr(self, action):
@@ -677,7 +692,7 @@ class BusesPage(QWidget):
         self.la_dev = ComboBox()
         self.la_dev.setMinimumWidth(180)
         r.addLayout(field(_T("Пристрій (sigrok)"), self.la_dev), 2)
-        r.addLayout(field(" ", self._act(_T("⟳ Знайти"), self.la_scan)))
+        r.addLayout(field(" ", self._act(FIF.SEARCH, _T("Знайти"), self.la_scan)))
         self.la_rate = ComboBox()
         for t, v in ((_T("1 МГц"), "1M"), (_T("4 МГц"), "4M"), (_T("12 МГц"), "12M"), (_T("24 МГц"), "24M"), (_T("200 кГц"), "200k")):
             self.la_rate.addItem(t, userData=v)
@@ -691,9 +706,9 @@ class BusesPage(QWidget):
         self.la_ch.setText("D0,D1,D2,D3")
         self.la_ch.setFixedWidth(140)
         r.addLayout(field(_T("Канали"), self.la_ch))
-        r.addLayout(field(" ", self._act(_T("⏺ Захопити"), self.la_capture, True)))
-        r.addLayout(field(" ", self._act(_T("📂 Відкрити .vcd"), self.la_open)))
-        self.la_state = Chip("", "dim")
+        r.addLayout(field(" ", self._act(FIF.PLAY_SOLID, _T("Захопити"), self.la_capture, True)))
+        r.addLayout(field(" ", self._act(FIF.FOLDER, _T("Відкрити .vcd"), self.la_open)))
+        self.la_state = StatusBadge("", "neutral")
         r.addLayout(field(" ", self.la_state))
         lay.addLayout(r)
         r = QHBoxLayout()
@@ -711,7 +726,7 @@ class BusesPage(QWidget):
         self.la_baud.setText("115200")
         self.la_baud.setFixedWidth(100)
         r.addLayout(field(_T("Швидкість (UART/CAN)"), self.la_baud))
-        r.addLayout(field(" ", self._act(_T("🔎 Декодувати"), self.la_decode)))
+        r.addLayout(field(" ", self._act(FIF.SEARCH, _T("Декодувати"), self.la_decode)))
         r.addStretch(1)
         lay.addLayout(r)
         self.wave = Waveform()
@@ -724,7 +739,7 @@ class BusesPage(QWidget):
         lay.addWidget(self.la_ann)
         self.vcd_path = None
         p = tl.sigrok()
-        self.la_state.set("✔ sigrok-cli" if p else "✖ sudo apt install sigrok-cli", "ok" if p else "warn")
+        self.la_state.set("sigrok-cli" if p else "sudo apt install sigrok-cli", "ok" if p else "warn")
         return w
 
     def la_scan(self):

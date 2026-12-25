@@ -6,12 +6,12 @@ import time
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
-                             QProgressBar, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
-from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PasswordLineEdit, PrimaryPushButton,
-                            PushButton, SpinBox)
+                             QProgressBar, QSizePolicy, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+from qfluentwidgets import (FluentIcon as FIF, CaptionLabel, CheckBox, ComboBox, EditableComboBox, LineEdit, PasswordLineEdit, PrimaryPushButton,
+                            PushButton, SpinBox, ToolButton)
 
 from core.app_settings import settings
-from core.ui import Card, Chip, LogView, PageHeader, field, human_size, mono_font
+from core.ui import Card, LogView, PageHeader, StatusBadge, field, human_size, mono_font, set_secondary
 from firmware.common import Cancelled, FirmwareJob, PortLease, PortPicker
 from . import avr, espota, smp, uf2
 
@@ -26,7 +26,8 @@ def _file_row(key, title, filt):
     ed.setText(settings.get(key) or "")
     ed.textChanged.connect(lambda t: settings.put(**{key: t}))
     r.addWidget(ed, 1)
-    b = PushButton("📂")
+    b = ToolButton(FIF.FOLDER)
+    b.setToolTip(_T("Обрати файл"))
 
     def pick():
         p, _ = QFileDialog.getOpenFileName(w, title, os.path.dirname(ed.text()), filt)
@@ -52,20 +53,26 @@ class FlashersPage(QWidget):
                                  "оновлення ESP32/ESP8266 по Wi-Fi (OTA)")))
         self.action_buttons = []
         self.log = LogView()          # створюється до вкладок: вони пишуть у лог під час побудови
-        self.log.setMinimumHeight(220)
+        self.log.setMinimumHeight(120)
+        self.log.setPlaceholderText(_T("Тут з'явиться вивід утиліт: копіювання UF2, avrdude, MCUmgr, OTA…"))
+        # бажана висота логу не роздуває сторінку (інакше на 1366×768 з'являється прокрутка) — лише мінімум
+        self.log.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_rp(), "🍓 RP2040 / UF2")
-        self.tabs.addTab(self._build_avr(), "♾️ AVR / Arduino")
-        self.tabs.addTab(self._build_smp(), "🪁 Zephyr / nRF (MCUmgr)")
-        self.tabs.addTab(self._build_ota(), "📶 ESP OTA (Wi-Fi)")
+        self.tabs.addTab(self._build_rp(), "RP2040 / UF2")
+        self.tabs.addTab(self._build_avr(), "AVR / Arduino")
+        self.tabs.addTab(self._build_smp(), "Zephyr / nRF (MCUmgr)")
+        self.tabs.addTab(self._build_ota(), "ESP OTA (Wi-Fi)")
         lay.addWidget(self.tabs)
         r = QHBoxLayout()
+        r.setSpacing(10)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setTextVisible(True)
         r.addWidget(self.progress, 1)
-        self.btn_cancel = PushButton(_T("✖ Скасувати"))
+        self.job_state = StatusBadge(_T("Очікування"), "neutral")
+        r.addWidget(self.job_state)
+        self.btn_cancel = PushButton(FIF.CLOSE, _T("Скасувати"))
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(lambda: self.job and self.job.cancel())
         r.addWidget(self.btn_cancel)
@@ -73,8 +80,8 @@ class FlashersPage(QWidget):
         lay.addWidget(self.log, 1)
 
     # ------------------------------ спільне ------------------------------
-    def _act(self, text, fn, primary=False):
-        b = PrimaryPushButton(text) if primary else PushButton(text)
+    def _act(self, icon, text, fn, primary=False):
+        b = PrimaryPushButton(icon, text) if primary else PushButton(icon, text)
         b.clicked.connect(fn)
         self.action_buttons.append(b)
         return b
@@ -99,6 +106,7 @@ class FlashersPage(QWidget):
         self.btn_cancel.setEnabled(True)
         self.progress.setValue(0)
         self.progress.setFormat("%p%")
+        self.job_state.set(title + "…", "accent")
         self.log.log(f"▶ {title}", "sys")
         self._t0 = time.time()
         self.job.start()
@@ -122,11 +130,13 @@ class FlashersPage(QWidget):
         if ok:
             self.progress.setValue(100)
             self.progress.setFormat(_T("готово"))
+            self.job_state.set(_T("Готово"), "success")
             self.log.log(_TF('✔ Готово за {0:.1f} с', time.time() - self._t0), "ok")
             if on_ok:
                 on_ok(res)
         else:
             self.progress.setFormat(_T("помилка"))
+            self.job_state.set(_T("Помилка"), "danger")
             self.log.log(f"✖ {res}", "err")
         if self._lease:
             lease, self._lease = self._lease, None
@@ -166,7 +176,7 @@ class FlashersPage(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
-        c = Card(_T("📀 UF2: перетягнути на диск"), _T("Плата в режимі BOOTSEL з'являється як USB-диск (RPI-RP2 / RP2350). "
+        c = Card(_T("UF2: перетягнути на диск"), _T("Плата в режимі BOOTSEL з'являється як USB-диск (RPI-RP2 / RP2350). "
                                                "Також працює з nRF52840, SAMD, ESP32-S2/S3 з TinyUF2"))
         row, self.uf2_file = _file_row("uf2_file", _T("Файл .uf2 або .bin"), _T("Прошивка (*.uf2 *.bin);;Усі (*)"))
         c.body.addLayout(field(_T("Прошивка"), row))
@@ -184,7 +194,7 @@ class FlashersPage(QWidget):
         self.uf2_drive = ComboBox()
         self.uf2_drive.setMinimumWidth(260)
         r.addLayout(field(_T("Диск завантажувача"), self.uf2_drive), 1)
-        b = PushButton("⟳")
+        b = ToolButton(FIF.SYNC)
         b.setToolTip(_T("Шукати диски"))
         b.clicked.connect(self._uf2_scan)
         r.addLayout(field(" ", b))
@@ -192,22 +202,22 @@ class FlashersPage(QWidget):
         r = QHBoxLayout()
         self.uf2_port = PortPicker("rp2040")
         r.addLayout(field(_T("Порт плати (для перезапуску в BOOTSEL)"), self.uf2_port), 1)
-        r.addLayout(field(" ", self._act(_T("🔁 У BOOTSEL (1200 бод)"), self._uf2_touch)))
+        r.addLayout(field(" ", self._act(FIF.UPDATE, _T("У BOOTSEL (1200 бод)"), self._uf2_touch)))
         c.body.addLayout(r)
         r = QHBoxLayout()
-        r.addWidget(self._act(_T("⚡ Прошити (копіювати на диск)"), self.uf2_flash, True))
-        r.addWidget(self._act(_T("ℹ️ Що в UF2"), self.uf2_info))
-        r.addWidget(self._act("💾 .bin → .uf2…", self.uf2_convert))
+        r.addWidget(self._act(FIF.SEND, _T("Прошити (копіювати на диск)"), self.uf2_flash, True))
+        r.addWidget(self._act(FIF.INFO, _T("Що в UF2"), self.uf2_info))
+        r.addWidget(self._act(FIF.SAVE, ".bin → .uf2…", self.uf2_convert))
         r.addStretch(1)
         c.body.addLayout(r)
         lay.addWidget(c)
-        c = Card("🛠 picotool", _T("Інформація про прошивку, завантаження без диска, перезапуск"))
+        c = Card("picotool", _T("Інформація про прошивку, завантаження без диска, перезапуск"))
         r = QHBoxLayout()
-        self.pico_chip = Chip("", "dim")
+        self.pico_chip = StatusBadge("", "neutral")
         r.addWidget(self.pico_chip)
-        for t, args in (("ℹ️ info -a", ["info", "-a"]), (_T("⚡ load -x (файл вище)"), None), ("🔁 reboot", ["reboot"]),
-                        (_T("🔁 reboot у BOOTSEL"), ["reboot", "-u", "-f"])):
-            r.addWidget(self._act(t, lambda *_, a=args: self.pico(a)))
+        for ic, t, args in ((FIF.INFO, "info -a", ["info", "-a"]), (FIF.SEND, _T("load -x (файл вище)"), None),
+                            (FIF.UPDATE, "reboot", ["reboot"]), (FIF.UPDATE, _T("reboot у BOOTSEL"), ["reboot", "-u", "-f"])):
+            r.addWidget(self._act(ic, t, lambda *_, a=args: self.pico(a)))
         r.addStretch(1)
         c.body.addLayout(r)
         lay.addWidget(c)
@@ -218,7 +228,7 @@ class FlashersPage(QWidget):
         self._uf2_timer.start()
         self._uf2_scan()
         p = uf2.picotool()
-        self.pico_chip.set(f"✔ {p}" if p else _T("✖ не встановлено: sudo apt install picotool"), "ok" if p else "warn")
+        self.pico_chip.set(p if p else _T("не встановлено: sudo apt install picotool"), "ok" if p else "warn")
         return w
 
     def _uf2_scan(self):
@@ -328,7 +338,7 @@ class FlashersPage(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
-        c = Card("♾️ avrdude")
+        c = Card("avrdude")
         r = QHBoxLayout()
         self.avr_board = ComboBox()
         for k, (name, *_rest) in avr.BOARDS.items():
@@ -339,7 +349,7 @@ class FlashersPage(QWidget):
         r.addLayout(field(_T("Плата / програматор"), self.avr_board), 2)
         self.avr_port = PortPicker("arduino")
         r.addLayout(field(_T("Порт"), self.avr_port), 3)
-        self.avr_chip = Chip("", "dim")
+        self.avr_chip = StatusBadge("", "neutral")
         r.addLayout(field(" ", self.avr_chip))
         c.body.addLayout(r)
         row, self.avr_hex = _file_row("avr_hex", _T("Файл .hex (Arduino: Скетч → Експорт скомпільованого)"),
@@ -352,9 +362,9 @@ class FlashersPage(QWidget):
         self.avr_erase = CheckBox(_T("Стерти чип (-e)"))
         r.addWidget(self.avr_erase)
         r.addStretch(1)
-        r.addWidget(self._act(_T("⚡ Прошити"), self.avr_flash, True))
-        r.addWidget(self._act(_T("🔍 Перевірити зв'язок"), self.avr_probe))
-        r.addWidget(self._act(_T("🧬 Прочитати фьюзи"), self.avr_fuses))
+        r.addWidget(self._act(FIF.SEND, _T("Прошити"), self.avr_flash, True))
+        r.addWidget(self._act(FIF.SEARCH, _T("Перевірити зв'язок"), self.avr_probe))
+        r.addWidget(self._act(FIF.CODE, _T("Прочитати фьюзи"), self.avr_fuses))
         c.body.addLayout(r)
         self.avr_fuse_lbl = QLabel("")
         self.avr_fuse_lbl.setFont(mono_font(11))
@@ -363,7 +373,7 @@ class FlashersPage(QWidget):
         lay.addWidget(c)
         lay.addStretch(1)
         p = avr.avrdude()
-        self.avr_chip.set("✔ avrdude" if p else "✖ sudo apt install avrdude", "ok" if p else "warn")
+        self.avr_chip.set("avrdude" if p else "sudo apt install avrdude", "ok" if p else "warn")
         return w
 
     def _avr_common(self):
@@ -444,7 +454,7 @@ class FlashersPage(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
-        c = Card(_T("🪁 MCUmgr (SMP) через UART"), _T("Zephyr / nRF Connect SDK з MCUboot: "
+        c = Card(_T("MCUmgr (SMP) через UART"), _T("Zephyr / nRF Connect SDK з MCUboot: "
                                               "CONFIG_MCUMGR=y, CONFIG_MCUMGR_TRANSPORT_UART=y, CONFIG_MCUMGR_GRP_IMG=y"))
         r = QHBoxLayout()
         self.smp_port = PortPicker()
@@ -464,12 +474,12 @@ class FlashersPage(QWidget):
                                        _T("Образ MCUboot (*.bin);;Усі (*)"))
         c.body.addLayout(field(_T("Образ"), row))
         r = QHBoxLayout()
-        r.addWidget(self._act(_T("📋 Образи на пристрої"), self.smp_list, True))
-        r.addWidget(self._act(_T("⬆ Завантажити"), self.smp_upload))
-        r.addWidget(self._act(_T("🧪 Позначити test"), lambda: self.smp_mark(False)))
-        r.addWidget(self._act(_T("✅ Підтвердити (confirm)"), lambda: self.smp_mark(True)))
-        r.addWidget(self._act("🔁 Reset", self.smp_reset))
-        r.addWidget(self._act("📣 Echo", self.smp_echo))
+        r.addWidget(self._act(FIF.DOCUMENT, _T("Образи на пристрої"), self.smp_list, True))
+        r.addWidget(self._act(FIF.SHARE, _T("Завантажити"), self.smp_upload))
+        r.addWidget(self._act(FIF.FLAG, _T("Позначити test"), lambda: self.smp_mark(False)))
+        r.addWidget(self._act(FIF.COMPLETED, _T("Підтвердити (confirm)"), lambda: self.smp_mark(True)))
+        r.addWidget(self._act(FIF.UPDATE, "Reset", self.smp_reset))
+        r.addWidget(self._act(FIF.MEGAPHONE, "Echo", self.smp_echo))
         r.addStretch(1)
         c.body.addLayout(r)
         self.smp_tbl = QTableWidget(0, 7)
@@ -485,10 +495,10 @@ class FlashersPage(QWidget):
         self.smp_tbl.setFont(mono_font(10))
         self.smp_tbl.setMaximumHeight(150)
         c.body.addWidget(self.smp_tbl)
-        hint = QLabel(_T("Порядок оновлення: Завантажити → Позначити test → Reset (MCUboot переставить образ) → перевірити "
+        hint = CaptionLabel(_T("Порядок оновлення: Завантажити → Позначити test → Reset (MCUboot переставить образ) → перевірити "
                       "роботу → Підтвердити. Без підтвердження після наступного reset повернеться стара прошивка."))
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: gray;")
+        set_secondary(hint)
         c.body.addWidget(hint)
         lay.addWidget(c)
         lay.addStretch(1)
@@ -574,7 +584,7 @@ class FlashersPage(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
-        c = Card("📶 ArduinoOTA / espota", _T("Прошивка ESP32/ESP8266 по Wi-Fi. У скетчі: ArduinoOTA.begin() і "
+        c = Card("ArduinoOTA / espota", _T("Прошивка ESP32/ESP8266 по Wi-Fi. У скетчі: ArduinoOTA.begin() і "
                                          "ArduinoOTA.handle() у loop(). Адресу можна знайти на вкладці IoT → Мережа"))
         r = QHBoxLayout()
         self.ota_host = EditableComboBox()
@@ -596,7 +606,7 @@ class FlashersPage(QWidget):
         self.ota_fs = CheckBox(_T("Це образ файлової системи (SPIFFS/LittleFS)"))
         r.addWidget(self.ota_fs)
         r.addStretch(1)
-        r.addWidget(self._act(_T("📶 Оновити по Wi-Fi"), self.ota_upload, True))
+        r.addWidget(self._act(FIF.WIFI, _T("Оновити по Wi-Fi"), self.ota_upload, True))
         c.body.addLayout(r)
         lay.addWidget(c)
         lay.addStretch(1)

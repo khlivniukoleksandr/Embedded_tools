@@ -6,9 +6,9 @@ import time
 from PyQt6.QtCore import QTimer, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
-from qfluentwidgets import CheckBox, ComboBox, PushButton
+from qfluentwidgets import FluentIcon as FIF, BodyLabel, CheckBox, ComboBox, PushButton
 
-from core.ui import kind_color
+from core.ui import kind_color, set_secondary
 from . import esp32cam, rpi, v4l2
 from .dialogs import tips_html
 from .streams import ssh_run
@@ -16,13 +16,13 @@ from .view import Jobs, media_dir, safe_name
 
 
 def _label(text="", gray=False):
-    l = QLabel(text)
+    l = BodyLabel(text)
     l.setWordWrap(True)
     l.setTextFormat(Qt.TextFormat.RichText)
     l.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
     l.setOpenExternalLinks(True)
     if gray:
-        l.setStyleSheet("color: gray;")
+        set_secondary(l)
     return l
 
 
@@ -58,9 +58,9 @@ class V4l2Panel(_Base):
         self.device = ""
         self.ctrls = {}
         row = QHBoxLayout()
-        self.btn_reload = PushButton(_T("⟳ Параметри камери"))
+        self.btn_reload = PushButton(FIF.SYNC, _T("Параметри камери"))
         self.btn_reload.clicked.connect(self.reload)
-        self.btn_defaults = PushButton(_T("↺ Типові"))
+        self.btn_defaults = PushButton(FIF.CANCEL, _T("Типові"))
         self.btn_defaults.setToolTip(_T("Повернути всі параметри до заводських значень"))
         self.btn_defaults.clicked.connect(self.defaults)
         row.addWidget(self.btn_reload)
@@ -223,9 +223,9 @@ class RpiPanel(_Base):
         super().__init__(parent)
         self.info = _label(gray=True)
         self.lay.addWidget(self.info)
-        self.btn_probe = PushButton(_T("🔎 Діагностика камери"))
+        self.btn_probe = PushButton(FIF.SEARCH, _T("Діагностика камери"))
         self.btn_probe.clicked.connect(self.probe)
-        self.btn_still = PushButton(_T("📸 Знімок у повній роздільності"))
+        self.btn_still = PushButton(FIF.CAMERA, _T("Знімок у повній роздільності"))
         self.btn_still.setToolTip(_T("rpicam-still на платі. Якщо йде потік з цієї камери — він на мить зупиняється"))
         self.btn_still.clicked.connect(self.still)
         self.lay.addWidget(self.btn_probe)
@@ -323,12 +323,12 @@ class Esp32Panel(_Base):
         self.info = _label()
         self.lay.addWidget(self.info)
         row = QHBoxLayout()
-        self.btn_capture = PushButton(_T("📸 /capture"))
+        self.btn_capture = PushButton(FIF.CAMERA, _T("/capture"))
         self.btn_capture.setToolTip(_T("Окремий кадр з камери (без потоку) у папку знімків"))
         self.btn_capture.clicked.connect(self.capture)
-        self.btn_web = PushButton(_T("🌐 У браузері"))
+        self.btn_web = PushButton(FIF.GLOBE, _T("У браузері"))
         self.btn_web.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(esp32cam.base_url(self.cfg.get("host", "")))))
-        self.btn_fw = PushButton(_T("🛠 Прошивка…"))
+        self.btn_fw = PushButton(FIF.DEVELOPER_TOOLS, _T("Прошивка…"))
         self.btn_fw.setToolTip(_T("Згенерувати проєкт прошивки камери (CameraWebServer + діагностика)"))
         self.btn_fw.clicked.connect(self.firmware_requested.emit)
         for b in (self.btn_capture, self.btn_web):

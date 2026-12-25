@@ -8,12 +8,13 @@ import tempfile
 
 from PyQt6.QtCore import QProcess, Qt, QTimer
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView,
                              QMessageBox, QPlainTextEdit, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout,
-                             QWidget)
-from qfluentwidgets import CheckBox, ComboBox, LineEdit, PrimaryPushButton, PushButton
+                             QFrame, QScrollArea, QSizePolicy, QTabWidget, QWidget)
+from qfluentwidgets import (FluentIcon as FIF, BodyLabel, CaptionLabel, CheckBox, ComboBox, LineEdit, PrimaryPushButton,
+                            PushButton)
 
-from core.ui import Card, Chip, PageHeader, copy_text, kind_color, mono_font
+from core.ui import Card, PageHeader, StatusBadge, copy_text, kind_color, mono_font, set_secondary
 from serial_tools.ports import PortRegistry, PortWatcher
 from . import usb_scan as us
 
@@ -54,18 +55,18 @@ class UsbPage(QWidget):
                          "і udev-правила, щоб більше не бачити «Permission denied»"))
         self.chk_hubs = CheckBox(_T("Показувати хаби"))
         self.chk_hubs.stateChanged.connect(lambda *_: self.refresh())
-        hdr.right.addWidget(self.chk_hubs)
-        b = PushButton(_T("⟳ Оновити"))
+        hdr.right.addWidget(self.chk_hubs, 0, Qt.AlignmentFlag.AlignVCenter)
+        b = PushButton(FIF.SYNC, _T("Оновити"))
         b.clicked.connect(self.refresh)
-        hdr.right.addWidget(b)
+        hdr.right.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(hdr)
 
         # ---- стан доступу ----
-        self.access_card = Card(_T("🛡 Доступ до портів"), _T("Групи поточного користувача і сервіси, що можуть заважати"))
+        self.access_card = Card(_T("Доступ до портів"), _T("Групи поточного користувача і сервіси, що можуть заважати"))
         self.groups_row = QHBoxLayout()
         self.groups_row.setSpacing(6)
         self.access_card.body.addLayout(self.groups_row)
-        self.access_hint = QLabel("")
+        self.access_hint = BodyLabel("")
         self.access_hint.setWordWrap(True)
         self.access_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.access_card.body.addWidget(self.access_hint)
@@ -76,7 +77,7 @@ class UsbPage(QWidget):
 
         split = QSplitter(Qt.Orientation.Horizontal)
         # ---- таблиця пристроїв ----
-        left = Card(_T("🧷 USB-пристрої"))
+        left = Card(_T("USB-пристрої"))
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels([_T("Пристрій"), "VID:PID", _T("Виробник"), _T("Драйвер"), _T("Вузли /dev")])
         hh = self.table.horizontalHeader()
@@ -90,10 +91,9 @@ class UsbPage(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.itemSelectionChanged.connect(self._on_select)
-        self.table.setMinimumHeight(220)
+        self.table.setMinimumHeight(160)
         left.body.addWidget(self.table, 1)
-        self.empty_lbl = QLabel("")
-        self.empty_lbl.setStyleSheet("color: gray;")
+        self.empty_lbl = set_secondary(CaptionLabel(""))
         self.empty_lbl.setWordWrap(True)
         left.body.addWidget(self.empty_lbl)
         split.addWidget(left)
@@ -103,7 +103,7 @@ class UsbPage(QWidget):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(8, 0, 0, 0)
         rl.setSpacing(10)
-        self.det_card = Card(_T("ℹ️ Деталі"))
+        self.det_card = Card()
         self.det_grid = QGridLayout()
         self.det_grid.setHorizontalSpacing(14)
         self.det_grid.setVerticalSpacing(4)
@@ -120,19 +120,26 @@ class UsbPage(QWidget):
         self.nodes.setMaximumHeight(150)
         self.det_card.body.addWidget(self.nodes)
         nb = QHBoxLayout()
-        self.btn_release = PushButton(_T("🔓 Звільнити вибраний порт"))
+        self.btn_release = PushButton(FIF.VPN, _T("Звільнити вибраний порт"))
         self.btn_release.setToolTip(_T("Якщо порт тримає ця програма — монітор тимчасово його відпустить. "
                                     "Якщо інша — запропоную її завершити"))
         self.btn_release.clicked.connect(self.release_selected)
         nb.addWidget(self.btn_release)
-        b = PushButton(_T("📋 Копіювати опис"))
+        b = PushButton(FIF.COPY, _T("Копіювати опис"))
         b.clicked.connect(lambda: copy_text(self._describe(self.cur)) if self.cur else None)
         nb.addWidget(b)
         nb.addStretch(1)
         self.det_card.body.addLayout(nb)
-        rl.addWidget(self.det_card)
+        # деталі й udev-правило — вкладками, щоб сторінка вміщалась на екрані 1366×768
+        self.right_tabs = QTabWidget()
+        self.right_tabs.setDocumentMode(True)
+        rl.addWidget(self.right_tabs, 1)
+        self.right_tabs.addTab(self._tab_page(self.det_card, scroll=True), _T("Деталі"))
 
-        u = Card(_T("📜 udev-правило"), _T("Постійний доступ без sudo і стабільне ім'я порту (/dev/esp32 замість ttyACM0)"))
+        u = Card()
+        hint = set_secondary(CaptionLabel(_T("Постійний доступ без sudo і стабільне ім'я порту (/dev/esp32 замість ttyACM0)")))
+        hint.setWordWrap(True)
+        u.body.addWidget(hint)
         form = QHBoxLayout()
         self.cmb_mode = ComboBox()
         for val, text in (("uaccess", _T("Поточному користувачу (uaccess)")), ("plugdev", _T("Групі plugdev (0660)")),
@@ -157,33 +164,36 @@ class UsbPage(QWidget):
         u.body.addLayout(form)
         self.rule = QPlainTextEdit()
         self.rule.setFont(mono_font(10))
-        self.rule.setMinimumHeight(140)
+        self.rule.setMinimumHeight(90)
         u.body.addWidget(self.rule, 1)
         ub = QHBoxLayout()
-        b = PushButton(_T("🧰 Набір правил"))
+        b = PushButton(FIF.DEVELOPER_TOOLS, _T("Набір правил"))
         b.setToolTip(_T("Набір для всього ембедед-заліза") + ": ST-Link, J-Link, CMSIS-DAP, ESP, CP210x, CH34x, FTDI, RP2040, Nordic, AVR, sigrok…")
         b.clicked.connect(self._preset_rules)
         ub.addWidget(b)
         ub.addStretch(1)
-        b = PushButton(_T("📋 Копіювати"))
+        b = PushButton(FIF.COPY, _T("Копіювати"))
         b.clicked.connect(lambda: copy_text(self.rule.toPlainText()))
         ub.addWidget(b)
-        b = PushButton(_T("💾 Зберегти…"))
+        b = PushButton(FIF.SAVE, _T("Зберегти…"))
         b.clicked.connect(self._save_rule)
         ub.addWidget(b)
-        self.btn_install = PrimaryPushButton(_T("⚙ Встановити (pkexec)"))
+        self.btn_install = PrimaryPushButton(FIF.SETTING, _T("Встановити (pkexec)"))
         self.btn_install.setToolTip(_T("Скопіювати у /etc/udev/rules.d/ і перезавантажити udev. Система попросить пароль"))
         self.btn_install.clicked.connect(self._install_rule)
         self.btn_install.setEnabled(IS_LINUX)
         ub.addWidget(self.btn_install)
         u.body.addLayout(ub)
-        self.install_status = QLabel("")
+        self.install_status = BodyLabel("")
         self.install_status.setWordWrap(True)
         u.body.addWidget(self.install_status)
-        rl.addWidget(u, 1)
+        self.right_tabs.addTab(self._tab_page(u), _T("udev-правило"))
         split.addWidget(right)
         split.setStretchFactor(0, 5)
         split.setStretchFactor(1, 4)
+        # бажана висота тіла не роздуває сторінку (інакше на 1366×768 з'являється прокрутка) — лише мінімум
+        split.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        split.setMinimumHeight(340)
         lay.addWidget(split, 1)
 
         self._rule_file_name = "99-embedded-dev.rules"
@@ -197,6 +207,21 @@ class UsbPage(QWidget):
         w.changed.connect(self._schedule_refresh)
         w.usb_changed.connect(self._schedule_refresh)
         self.refresh()
+
+    @staticmethod
+    def _tab_page(card, scroll=False):
+        page = QWidget()
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(0, 8, 0, 0)
+        pl.addWidget(card, 1)
+        if not scroll:
+            return page
+        # довгий опис пристрою прокручується, а не стискає рядки один на одного
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setWidget(page)
+        return area
 
     def _schedule_refresh(self, *_):
         self._timer.start()
@@ -257,14 +282,14 @@ class UsbPage(QWidget):
     def _refresh_access(self):
         _clear_layout(self.groups_row)
         user = us.current_user()
-        self.groups_row.addWidget(QLabel(_TF('Користувач <b>{0}</b>:', user)))
+        self.groups_row.addWidget(BodyLabel(_TF('Користувач <b>{0}</b>:', user)))
         st = us.group_status(self._relevant_groups())
         hints = []
-        labels = {"active": ("✔ {}", "ok"), "relogin": (_T("⟳ {} — перелогіньтесь"), "warn"),
-                  "missing": ("✖ {}", "err"), "nogroup": (_T("— {} (немає в системі)"), "dim")}
+        labels = {"active": ("{}", "ok"), "relogin": (_T("{} — перелогіньтесь"), "warn"),
+                  "missing": ("{}", "err"), "nogroup": (_T("{} (немає в системі)"), "dim")}
         for g, s in st.items():
             fmt, kind = labels[s]
-            self.groups_row.addWidget(Chip(fmt.format(g), kind))
+            self.groups_row.addWidget(StatusBadge(fmt.format(g), kind))
             if s == "missing" and g != "plugdev":
                 hints.append(_TF('Додайте себе в групу {0}: <code>sudo usermod -aG {1} {2}</code>, потім вийдіть із системи і зайдіть знову.', g, g, user))
             elif s == "relogin":
@@ -277,11 +302,11 @@ class UsbPage(QWidget):
         _clear_layout(self.conflicts_box)
         for name, kind, text, cmd in us.conflicts():
             row = QHBoxLayout()
-            row.addWidget(Chip(name, kind), 0, Qt.AlignmentFlag.AlignTop)
-            lbl = QLabel(f"{text} <code>{cmd}</code>")
+            row.addWidget(StatusBadge(name, kind), 0, Qt.AlignmentFlag.AlignTop)
+            lbl = BodyLabel(f"{text} <code>{cmd}</code>")
             lbl.setWordWrap(True)
             row.addWidget(lbl, 1)
-            b = PushButton(_T("📋 Команда"))
+            b = PushButton(FIF.COPY, _T("Команда"))
             b.setToolTip(_TF('Скопіювати в буфер: {0}', cmd))
             b.clicked.connect(lambda *_, c=cmd: copy_text(c))
             row.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
@@ -305,7 +330,7 @@ class UsbPage(QWidget):
     def _show_details(self, d):
         _clear_layout(self.det_grid)
         if not d:
-            self.det_grid.addWidget(QLabel(_T("Оберіть пристрій у списку")), 0, 0)
+            self.det_grid.addWidget(set_secondary(BodyLabel(_T("Оберіть пристрій у списку"))), 0, 0)
             self.nodes.setRowCount(0)
             return
         rows = [(_T("Назва"), d.title), (_T("Виробник"), d.vendor), ("VID:PID", d.vidpid),
@@ -320,9 +345,8 @@ class UsbPage(QWidget):
                         for i in d.interfaces)
         rows.append((_T("Інтерфейси"), ifs or "—"))
         for r, (k, v) in enumerate(rows):
-            kl = QLabel(k)
-            kl.setStyleSheet("color: gray;")
-            vl = QLabel(str(v))
+            kl = set_secondary(CaptionLabel(k))
+            vl = BodyLabel(str(v))
             vl.setWordWrap(True)
             vl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.det_grid.addWidget(kl, r, 0, Qt.AlignmentFlag.AlignTop)

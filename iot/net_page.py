@@ -8,14 +8,14 @@ import webbrowser
 from PyQt6 import sip
 from PyQt6.QtCore import QThread, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QProgressBar, QSplitter, QTableWidgetItem,
+from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QProgressBar, QSplitter, QStackedWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
-from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton,
-                            SpinBox)
+from qfluentwidgets import (FluentIcon as FIF, BodyLabel, CaptionLabel, CheckBox, ComboBox, EditableComboBox, LineEdit,
+                            PrimaryPushButton, PushButton, SpinBox, ToolButton)
 
 from core.app_settings import settings
 from core.charts import LineChart
-from core.ui import Card, Chip, LogView, copy_text, kind_color, mono_font
+from core.ui import Card, EmptyState, LogView, StatusBadge, copy_text, kind_color, mono_font, set_secondary
 from . import netutils as nu
 
 
@@ -111,16 +111,16 @@ class NetTools:
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
         row = QHBoxLayout()
-        row.addWidget(QLabel(_T("Мережа:")))
+        row.addWidget(BodyLabel(_T("Мережа:")))
         self.sc_net = EditableComboBox()
         self.sc_net.setMinimumWidth(260)
         self.sc_net.setToolTip(_T("Підмережа (192.168.1.0/24), діапазон (192.168.1.10-60) або одна адреса"))
         row.addWidget(self.sc_net)
-        b_ref = PushButton("↻")
+        b_ref = ToolButton(FIF.SYNC)
         b_ref.setToolTip(_T("Оновити список мереж ПК"))
         b_ref.clicked.connect(self._fill_nets)
         row.addWidget(b_ref)
-        self.sc_btn = PrimaryPushButton(_T("🔎 Знайти пристрої"))
+        self.sc_btn = PrimaryPushButton(FIF.SEARCH, _T("Знайти пристрої"))
         self.sc_btn.clicked.connect(self._scan_toggle)
         row.addWidget(self.sc_btn)
         self.sc_filter = LineEdit()
@@ -133,7 +133,7 @@ class NetTools:
         self.sc_prog.setMaximumHeight(8)
         self.sc_prog.setTextVisible(False)
         row2.addWidget(self.sc_prog, 1)
-        self.sc_chip = Chip("")
+        self.sc_chip = StatusBadge("", "neutral")
         row2.addWidget(self.sc_chip)
         lay.addLayout(row2)
         self.sc_tbl = _tbl([_T("IP"), _T("Ім'я"), "MAC", _T("Виробник"), _T("Тип"), _T("Відгук"), _T("Порти")], 3)
@@ -141,19 +141,28 @@ class NetTools:
         self.sc_tbl.customContextMenuRequested.connect(self._sc_menu)
         self.sc_tbl.doubleClicked.connect(lambda *_: self._sc_ports())
         self.sc_tbl.setSortingEnabled(True)
-        lay.addWidget(self.sc_tbl, 1)
+        # до першого пошуку — підказка з кнопкою замість порожньої таблиці
+        self.sc_empty = EmptyState(FIF.WIFI, _T("Пристроїв ще не шукали"),
+                                   _T("Програма опитає вибрану мережу (ping і TCP), візьме MAC з ARP-кешу й покаже IP, "
+                                      "ім'я, виробника та відкриті порти. Скануйте лише свої мережі."), _T("Знайти пристрої"))
+        self.sc_empty.action_clicked.connect(self._scan_toggle)
+        self.sc_stack = QStackedWidget()
+        self.sc_stack.addWidget(self.sc_empty)
+        self.sc_stack.addWidget(self.sc_tbl)
+        for sig in (self.sc_tbl.model().rowsInserted, self.sc_tbl.model().modelReset):
+            sig.connect(self._sc_show_table)
+        lay.addWidget(self.sc_stack, 1)
         row3 = QHBoxLayout()
-        for text, fn in ((_T("🚪 Порти"), self._sc_ports), (_T("📈 Ping"), self._sc_ping),
-                         (_T("🖥 SSH"), self._sc_ssh), (_T("🌐 Браузер"), self._sc_browser),
-                         (_T("⏰ У Wake-on-LAN"), self._sc_wol), (_T("📋 Копіювати"), self._sc_copy)):
-            b = PushButton(text)
+        for ic, text, fn in ((FIF.SEARCH, _T("Порти"), self._sc_ports), (FIF.MARKET, _T("Ping"), self._sc_ping),
+                             (FIF.COMMAND_PROMPT, _T("SSH"), self._sc_ssh), (FIF.GLOBE, _T("Браузер"), self._sc_browser),
+                             (FIF.POWER_BUTTON, _T("У Wake-on-LAN"), self._sc_wol), (FIF.COPY, _T("Копіювати"), self._sc_copy)):
+            b = PushButton(ic, text)
             b.clicked.connect(fn)
             row3.addWidget(b)
         row3.addStretch()
-        self.sc_oui_lbl = QLabel("")
-        self.sc_oui_lbl.setStyleSheet("color:#7d8590;")
+        self.sc_oui_lbl = set_secondary(CaptionLabel(""))
         row3.addWidget(self.sc_oui_lbl)
-        self.sc_oui_btn = PushButton(_T("⬇ База виробників"))
+        self.sc_oui_btn = PushButton(FIF.DOWNLOAD, _T("База виробників"))
         self.sc_oui_btn.setToolTip(_T("Завантажити повну базу виробників за MAC (nmap, ~1 МБ) — інакше лише вбудована "
                                       "для плат і IoT або системна"))
         self.sc_oui_btn.clicked.connect(self._download_oui)
@@ -165,6 +174,10 @@ class NetTools:
         self._sc_set_state(False, _T("Натисніть «Знайти пристрої»"))
         QTimer.singleShot(0, self._show_oui_source)
         return w
+
+    def _sc_show_table(self, *_):
+        if not sip.isdeleted(self.sc_stack):     # модель таблиці скидається й під час закриття вікна
+            self.sc_stack.setCurrentWidget(self.sc_tbl)
 
     def _show_oui_source(self):
         if sip.isdeleted(self.sc_oui_lbl):      # вікно закрили до того, як спрацював відкладений виклик
@@ -189,7 +202,8 @@ class NetTools:
             self.sc_net.setText(last)
 
     def _sc_set_state(self, running, text=""):
-        self.sc_btn.setText(_T("⏹ Зупинити") if running else _T("🔎 Знайти пристрої"))
+        self.sc_btn.setText(_T("Зупинити") if running else _T("Знайти пристрої"))
+        self.sc_btn.setIcon(FIF.CLOSE if running else FIF.SEARCH)
         self.sc_chip.set(text, "ok" if running else "dim")
 
     def _scan_toggle(self):
@@ -353,12 +367,12 @@ class NetTools:
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
         row = QHBoxLayout()
-        row.addWidget(QLabel(_T("Вузол:")))
+        row.addWidget(BodyLabel(_T("Вузол:")))
         self.pt_host = LineEdit()
         self.pt_host.setPlaceholderText("192.168.1.50 / esp32.local")
         self.pt_host.returnPressed.connect(self._ports_toggle)
         row.addWidget(self.pt_host, 1)
-        row.addWidget(QLabel(_T("Порти:")))
+        row.addWidget(BodyLabel(_T("Порти:")))
         self.pt_ports = EditableComboBox()
         for p in ("common", "1-1024", "1-65535", "22,80,443,1883,8080", "8000-9000"):
             self.pt_ports.addItem(p)
@@ -369,7 +383,7 @@ class NetTools:
         self.pt_banner.setChecked(True)
         self.pt_banner.setToolTip(_T("Прочитати привітання сервісу (версія SSH, HTTP Server тощо)"))
         row.addWidget(self.pt_banner)
-        self.pt_btn = PrimaryPushButton(_T("▶ Сканувати"))
+        self.pt_btn = PrimaryPushButton(FIF.PLAY, _T("Сканувати"))
         self.pt_btn.clicked.connect(self._ports_toggle)
         row.addWidget(self.pt_btn)
         lay.addLayout(row)
@@ -377,9 +391,9 @@ class NetTools:
         self.pt_prog.setMaximumHeight(8)
         self.pt_prog.setTextVisible(False)
         lay.addWidget(self.pt_prog)
-        self.pt_chip = Chip("")
+        self.pt_chip = StatusBadge("", "neutral")
         self.pt_chip.set(_T("Скануйте лише свої пристрої й мережі"), "dim")
-        lay.addWidget(self.pt_chip)
+        lay.addWidget(self.pt_chip, 0, Qt.AlignmentFlag.AlignLeft)
         self.pt_tbl = _tbl([_T("Порт"), _T("Сервіс"), _T("Відповідь сервісу")], 2)
         self.pt_tbl.doubleClicked.connect(self._pt_open)
         lay.addWidget(self.pt_tbl, 1)
@@ -401,7 +415,8 @@ class NetTools:
         self.pt_tbl.setRowCount(0)
         self.pt_prog.setRange(0, len(ports))
         self.pt_prog.setValue(0)
-        self.pt_btn.setText(_T("⏹ Зупинити"))
+        self.pt_btn.setText(_T("Зупинити"))
+        self.pt_btn.setIcon(FIF.CLOSE)
         self.pt_chip.set(_TF("{0}: перевіряю {1} портів…", host, len(ports)), "ok")
         banner = self.pt_banner.isChecked()
         t0 = time.time()
@@ -432,14 +447,16 @@ class NetTools:
             self.pt_tbl.setItem(r, 2, _it(ban))
 
         def done(found):
-            self.pt_btn.setText(_T("▶ Сканувати"))
+            self.pt_btn.setText(_T("Сканувати"))
+            self.pt_btn.setIcon(FIF.PLAY)
             self.pt_prog.setValue(self.pt_prog.maximum())
             self.pt_chip.set(_TF("{0}: відкрито {1} з {2} · {3:.1f} с", host, len(found), len(ports), time.time() - t0),
                              "ok" if found else "dim")
             self.pt_tbl.sortItems(0, Qt.SortOrder.AscendingOrder)
 
         def fail(e):
-            self.pt_btn.setText(_T("▶ Сканувати"))
+            self.pt_btn.setText(_T("Сканувати"))
+            self.pt_btn.setIcon(FIF.PLAY)
             self.pt_chip.set(e, "err")
         self.pt_job = self._start(work, item=add, progress=lambda d, t: self.pt_prog.setValue(d), done=done,
                                   fail=fail)
@@ -462,21 +479,21 @@ class NetTools:
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
         row = QHBoxLayout()
-        row.addWidget(QLabel(_T("Вузол:")))
+        row.addWidget(BodyLabel(_T("Вузол:")))
         self.pg_host = LineEdit()
         self.pg_host.setPlaceholderText("192.168.1.1 / 8.8.8.8 / raspberrypi.local")
         self.pg_host.setText(settings.get("net_ping_host") or "")
         self.pg_host.returnPressed.connect(self._ping_toggle)
         row.addWidget(self.pg_host, 1)
-        row.addWidget(QLabel(_T("Інтервал, с:")))
+        row.addWidget(BodyLabel(_T("Інтервал, с:")))
         self.pg_int = SpinBox()
         self.pg_int.setRange(1, 60)
         self.pg_int.setValue(1)
         row.addWidget(self.pg_int)
-        self.pg_btn = PrimaryPushButton(_T("▶ Ping"))
+        self.pg_btn = PrimaryPushButton(FIF.PLAY, _T("Ping"))
         self.pg_btn.clicked.connect(self._ping_toggle)
         row.addWidget(self.pg_btn)
-        self.tr_btn = PushButton(_T("🧭 Трасування"))
+        self.tr_btn = PushButton(FIF.GLOBE, _T("Трасування"))
         self.tr_btn.clicked.connect(self._trace)
         row.addWidget(self.tr_btn)
         lay.addLayout(row)
@@ -489,6 +506,7 @@ class NetTools:
         split.addWidget(self.pg_chart)
         bottom = QSplitter()
         self.pg_log = LogView(max_lines=2000)
+        self.pg_log.setPlaceholderText(_T("Відповіді ping з'являться тут."))
         bottom.addWidget(self.pg_log)
         self.tr_tbl = _tbl([_T("Крок"), _T("Адреса"), _T("Ім'я"), _T("Час")], 2)
         bottom.addWidget(self.tr_tbl)
@@ -511,7 +529,8 @@ class NetTools:
         settings.put(net_ping_host=host)
         self.pg_points = []
         self.pg_stat = nu.PingStats()
-        self.pg_btn.setText(_T("⏹ Стоп"))
+        self.pg_btn.setText(_T("Стоп"))
+        self.pg_btn.setIcon(FIF.CLOSE)
         self.pg_log.clear()
         interval = self.pg_int.value()
 
@@ -526,7 +545,8 @@ class NetTools:
                     time.sleep(0.05)
 
         def done(_r):
-            self.pg_btn.setText(_T("▶ Ping"))
+            self.pg_btn.setText(_T("Ping"))
+            self.pg_btn.setIcon(FIF.PLAY)
             self._ping_stats(final=True)
         self.ping_job = self._start(work, item=self._ping_point, done=done,
                                     fail=lambda e: (self.pg_log.log(e), done(None)))
@@ -563,7 +583,8 @@ class NetTools:
             self.pg_log.log(_T("Немає traceroute/tracepath — встановіть пакет iputils-tracepath або traceroute"))
             return
         self.tr_tbl.setRowCount(0)
-        self.tr_btn.setText(_T("⏹ Зупинити трасування"))
+        self.tr_btn.setText(_T("Зупинити трасування"))
+        self.tr_btn.setIcon(FIF.CLOSE)
 
         def work(item, prog, stopped):
             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -597,12 +618,13 @@ class NetTools:
                 r = self.tr_tbl.rowCount()
                 self.tr_tbl.insertRow(r)
             self.tr_tbl.setItem(r, 0, _it(n))
-            self.tr_tbl.setItem(r, 1, _it(ip or "*", None if ip else "#7d8590"))
+            self.tr_tbl.setItem(r, 1, _it(ip or "*", None if ip else kind_color("dim")))
             self.tr_tbl.setItem(r, 2, _it(name))
             self.tr_tbl.setItem(r, 3, _it(f"{ms:.1f} ms" if ms is not None else "—", _rtt_color(ms) if ip else None, ms))
 
         def done(_n):
-            self.tr_btn.setText(_T("🧭 Трасування"))
+            self.tr_btn.setText(_T("Трасування"))
+            self.tr_btn.setIcon(FIF.GLOBE)
         self.tr_job = self._start(work, item=add, done=done, fail=lambda e: (self.pg_log.log(e), done(0)))
 
     # ================================================================ Wake-on-LAN
@@ -626,10 +648,10 @@ class NetTools:
         self.wol_ip = LineEdit()
         self.wol_ip.setPlaceholderText(_T("IP для перевірки (необов'язково)"))
         row.addWidget(self.wol_ip, 1)
-        b_wake = PrimaryPushButton(_T("⏰ Розбудити"))
+        b_wake = PrimaryPushButton(FIF.POWER_BUTTON, _T("Розбудити"))
         b_wake.clicked.connect(lambda: self._wake(self.wol_mac.text(), self.wol_ip.text().strip(), self.wol_name.text()))
         row.addWidget(b_wake)
-        b_save = PushButton(_T("💾 Зберегти"))
+        b_save = PushButton(FIF.SAVE, _T("Зберегти"))
         b_save.clicked.connect(self._wol_save)
         row.addWidget(b_save)
         cl.addLayout(row)
@@ -638,13 +660,13 @@ class NetTools:
         self.wol_tbl.doubleClicked.connect(lambda *_: self._wol_wake_selected())
         lay.addWidget(self.wol_tbl, 1)
         row2 = QHBoxLayout()
-        b1 = PushButton(_T("⏰ Розбудити вибраний"))
+        b1 = PushButton(FIF.POWER_BUTTON, _T("Розбудити вибраний"))
         b1.clicked.connect(self._wol_wake_selected)
         row2.addWidget(b1)
-        b2 = PushButton(_T("🔄 Перевірити стан"))
+        b2 = PushButton(FIF.UPDATE, _T("Перевірити стан"))
         b2.clicked.connect(self._wol_check)
         row2.addWidget(b2)
-        b3 = PushButton(_T("🗑 Видалити"))
+        b3 = PushButton(FIF.DELETE, _T("Видалити"))
         b3.clicked.connect(self._wol_delete)
         row2.addWidget(b3)
         row2.addStretch()
@@ -733,7 +755,7 @@ class NetTools:
         def upd(x):
             r, rtt = x
             self.wol_tbl.setItem(r, 3, _it(_TF("працює ({0:.0f} ms)", rtt) if rtt is not None else _T("вимкнений / не відповідає"),
-                                           kind_color("ok") if rtt is not None else "#7d8590"))
+                                           kind_color("ok") if rtt is not None else kind_color("dim")))
         self._start(work, item=upd)
 
     # ================================================================ завершення

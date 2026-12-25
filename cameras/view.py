@@ -6,11 +6,12 @@ import time
 
 from PyQt6.QtCore import QBuffer, QByteArray, QRectF, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import ToolButton, FluentIcon as FIF
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from qfluentwidgets import CaptionLabel, ToolButton, FluentIcon as FIF
 
 from core.app_settings import settings
-from core.ui import Chip, kind_color
+from core.theme import RADIUS, color
+from core.ui import StatusBadge, kind_color, set_secondary, theme_changed
 from .avi import AviWriter
 from .streams import (MjpegHttpSource, QtCameraSource, QtPlayerSource, SshMjpegSource, StreamStats)
 
@@ -22,6 +23,8 @@ KINDS = {
     "rpi": _T("Raspberry Pi (SSH)"),
 }
 KIND_ICON = {"esp32": "⚡", "mjpeg": "🌐", "rtsp": "📡", "usb": "🔌", "rpi": "🍓"}
+# векторні іконки типів камер для списку й меню (KIND_ICON лишається для підписів на самому відео)
+KIND_FIF = {"esp32": FIF.WIFI, "mjpeg": FIF.GLOBE, "rtsp": FIF.VIDEO, "usb": FIF.CONNECT, "rpi": FIF.ROBOT}
 
 
 class Job(QThread):
@@ -279,11 +282,10 @@ class CameraTile(QFrame):
         self.btn_max.clicked.connect(lambda: self.maximize.emit(self))
         for b in (self.btn_play, self.btn_snap, self.btn_rec):
             bar.addWidget(b)
-        self.chip = Chip(_T("порожньо"), "dim")
+        self.chip = StatusBadge(_T("порожньо"), "neutral")
         self.chip.setMaximumWidth(220)
         bar.addWidget(self.chip)
-        self.lbl = QLabel("")
-        self.lbl.setStyleSheet("color: gray; font-size: 11px;")
+        self.lbl = set_secondary(CaptionLabel(""))
         self.lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)   # не розпирає сітку
         bar.addWidget(self.lbl, 1)
         bar.addWidget(self.btn_max)
@@ -293,6 +295,7 @@ class CameraTile(QFrame):
         self._timer.timeout.connect(self._tick)
         self._timer.start()
         self._restyle()
+        settings.changed.connect(self._theme_restyle)
         self._update_buttons()
 
     # ------------------------------ стан
@@ -301,8 +304,12 @@ class CameraTile(QFrame):
         self._restyle()
 
     def _restyle(self):
-        acc = settings.get("accent") if self._active else "rgba(128,128,128,0.25)"
-        self.setStyleSheet(f"QFrame#camtile {{ border: 2px solid {acc}; border-radius: 8px; }}")
+        acc = color("accent") if self._active else color("border")
+        self.setStyleSheet(f"QFrame#camtile {{ border: 2px solid {acc}; border-radius: {RADIUS['lg']}px; }}")
+
+    def _theme_restyle(self):
+        if theme_changed(self):
+            self._restyle()
 
     def running(self):
         return self.src is not None

@@ -7,12 +7,14 @@ import tempfile
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QHeaderView,
-                             QLabel, QMessageBox, QPlainTextEdit, QTableWidget, QTableWidgetItem, QTabWidget,
+                             QLabel, QMessageBox, QPlainTextEdit, QTableWidget, QTableWidgetItem,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import (CaptionLabel, ComboBox, FluentIcon as FIF, LineEdit, PrimaryPushButton,
+                            PushButton, ToolButton)
 
 from core.app_settings import settings
-from core.ui import Card, Chip, copy_text, human_size, is_dark, kind_color, mono_font
+from core.theme import qcolor
+from core.ui import StatusBadge, copy_text, human_size, is_dark, kind_color, mono_font, set_secondary
 from . import esp_extra as x
 
 PT_TEMPLATES = {
@@ -95,7 +97,7 @@ class FlashMap(QWidget):
 
         def xs(a):
             return 1 + w * a / total
-        p.setBrush(QColor("#6b7280"))
+        p.setBrush(qcolor("neutral"))
         p.drawRect(QRectF(xs(0), 1, max(2, xs(0x9000) - xs(0)), h))
         f = QFont(self.font())
         f.setPointSize(8)
@@ -119,24 +121,26 @@ class FlashMap(QWidget):
         p.end()
 
 
-class EspToolsPanel(Card):
-    def __init__(self, page):
-        super().__init__(_T("🧰 Розділи · NVS · eFuse · Core dump"),
-                         _T("Читання й редагування таблиці розділів, перегляд налаштувань у NVS, стан eFuse "
-                         "і розшифровка core dump після падіння"))
+class EspToolsPanel(QWidget):
+    """Інструменти flash для Esp32Page. Власного вигляду не має: вкладки (розділи, NVS, eFuse, core dump) додаються
+    в tabs сторінки, а сам об'єкт лише тримає стан і обробники."""
+
+    def __init__(self, page, tabs):
+        super().__init__(page)
+        self.hide()
         self.page = page
         self.parts = []
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_pt(), _T("🗂 Розділи"))
-        self.tabs.addTab(self._build_nvs(), "🔑 NVS")
-        self.tabs.addTab(self._build_efuse(), "🔥 eFuse")
-        self.tabs.addTab(self._build_core(), "💥 Core dump")
-        self.tabs.setMinimumHeight(430)
-        self.body.addWidget(self.tabs)
+        self.tabs = tabs
+        self.tabs.addTab(self._build_pt(), _T("Розділи"))
+        self.tabs.addTab(self._build_nvs(), "NVS")
+        self.tabs.addTab(self._build_efuse(), "eFuse")
+        self.tabs.addTab(self._build_core(), "Core dump")
 
-    def _btn(self, text, fn, primary=False, device=False, tip=""):
-        b = PrimaryPushButton(text) if primary else PushButton(text)
+    def _btn(self, icon, text, fn, primary=False, device=False, tip=""):
+        if not text:
+            b = ToolButton(icon)
+        else:
+            b = PrimaryPushButton(icon, text) if primary else PushButton(icon, text)
         b.clicked.connect(fn)
         if tip:
             b.setToolTip(tip)
@@ -175,18 +179,18 @@ class EspToolsPanel(Card):
     def _build_pt(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 8, 0, 0)
+        lay.setContentsMargins(0, 10, 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn(_T("📥 Прочитати з плати"), self.pt_read, True, True,
+        bar.addWidget(self._btn(FIF.DOWNLOAD, _T("Прочитати з плати"), self.pt_read, True, True,
                                 _T("Прочитати таблицю розділів з адреси 0x8000")))
-        bar.addWidget(self._btn(_T("📂 Відкрити…"), self.pt_open, tip=_T(".csv або .bin (partitions.bin із build/)")))
+        bar.addWidget(self._btn(FIF.FOLDER, _T("Відкрити…"), self.pt_open, tip=_T(".csv або .bin (partitions.bin із build/)")))
         self.pt_tpl = ComboBox()
         self.pt_tpl.addItem(_T("Шаблон…"))
         self.pt_tpl.addItems(list(PT_TEMPLATES))
         self.pt_tpl.currentIndexChanged.connect(self._pt_template)
         bar.addWidget(self.pt_tpl)
-        bar.addWidget(self._btn(_T("＋ Рядок"), self._pt_add_row))
-        bar.addWidget(self._btn(_T("－ Рядок"), self._pt_del_row))
+        bar.addWidget(self._btn(FIF.ADD, _T("Рядок"), self._pt_add_row))
+        bar.addWidget(self._btn(FIF.REMOVE, _T("Рядок"), self._pt_del_row))
         bar.addStretch(1)
         bar.addWidget(QLabel("Flash:"))
         self.pt_flash = ComboBox()
@@ -205,11 +209,11 @@ class EspToolsPanel(Card):
         self.pt_issues.setSpacing(6)
         lay.addLayout(self.pt_issues)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn(_T("💾 Зберегти CSV…"), self.pt_save_csv))
-        bar.addWidget(self._btn(_T("💾 Зберегти .bin…"), self.pt_save_bin))
-        bar.addWidget(self._btn(_T("📋 Копіювати CSV"), lambda: copy_text(x.to_csv(self.parts))))
+        bar.addWidget(self._btn(FIF.SAVE, _T("Зберегти CSV…"), self.pt_save_csv))
+        bar.addWidget(self._btn(FIF.SAVE, _T("Зберегти .bin…"), self.pt_save_bin))
+        bar.addWidget(self._btn(FIF.COPY, _T("Копіювати CSV"), lambda: copy_text(x.to_csv(self.parts))))
         bar.addStretch(1)
-        bar.addWidget(self._btn(_T("⚡ Записати в плату (0x8000)"), self.pt_write, device=True,
+        bar.addWidget(self._btn(FIF.SEND, _T("Записати в плату (0x8000)"), self.pt_write, device=True,
                                 tip=_T("Записати таблицю розділів. Дані в розділах, що змістилися, стануть недійсними")))
         lay.addLayout(bar)
         return w
@@ -233,10 +237,10 @@ class EspToolsPanel(Card):
         self.pt_map.set(self.parts, size)
         _clear(self.pt_issues)
         if note:
-            self.pt_issues.addWidget(Chip(note, "info"))
+            self.pt_issues.addWidget(StatusBadge(note, "info"))
         if self.parts:
             for lvl, text in x.validate(self.parts, size):
-                self.pt_issues.addWidget(Chip(text, lvl))
+                self.pt_issues.addWidget(StatusBadge(text, lvl))
         self.pt_issues.addStretch(1)
 
     def _pt_edited(self, *_):
@@ -247,7 +251,7 @@ class EspToolsPanel(Card):
             parts = x.parse_pt_csv("\n".join(csv))
         except ValueError as e:
             _clear(self.pt_issues)
-            self.pt_issues.addWidget(Chip(str(e), "err"))
+            self.pt_issues.addWidget(StatusBadge(str(e), "err"))
             self.pt_issues.addStretch(1)
             return
         self.parts = parts
@@ -357,32 +361,32 @@ class EspToolsPanel(Card):
     def _build_nvs(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 8, 0, 0)
+        lay.setContentsMargins(0, 10, 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn(_T("📥 Прочитати з плати"), self.nvs_read, True, True,
+        bar.addWidget(self._btn(FIF.DOWNLOAD, _T("Прочитати з плати"), self.nvs_read, True, True,
                                 _T("Знайти розділ nvs у таблиці розділів і прочитати його")))
-        bar.addWidget(self._btn(_T("📂 Відкрити .bin…"), self.nvs_open))
+        bar.addWidget(self._btn(FIF.FOLDER, _T("Відкрити .bin…"), self.nvs_open))
         self.nvs_filter = LineEdit()
         self.nvs_filter.setPlaceholderText(_T("Фільтр: простір імен, ключ або значення"))
         self.nvs_filter.textChanged.connect(self._nvs_fill)
         bar.addWidget(self.nvs_filter, 1)
         lay.addLayout(bar)
-        self.nvs_info = QLabel(_T("Розділ NVS зберігає налаштування: Wi-Fi, Preferences (Arduino), калібрування, "
+        self.nvs_info = CaptionLabel(_T("Розділ NVS зберігає налаштування: Wi-Fi, Preferences (Arduino), калібрування, "
                                "лічильники. Дані читаються як є — без розшифрування (для NVS encryption потрібен ключ)."))
         self.nvs_info.setWordWrap(True)
-        self.nvs_info.setStyleSheet("color: gray;")
+        set_secondary(self.nvs_info)
         lay.addWidget(self.nvs_info)
         self.nvs_tbl = _tbl([_T("Простір імен"), _T("Ключ"), _T("Тип"), _T("Значення"), "CRC"], stretch=3)
         self.nvs_tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.nvs_tbl.cellDoubleClicked.connect(lambda r, c: copy_text(self.nvs_tbl.item(r, 3).text()))
         lay.addWidget(self.nvs_tbl, 1)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn(_T("💾 Експорт CSV…"), self.nvs_export,
+        bar.addWidget(self._btn(FIF.SAVE, _T("Експорт CSV…"), self.nvs_export,
                                 tip=_T("CSV у форматі nvs_partition_gen — його можна відредагувати і зібрати назад")))
-        bar.addWidget(self._btn(_T("🧱 Зібрати .bin з CSV…"), self.nvs_generate,
+        bar.addWidget(self._btn(FIF.TILES, _T("Зібрати .bin з CSV…"), self.nvs_generate,
                                 tip=_T("Офіційний генератор Espressif (esp-idf-nvs-partition-gen)")))
         bar.addStretch(1)
-        bar.addWidget(self._btn(_T("⚡ Записати .bin у розділ NVS…"), self.nvs_write, device=True))
+        bar.addWidget(self._btn(FIF.SEND, _T("Записати .bin у розділ NVS…"), self.nvs_write, device=True))
         lay.addLayout(bar)
         self.nvs_entries = []
         return w
@@ -478,22 +482,22 @@ class EspToolsPanel(Card):
     def _build_efuse(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 8, 0, 0)
+        lay.setContentsMargins(0, 10, 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn(_T("📥 Прочитати eFuse"), self.efuse_read, True, True))
+        bar.addWidget(self._btn(FIF.DOWNLOAD, _T("Прочитати eFuse"), self.efuse_read, True, True))
         self.ef_filter = LineEdit()
         self.ef_filter.setPlaceholderText(_T("Фільтр за назвою або описом"))
         self.ef_filter.textChanged.connect(self._ef_fill)
         bar.addWidget(self.ef_filter, 1)
-        bar.addWidget(self._btn(_T("📋 Копіювати все"), self._ef_copy))
+        bar.addWidget(self._btn(FIF.COPY, _T("Копіювати все"), self._ef_copy))
         lay.addLayout(bar)
         self.ef_verdict = QHBoxLayout()
         self.ef_verdict.setSpacing(6)
         lay.addLayout(self.ef_verdict)
-        note = QLabel(_T("Лише читання. Запис eFuse незворотний (зокрема вмикання шифрування і Secure Boot), тому "
+        note = CaptionLabel(_T("Лише читання. Запис eFuse незворотний (зокрема вмикання шифрування і Secure Boot), тому "
                       "програма його не робить — для цього є espefuse у терміналі."))
         note.setWordWrap(True)
-        note.setStyleSheet("color: gray;")
+        set_secondary(note)
         lay.addWidget(note)
         self.ef_tree = QTreeWidget()
         self.ef_tree.setHeaderLabels([_T("Назва"), _T("Значення"), "R/W", _T("Опис")])
@@ -525,7 +529,7 @@ class EspToolsPanel(Card):
                 return
             _clear(self.ef_verdict)
             for lvl, t in x.efuse_warnings(self.ef_groups):
-                self.ef_verdict.addWidget(Chip(t, lvl))
+                self.ef_verdict.addWidget(StatusBadge(t, lvl))
             self.ef_verdict.addStretch(1)
             self._ef_fill()
         self.page._start(_T("Читання eFuse"), work, port, on_ok=ok)
@@ -561,7 +565,7 @@ class EspToolsPanel(Card):
     def _build_core(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(0, 8, 0, 0)
+        lay.setContentsMargins(0, 10, 0, 0)
         row = QHBoxLayout()
         self.core_elf = LineEdit()
         self.core_elf.setPlaceholderText(_T("ELF прошивки (build/*.elf або .pio/build/<env>/firmware.elf) — "
@@ -569,16 +573,16 @@ class EspToolsPanel(Card):
         self.core_elf.setText(settings.get("esp_core_elf") or "")
         self.core_elf.textChanged.connect(lambda t: settings.put(esp_core_elf=t))
         row.addWidget(self.core_elf, 1)
-        row.addWidget(self._btn("📂", self._core_pick_elf, tip=_T("Обрати ELF")))
+        row.addWidget(self._btn(FIF.FOLDER, "", self._core_pick_elf, tip=_T("Обрати ELF")))
         lay.addLayout(row)
         bar = QHBoxLayout()
-        bar.addWidget(self._btn(_T("📥 Прочитати з плати"), self.core_read, True, True,
+        bar.addWidget(self._btn(FIF.DOWNLOAD, _T("Прочитати з плати"), self.core_read, True, True,
                                 _T("Прочитати розділ coredump (потрібен CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH)")))
-        bar.addWidget(self._btn(_T("📂 Файл дампа…"), self.core_open))
-        bar.addWidget(self._btn(_T("📋 Вставити з логу UART…"), self.core_paste,
+        bar.addWidget(self._btn(FIF.FOLDER, _T("Файл дампа…"), self.core_open))
+        bar.addWidget(self._btn(FIF.COPY, _T("Вставити з логу UART…"), self.core_paste,
                                 tip=_T("Блок між CORE DUMP START і CORE DUMP END (режим ESP_COREDUMP_ENABLE_TO_UART)")))
         bar.addStretch(1)
-        bar.addWidget(self._btn(_T("🧽 Стерти розділ coredump"), self.core_erase, device=True))
+        bar.addWidget(self._btn(FIF.ERASE_TOOL, _T("Стерти розділ coredump"), self.core_erase, device=True))
         lay.addLayout(bar)
         self.core_chips = QHBoxLayout()
         self.core_chips.setSpacing(6)
@@ -591,9 +595,9 @@ class EspToolsPanel(Card):
         self.core_tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.core_tbl.setWordWrap(True)
         lay.addWidget(self.core_tbl, 1)
-        self.core_hint = QLabel(_T("Без gdb показуються PC і адреса повернення кожної задачі. Повний backtrace — "
+        self.core_hint = CaptionLabel(_T("Без gdb показуються PC і адреса повернення кожної задачі. Повний backtrace — "
                                 "`idf.py coredump-info` з ESP-IDF."))
-        self.core_hint.setStyleSheet("color: gray;")
+        set_secondary(self.core_hint)
         self.core_hint.setWordWrap(True)
         lay.addWidget(self.core_hint)
         return w
@@ -662,16 +666,16 @@ class EspToolsPanel(Card):
             info = x.decode_coredump(data, self._elf())
         except Exception as e:
             kind = "info" if x.is_empty_flash(data) else "err"
-            self.core_chips.addWidget(Chip(str(e), kind))
+            self.core_chips.addWidget(StatusBadge(str(e), kind))
             self.core_chips.addStretch(1)
             return
-        self.core_chips.addWidget(Chip(_TF('Дамп {0} · формат {1} · {2}', src, info.version, info.arch), "info"))
+        self.core_chips.addWidget(StatusBadge(_TF('Дамп {0} · формат {1} · {2}', src, info.version, info.arch), "info"))
         if info.cause:
-            self.core_chips.addWidget(Chip(_TF('Причина: {0}', info.cause), "err"))
+            self.core_chips.addWidget(StatusBadge(_TF('Причина: {0}', info.cause), "err"))
         if info.excvaddr:
-            self.core_chips.addWidget(Chip(_TF('Адреса збою 0x{0:08X}', info.excvaddr), "warn"))
+            self.core_chips.addWidget(StatusBadge(_TF('Адреса збою 0x{0:08X}', info.excvaddr), "warn"))
         if info.sha_mismatch:
-            self.core_chips.addWidget(Chip(_T("⚠ ELF не від цієї прошивки — назви функцій можуть бути хибні"), "warn"))
+            self.core_chips.addWidget(StatusBadge(_T("ELF не від цієї прошивки — назви функцій можуть бути хибні"), "warn"))
         self.core_chips.addStretch(1)
         self.core_panic.setText(info.panic)
         sym = None

@@ -9,15 +9,15 @@ from collections import deque
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QListWidget, QMessageBox,
+from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QListWidget, QMessageBox,
                              QPlainTextEdit, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QTreeWidget,
-                             QTreeWidgetItem, QVBoxLayout, QWidget)
-from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PasswordLineEdit, PrimaryPushButton,
-                            PushButton, SpinBox)
+                             QTreeWidgetItem, QSizePolicy, QVBoxLayout, QWidget)
+from qfluentwidgets import (FluentIcon as FIF, BodyLabel, CaptionLabel, CheckBox, ComboBox, EditableComboBox, LineEdit,
+                            PasswordLineEdit, PrimaryPushButton, PushButton, SpinBox, ToolButton)
 
 from core.app_settings import settings
 from core.charts import LineChart
-from core.ui import Card, Chip, LogView, PageHeader, copy_text, kind_color, mono_font
+from core.ui import Card, LogView, PageHeader, StatusBadge, copy_text, kind_color, mono_font, set_secondary
 from .mqtt_broker import MqttBroker, local_ips
 from .workers import BleWorker, MdnsBrowser, MqttClientWorker, decode_payload, json_numbers
 
@@ -61,16 +61,23 @@ class IotPage(QWidget):
                                     "за MAC, сканер портів, ping із графіком, трасування, Wake-on-LAN")))
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_mqtt(), "📨 MQTT")
-        self.tabs.addTab(self._build_ble(), "🔵 BLE")
-        self.tabs.addTab(self._build_mdns(), _T("🌐 Мережа (mDNS)"))
+        self.tabs.addTab(self._build_mqtt(), "MQTT")
+        self.tabs.addTab(self._build_ble(), "BLE")
+        self.tabs.addTab(self._build_mdns(), _T("Мережа (mDNS)"))
         from .net_page import NetTools
         self.net = NetTools(self)
-        self.tabs.addTab(self.net.build_scan(), _T("🔎 Пристрої в мережі"))
-        self.tabs.addTab(self.net.build_ports(), _T("🚪 Порти"))
-        self.tabs.addTab(self.net.build_ping(), _T("📈 Ping і трасування"))
-        self.tabs.addTab(self.net.build_wol(), "⏰ Wake-on-LAN")
-        lay.addWidget(self.tabs, 1)
+        self.tabs.addTab(self.net.build_scan(), _T("Пристрої в мережі"))
+        self.tabs.addTab(self.net.build_ports(), _T("Порти"))
+        self.tabs.addTab(self.net.build_ping(), _T("Ping і трасування"))
+        self.tabs.addTab(self.net.build_wol(), "Wake-on-LAN")
+        # вкладки — у QSplitter: він не передає сторінці «висоту для ширини» переносних підписів, тож бажана висота
+        # вкладок не роздуває сторінку (інакше на 1366×768 з'являється прокрутка); лишається лише мінімум
+        body = QSplitter(Qt.Orientation.Vertical)
+        body.setChildrenCollapsible(False)
+        body.addWidget(self.tabs)
+        body.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        body.setMinimumHeight(420)
+        lay.addWidget(body, 1)
 
     # ============================== MQTT ==============================
     def _build_mqtt(self):
@@ -87,7 +94,7 @@ class IotPage(QWidget):
         self._mq_count = 0
 
         top = QHBoxLayout()
-        c = Card(_T("🔌 Підключення до брокера"))
+        c = Card(_T("Підключення до брокера"))
         r = QHBoxLayout()
         self.mq_host = EditableComboBox()
         self.mq_host.addItems(settings.get("mqtt_hosts") or ["localhost", "test.mosquitto.org"])
@@ -117,27 +124,27 @@ class IotPage(QWidget):
         self.mq_btn = PrimaryPushButton(_T("Підключитися"))
         self.mq_btn.clicked.connect(self._mq_toggle)
         r.addWidget(self.mq_btn)
-        self.mq_chip = Chip(_T("Не підключено"), "dim")
+        self.mq_chip = StatusBadge(_T("Не підключено"), "dim")
         r.addWidget(self.mq_chip)
         r.addStretch(1)
         c.body.addLayout(r)
         top.addWidget(c, 3)
 
-        c = Card(_T("🏠 Локальний брокер"), _T("Для ESP/STM32 у вашій мережі — без встановлення mosquitto"))
+        c = Card(_T("Локальний брокер"), _T("Для ESP/STM32 у вашій мережі — без встановлення mosquitto"))
         r = QHBoxLayout()
         self.br_port = SpinBox()
         self.br_port.setRange(1, 65535)
         self.br_port.setValue(int(settings.get("broker_port") or 1883))
-        r.addWidget(QLabel(_T("Порт:")))
+        r.addWidget(BodyLabel(_T("Порт:")))
         r.addWidget(self.br_port)
-        self.br_btn = PushButton(_T("▶ Запустити"))
+        self.br_btn = PushButton(FIF.PLAY, _T("Запустити"))
         self.br_btn.clicked.connect(self._br_toggle)
         r.addWidget(self.br_btn)
-        self.br_chip = Chip(_T("Вимкнено"), "dim")
+        self.br_chip = StatusBadge(_T("Вимкнено"), "dim")
         r.addWidget(self.br_chip)
         r.addStretch(1)
         c.body.addLayout(r)
-        self.br_info = QLabel("")
+        self.br_info = set_secondary(CaptionLabel(""))
         self.br_info.setWordWrap(True)
         self.br_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         c.body.addWidget(self.br_info)
@@ -145,7 +152,7 @@ class IotPage(QWidget):
         lay.addLayout(top)
 
         split = QSplitter(Qt.Orientation.Horizontal)
-        left = Card(_T("📥 Підписки"))
+        left = Card(_T("Підписки"))
         r = QHBoxLayout()
         self.sub_edit = LineEdit()
         self.sub_edit.setPlaceholderText(_T("топік, напр. home/+/temp або #"))
@@ -154,7 +161,8 @@ class IotPage(QWidget):
         self.sub_qos = ComboBox()
         self.sub_qos.addItems(["QoS 0", "QoS 1", "QoS 2"])
         r.addWidget(self.sub_qos)
-        b = PushButton("＋")
+        b = ToolButton(FIF.ADD)
+        b.setToolTip(_T("Підписатися"))
         b.clicked.connect(self._sub_add)
         r.addWidget(b)
         left.body.addLayout(r)
@@ -164,7 +172,7 @@ class IotPage(QWidget):
             self.sub_list.addItem(flt)
         left.body.addWidget(self.sub_list)
         r = QHBoxLayout()
-        b = PushButton(_T("－ Прибрати"))
+        b = PushButton(FIF.REMOVE, _T("Прибрати"))
         b.clicked.connect(self._sub_remove)
         r.addWidget(b)
         r.addStretch(1)
@@ -172,11 +180,11 @@ class IotPage(QWidget):
         self.msg_filter.setPlaceholderText(_T("Фільтр повідомлень"))
         self.msg_filter.textChanged.connect(self._apply_filter)
         r.addWidget(self.msg_filter, 2)
-        self.mq_pause = PushButton(_T("⏸ Пауза"))
+        self.mq_pause = PushButton(FIF.PAUSE, _T("Пауза"))
         self.mq_pause.setCheckable(True)
         self.mq_pause.toggled.connect(lambda v: setattr(self, "mq_paused", v))
         r.addWidget(self.mq_pause)
-        b = PushButton("🧹")
+        b = ToolButton(FIF.BROOM)
         b.setToolTip(_T("Очистити"))
         b.clicked.connect(self._mq_clear)
         r.addWidget(b)
@@ -191,14 +199,15 @@ class IotPage(QWidget):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(8, 0, 0, 0)
         rl.setSpacing(10)
-        c = Card(_T("🔎 Повідомлення"))
+        c = Card(_T("Повідомлення"))
         self.msg_view = QPlainTextEdit()
         self.msg_view.setReadOnly(True)
         self.msg_view.setFont(mono_font(10))
         self.msg_view.setMaximumHeight(140)
+        self.msg_view.setPlaceholderText(_T("Виберіть повідомлення в таблиці, щоб побачити його повністю."))
         c.body.addWidget(self.msg_view)
         rl.addWidget(c)
-        c = Card(_T("📈 Графік"))
+        c = Card(_T("Графік"))
         r = QHBoxLayout()
         self.series_combo = ComboBox()
         self.series_combo.setMinimumWidth(260)
@@ -220,7 +229,7 @@ class IotPage(QWidget):
         split.setStretchFactor(1, 2)
         lay.addWidget(split, 1)
 
-        c = Card(_T("📤 Публікація"))
+        c = Card(_T("Публікація"))
         r = QHBoxLayout()
         self.pub_topic = EditableComboBox()
         self.pub_topic.setPlaceholderText(_T("топік"))
@@ -268,7 +277,7 @@ class IotPage(QWidget):
         self.mq_btn.setText(_T("Відключитися"))
 
     def _mq_state(self, ok, text):
-        self.mq_chip.set(("● " if ok else "○ ") + text, "ok" if ok else "warn" if self.mq.client else "dim")
+        self.mq_chip.set(text, "ok" if ok else "warn" if self.mq.client else "dim")
         self.mq_btn.setText(_T("Відключитися") if self.mq.client else _T("Підключитися"))
 
     def _sub_add(self):
@@ -385,7 +394,8 @@ class IotPage(QWidget):
             self.broker.stop()
             self.broker = None
             self.br_chip.set(_T("Вимкнено"), "dim")
-            self.br_btn.setText(_T("▶ Запустити"))
+            self.br_btn.setText(_T("Запустити"))
+            self.br_btn.setIcon(FIF.PLAY)
             self.br_info.setText("")
             return
         port = self.br_port.value()
@@ -399,7 +409,8 @@ class IotPage(QWidget):
             QMessageBox.warning(self, _T("Брокер"), _TF('Не вдалося запустити на порту {0}: {1}', port, msg))
             return
         settings.put(broker_port=port)
-        self.br_btn.setText(_T("⏹ Зупинити"))
+        self.br_btn.setText(_T("Зупинити"))
+        self.br_btn.setIcon(FIF.CLOSE)
         self._br_update()
 
     def _br_update(self):
@@ -407,7 +418,7 @@ class IotPage(QWidget):
             return
         port = self.broker.port
         clients = self.broker.client_list()
-        self.br_chip.set(_TF('● Працює · клієнтів {0} · повідомлень {1}', len(clients), self.broker.n_messages), "ok")
+        self.br_chip.set(_TF('Працює · клієнтів {0} · повідомлень {1}', len(clients), self.broker.n_messages), "ok")
         ips = local_ips()
         addr = ", ".join(f"<code>{ip}:{port}</code>" for ip in ips) or f"<code>localhost:{port}</code>"
         cl = "<br>".join(f"• {cid} ({a}) → {', '.join(s) or _T('без підписок')}" for cid, a, s in clients)
@@ -429,15 +440,15 @@ class IotPage(QWidget):
         self.ble_rows = {}
 
         r = QHBoxLayout()
-        self.ble_scan_btn = PrimaryPushButton(_T("🔍 Сканувати"))
+        self.ble_scan_btn = PrimaryPushButton(FIF.SEARCH, _T("Сканувати"))
         self.ble_scan_btn.clicked.connect(self._ble_toggle_scan)
         r.addWidget(self.ble_scan_btn)
-        b = PushButton(_T("⚡ Увімкнути Bluetooth"))
+        b = PushButton(FIF.SEND, _T("Увімкнути Bluetooth"))
         b.setToolTip("bluetoothctl power on")
         b.clicked.connect(self._bt_power_on)
         b.setVisible(bool(shutil.which("bluetoothctl")))
         r.addWidget(b)
-        self.ble_chip = Chip(_T("Не сканую"), "dim")
+        self.ble_chip = StatusBadge(_T("Не сканую"), "dim")
         r.addWidget(self.ble_chip)
         self.ble_filter = LineEdit()
         self.ble_filter.setPlaceholderText(_T("Фільтр: назва, адреса, виробник"))
@@ -449,24 +460,24 @@ class IotPage(QWidget):
         lay.addLayout(r)
 
         split = QSplitter(Qt.Orientation.Horizontal)
-        c = Card(_T("📶 Пристрої поруч"))
+        c = Card(_T("Пристрої поруч"))
         self.ble_tbl = _tbl([_T("Назва"), _T("Адреса"), "RSSI", _T("Виробник"), _T("Сервіси")], 4)
         self.ble_tbl.setSortingEnabled(False)
         self.ble_tbl.cellDoubleClicked.connect(lambda r, _c: self._ble_connect())
         c.body.addWidget(self.ble_tbl, 1)
         r = QHBoxLayout()
-        self.ble_conn_btn = PushButton(_T("🔗 Підключитися"))
+        self.ble_conn_btn = PushButton(FIF.LINK, _T("Підключитися"))
         self.ble_conn_btn.clicked.connect(self._ble_connect)
         r.addWidget(self.ble_conn_btn)
-        b = PushButton(_T("✖ Відключитися"))
+        b = PushButton(FIF.CLOSE, _T("Відключитися"))
         b.clicked.connect(self.ble.disconnect_device)
         r.addWidget(b)
         r.addStretch(1)
         c.body.addLayout(r)
         split.addWidget(c)
 
-        c = Card("🧬 GATT")
-        self.gatt_chip = Chip(_T("Не підключено"), "dim")
+        c = Card("GATT")
+        self.gatt_chip = StatusBadge(_T("Не підключено"), "dim")
         c.body.addWidget(self.gatt_chip)
         self.gatt = QTreeWidget()
         self.gatt.setHeaderLabels([_T("Сервіс / характеристика"), _T("Властивості")])
@@ -489,12 +500,13 @@ class IotPage(QWidget):
         self.g_fmt = ComboBox()
         self.g_fmt.addItems([_T("Текст"), "HEX"])
         r.addWidget(self.g_fmt)
-        b = PushButton(_T("✏ Записати"))
+        b = PushButton(FIF.EDIT, _T("Записати"))
         b.clicked.connect(self._g_write)
         r.addWidget(b)
         c.body.addLayout(r)
         self.ble_log = LogView(3000)
         self.ble_log.setMaximumHeight(170)
+        self.ble_log.setPlaceholderText(_T("Журнал BLE: сканування, підключення, читання характеристик…"))
         c.body.addWidget(self.ble_log)
         split.addWidget(c)
         split.setStretchFactor(0, 3)
@@ -521,11 +533,12 @@ class IotPage(QWidget):
         if self.ble.scanner:
             self.ble.stop_scan()
         else:
-            self.ble_chip.set(_T("⏳ Запуск…"), "info")
+            self.ble_chip.set(_T("Запуск…"), "info")
             self.ble.start_scan()
 
     def _ble_scan_state(self, on, text):
-        self.ble_scan_btn.setText(_T("⏹ Зупинити") if on else _T("🔍 Сканувати"))
+        self.ble_scan_btn.setText(_T("Зупинити") if on else _T("Сканувати"))
+        self.ble_scan_btn.setIcon(FIF.CLOSE if on else FIF.SEARCH)
         self.ble_chip.set(text or (_T("Сканування…") if on else _T("Не сканую")), "ok" if on else "dim")
 
     def _ble_found(self, d):
@@ -568,7 +581,7 @@ class IotPage(QWidget):
         self.ble.connect_device(addr)
 
     def _ble_conn_state(self, addr, ok, text):
-        self.gatt_chip.set(f"{'●' if ok else '○'} {addr}: {text}", "ok" if ok else "info" if "…" in text else "dim")
+        self.gatt_chip.set(f"{addr}: {text}", "ok" if ok else "info" if "…" in text else "dim")
         self.ble_log.log(f"{addr}: {text}", "ok" if ok else "dim")
 
     def _ble_services(self, addr, services):
@@ -633,21 +646,21 @@ class IotPage(QWidget):
         self.mdns.state.connect(lambda ok, t: self.md_chip.set(t, "ok" if ok else "dim"))
         self.md_rows = {}
         r = QHBoxLayout()
-        self.md_btn = PrimaryPushButton(_T("🔍 Шукати пристрої"))
+        self.md_btn = PrimaryPushButton(FIF.SEARCH, _T("Шукати пристрої"))
         self.md_btn.clicked.connect(self._md_toggle)
         r.addWidget(self.md_btn)
-        self.md_chip = Chip(_T("Зупинено"), "dim")
+        self.md_chip = StatusBadge(_T("Зупинено"), "dim")
         r.addWidget(self.md_chip)
         r.addStretch(1)
-        for t, fn in ((_T("🌐 Відкрити в браузері"), self._md_open), (_T("📋 Копіювати IP"), self._md_copy),
-                      (_T("📨 Як MQTT-брокер"), self._md_mqtt)):
-            b = PushButton(t)
+        for ic, t, fn in ((FIF.GLOBE, _T("Відкрити в браузері"), self._md_open), (FIF.COPY, _T("Копіювати IP"), self._md_copy),
+                          (FIF.MAIL, _T("Як MQTT-брокер"), self._md_mqtt)):
+            b = PushButton(ic, t)
             b.clicked.connect(fn)
             r.addWidget(b)
         lay.addLayout(r)
-        hint = QLabel(_T("Знаходить ESP32/ESP8266 з ArduinoOTA або ESPHome, веб-інтерфейси пристроїв, MQTT-брокери, "
+        hint = CaptionLabel(_T("Знаходить ESP32/ESP8266 з ArduinoOTA або ESPHome, веб-інтерфейси пристроїв, MQTT-брокери, "
                       "Raspberry Pi (SSH), принтери — усе, що оголошує себе через mDNS/Bonjour."))
-        hint.setStyleSheet("color: gray;")
+        set_secondary(hint)
         hint.setWordWrap(True)
         lay.addWidget(hint)
         self.md_tbl = _tbl([_T("Назва"), _T("Тип"), _T("Хост"), _T("Адреса"), "TXT"], 4)
@@ -658,12 +671,14 @@ class IotPage(QWidget):
     def _md_toggle(self):
         if self.mdns.zc:
             self.mdns.stop()
-            self.md_btn.setText(_T("🔍 Шукати пристрої"))
+            self.md_btn.setText(_T("Шукати пристрої"))
+            self.md_btn.setIcon(FIF.SEARCH)
         else:
             self.md_tbl.setRowCount(0)
             self.md_rows.clear()
             self.mdns.start()
-            self.md_btn.setText(_T("⏹ Зупинити"))
+            self.md_btn.setText(_T("Зупинити"))
+            self.md_btn.setIcon(FIF.CLOSE)
 
     def _md_added(self, d):
         r = self.md_rows.get(d["key"])

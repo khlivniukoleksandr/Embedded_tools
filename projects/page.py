@@ -7,12 +7,14 @@ import time
 
 from PyQt6.QtCore import QProcess, QProcessEnvironment, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
-                             QListWidget, QListWidgetItem, QMessageBox, QSplitter, QTableWidget, QTableWidgetItem,
+from PyQt6.QtWidgets import (QAbstractItemView, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
+                             QListWidget, QListWidgetItem, QMessageBox, QSizePolicy, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem,
                              QTabWidget, QVBoxLayout, QWidget)
-from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton)
+from qfluentwidgets import (FluentIcon as FIF, CaptionLabel, CheckBox, ComboBox, EditableComboBox, LineEdit,
+                            PrimaryPushButton, PushButton, ToolButton)
 
-from core.ui import Card, Chip, LogView, PageHeader, human_size, kind_color, mono_font
+from core.ui import (Card, EmptyState, LogView, PageHeader, StatusBadge, human_size, kind_color, mono_font,
+                     set_secondary)
 from firmware.common import PortPicker
 from . import model as m
 
@@ -65,16 +67,23 @@ class BuildPage(QWidget):
         split = QSplitter(Qt.Orientation.Horizontal)
 
         # ---- список проєктів ----
-        left = Card(_T("📁 Проєкти"))
+        left = Card(_T("Проєкти"))
         self.list = QListWidget()
         self.list.currentRowChanged.connect(self._select)
         self.list.setMinimumWidth(220)
-        left.body.addWidget(self.list, 1)
+        self.list_empty = EmptyState(FIF.FOLDER_ADD, _T("Проєктів ще немає"),
+                                     _T("Додайте папку з platformio.ini, CMakeLists.txt або Makefile — систему "
+                                        "збірки буде визначено автоматично."))
+        self.list_empty.layout().setContentsMargins(4, 8, 4, 8)
+        self.list_stack = QStackedWidget()
+        self.list_stack.addWidget(self.list_empty)
+        self.list_stack.addWidget(self.list)
+        left.body.addWidget(self.list_stack, 1)
         r = QHBoxLayout()
-        b = PrimaryPushButton(_T("＋ Додати папку"))
+        b = PrimaryPushButton(FIF.FOLDER_ADD, _T("Додати папку"))
         b.clicked.connect(self.add_project)
-        r.addWidget(b)
-        b = PushButton("🗑")
+        r.addWidget(b, 1)
+        b = ToolButton(FIF.DELETE)
         b.setToolTip(_T("Прибрати проєкт зі списку (файли не видаляються)"))
         b.clicked.connect(self.remove_project)
         r.addWidget(b)
@@ -86,15 +95,15 @@ class BuildPage(QWidget):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(8, 0, 0, 0)
         rl.setSpacing(10)
-        cfg = Card(_T("⚙ Налаштування проєкту"))
+        cfg = Card(_T("Налаштування проєкту"))
         top = QHBoxLayout()
-        self.lbl_folder = QLabel("")
-        self.lbl_folder.setStyleSheet("color: gray;")
+        self.lbl_folder = set_secondary(CaptionLabel(""))
         self.lbl_folder.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         top.addWidget(self.lbl_folder, 1)
-        self.chip_tool = Chip("", "dim")
+        self.chip_tool = StatusBadge("", "neutral")
+        self.chip_tool.hide()
         top.addWidget(self.chip_tool)
-        b = PushButton(_T("📂 Відкрити папку"))
+        b = PushButton(FIF.FOLDER, _T("Відкрити папку"))
         b.clicked.connect(lambda: self.cur and self._open_path(self.cur.folder))
         top.addWidget(b)
         cfg.body.addLayout(top)
@@ -144,6 +153,7 @@ class BuildPage(QWidget):
         form.addRow(_T("Команда прошивки:"), self.ed_flash)
         row = QHBoxLayout()
         self.port = PortPicker()
+        self.port.combo.setMinimumWidth(200)    # інакше прапорець «Монітор після прошивки» обрізається
         self.port.combo.currentTextChanged.connect(self._changed)
         row.addWidget(self.port, 1)
         self.cmb_baud = EditableComboBox()
@@ -159,29 +169,32 @@ class BuildPage(QWidget):
         rl.addWidget(cfg)
 
         act = QHBoxLayout()
-        self.btn_build = PrimaryPushButton(_T("▶ Зібрати"))
+        self.btn_build = PrimaryPushButton(FIF.PLAY, _T("Зібрати"))
         self.btn_build.clicked.connect(lambda: self.run(["build"]))
-        self.btn_flash = PushButton(_T("⚡ Зібрати і прошити"))
+        self.btn_flash = PushButton(FIF.SEND, _T("Зібрати і прошити"))
         self.btn_flash.clicked.connect(lambda: self.run(["build", "flash"]))
-        self.btn_all = PushButton(_T("🚀 Зібрати → Прошити → Монітор"))
+        self.btn_all = PushButton(FIF.SEND, _T("Зібрати → Прошити → Монітор"))
         self.btn_all.setToolTip(_T("Монітор відкриється з ELF цієї збірки — падіння (backtrace) розшифруються автоматично"))
         self.btn_all.clicked.connect(lambda: self.run(["build", "flash", "monitor"]))
-        self.btn_clean = PushButton(_T("🧹 Очистити"))
+        self.btn_clean = PushButton(FIF.BROOM, _T("Очистити"))
         self.btn_clean.clicked.connect(lambda: self.run(["clean"]))
-        self.btn_stop = PushButton(_T("⏹ Стоп"))
+        self.btn_stop = PushButton(FIF.CLOSE, _T("Стоп"))
         self.btn_stop.clicked.connect(self.stop)
         self.btn_stop.setEnabled(False)
         for b in (self.btn_build, self.btn_flash, self.btn_all, self.btn_clean, self.btn_stop):
             act.addWidget(b)
         act.addStretch(1)
-        self.chip_state = Chip("", "dim")
-        act.addWidget(self.chip_state)
         rl.addLayout(act)
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
+        # стан збірки — праворуч від вкладок виводу
+        self.chip_state = StatusBadge(_T("Очікування"), "neutral")
+        self.tabs.setCornerWidget(self.chip_state, Qt.Corner.TopRightCorner)
         self.log = LogView()
-        self.tabs.addTab(self.log, _T("📜 Вивід"))
+        self.log.setPlaceholderText(_T("Вивід збірки з'явиться тут. Помилки компілятора збираються на вкладці "
+                                       "«Проблеми» — подвійний клік відкриє файл у редакторі."))
+        self.tabs.addTab(self.log, _T("Вивід"))
         self.diag = QTableWidget(0, 3)
         self.diag.setHorizontalHeaderLabels(["", _T("Файл:рядок"), _T("Повідомлення")])
         dh = self.diag.horizontalHeader()
@@ -194,14 +207,14 @@ class BuildPage(QWidget):
         self.diag.setWordWrap(True)
         self.diag.cellDoubleClicked.connect(self._open_diag)
         self.diag.setToolTip(_T("Подвійний клік — відкрити файл на цьому рядку в редакторі"))
-        self.tabs.addTab(self.diag, _T("⚠ Проблеми"))
+        self.tabs.addTab(self.diag, _T("Проблеми"))
         size = QWidget()
         sl = QVBoxLayout(size)
         sl.setContentsMargins(0, 8, 0, 0)
         self.size_row = QHBoxLayout()
         sl.addLayout(self.size_row)
-        self.size_note = QLabel(_T("Після успішної збірки тут з'явиться розмір Flash/RAM і різниця з попередньою збіркою."))
-        self.size_note.setStyleSheet("color: gray;")
+        self.size_note = CaptionLabel(_T("Після успішної збірки тут з'явиться розмір Flash/RAM і різниця з попередньою збіркою."))
+        set_secondary(self.size_note)
         self.size_note.setWordWrap(True)
         sl.addWidget(self.size_note)
         self.size_tbl = QTableWidget(0, 4)
@@ -214,11 +227,14 @@ class BuildPage(QWidget):
         self.size_tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.size_tbl.setFont(mono_font(10))
         sl.addWidget(self.size_tbl, 1)
-        self.tabs.addTab(size, _T("📊 Розмір"))
+        self.tabs.addTab(size, _T("Розмір"))
         rl.addWidget(self.tabs, 1)
         split.addWidget(right)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 4)
+        # бажана висота тіла не роздуває сторінку (інакше на 1366×768 з'являється прокрутка) — лише мінімум
+        split.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        split.setMinimumHeight(split.minimumSizeHint().height())
         lay.addWidget(split, 1)
 
         self._save_timer = QTimer(self)
@@ -233,6 +249,7 @@ class BuildPage(QWidget):
 
     # ------------------------------ список ------------------------------
     def _fill_list(self, select=None):
+        self.list_stack.setCurrentWidget(self.list if self.projects else self.list_empty)
         self.list.blockSignals(True)
         self.list.clear()
         for p in self.projects:
@@ -293,6 +310,7 @@ class BuildPage(QWidget):
             if not p:
                 self.lbl_folder.setText(_T("Додайте папку проєкту — систему збірки буде визначено автоматично"))
                 self.chip_tool.set("", "dim")
+                self.chip_tool.hide()
                 return
             self.lbl_folder.setText(p.folder)
             self.ed_name.setText(p.name)
@@ -356,7 +374,8 @@ class BuildPage(QWidget):
         if p.system == "custom":
             self.chip_tool.set(_T("своя команда"), "dim")
         else:
-            self.chip_tool.set(("✔ " if ok else "✖ ") + m.SYSTEMS[p.system], "ok" if ok else "err")
+            self.chip_tool.set(m.SYSTEMS[p.system], "ok" if ok else "err")
+        self.chip_tool.show()
         self.chip_tool.setToolTip(text)
         if p.flash_mode == "tool" and p.system not in ("pio", "idf"):
             self.cmb_flash.setToolTip(_T("Для CMake/Make немає стандартної команди прошивки — оберіть сторінку "
@@ -447,7 +466,7 @@ class BuildPage(QWidget):
         self._step = step
         self._title = title
         self.log.log(f"▶ {title}: {cmd}", "dim")
-        self.chip_state.set(f"⏳ {title}…", "info")
+        self.chip_state.set(f"{title}…", "accent")
         self.proc = QProcess(self)
         self.proc.setWorkingDirectory(self.cur.folder)
         env = QProcessEnvironment.systemEnvironment()
@@ -549,12 +568,12 @@ class BuildPage(QWidget):
             if it:
                 it.setText(("✔  " if ok else "✖  ") + p.name)
                 it.setForeground(QColor(kind_color("err")) if not ok else self.palette().text().color())
-        self.chip_state.set(_T("✔ Успішно") if ok else _T("✖ Помилка"), "ok" if ok else "err")
+        self.chip_state.set(_T("Успішно") if ok else _T("Помилка"), "ok" if ok else "err")
         self._set_enabled()
 
     def _update_elapsed(self):
         if self.proc:
-            self.chip_state.set(_TF('⏳ {0}… {1:.0f} с', self._title, time.time() - self.t0), "info")
+            self.chip_state.set(_TF('{0}… {1:.0f} с', self._title, time.time() - self.t0), "accent")
 
     # ------------------------------ після збірки ------------------------------
     def _after_build(self):
@@ -592,7 +611,7 @@ class BuildPage(QWidget):
             d = new[key] - prev[key] if prev else None
             kind = "dim" if not d else "warn" if d > 0 else "ok"
             txt = f"{title}: {human_size(new[key])}" + (f"  ({_delta(d)})" if prev else "")
-            self.size_row.addWidget(Chip(txt, kind))
+            self.size_row.addWidget(StatusBadge(txt, kind, dot=False))
         self.size_row.addStretch(1)
         rows = res["diff"][:60]
         self.size_tbl.setRowCount(len(rows))

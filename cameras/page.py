@@ -5,15 +5,15 @@ import copy
 
 from PyQt6.QtCore import QUrl, Qt, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                              QScrollArea, QSplitter, QStackedWidget, QVBoxLayout, QWidget, QFrame)
-from qfluentwidgets import CheckBox, PrimaryPushButton, PushButton, SegmentedWidget
+from qfluentwidgets import FluentIcon as FIF, CaptionLabel, CheckBox, PrimaryPushButton, PushButton, SegmentedWidget
 
 from core.app_settings import settings
-from core.ui import Card, PageHeader
+from core.ui import Card, EmptyState, PageHeader, set_secondary
 from .dialogs import CameraDialog, FirmwareDialog, OnvifDialog, ScanDialog
 from .panels import Esp32Panel, InfoPanel, RpiPanel, UsbPanel
-from .view import KIND_ICON, KINDS, CameraTile, media_dir
+from .view import KIND_FIF, KINDS, CameraTile, media_dir
 
 
 class CamerasPage(QWidget):
@@ -33,20 +33,20 @@ class CamerasPage(QWidget):
 
         bar = QHBoxLayout()
         bar.setSpacing(8)
-        self.btn_add = PrimaryPushButton(_T("＋ Додати камеру"))
+        self.btn_add = PrimaryPushButton(FIF.ADD, _T("Додати камеру"))
         m = QMenu(self)
         for k in ("esp32", "rpi", "usb", "rtsp", "mjpeg"):
-            m.addAction(f"{KIND_ICON[k]} {KINDS[k]}", lambda k=k: self.add_camera(k))
+            m.addAction(KIND_FIF[k].qicon(), KINDS[k], lambda k=k: self.add_camera(k))
         self.btn_add.setMenu(m)
         bar.addWidget(self.btn_add)
-        b = PushButton(_T("🔎 Знайти ESP32-CAM"))
+        b = PushButton(FIF.SEARCH, _T("Знайти ESP32-CAM"))
         b.clicked.connect(self.scan_esp)
         bar.addWidget(b)
-        b = PushButton(_T("🔎 ONVIF"))
+        b = PushButton(FIF.SEARCH, _T("ONVIF"))
         b.setToolTip(_T("Пошук IP-камер у мережі й отримання адреси RTSP"))
         b.clicked.connect(self.scan_onvif)
         bar.addWidget(b)
-        b = PushButton(_T("🛠 Прошивка ESP32-CAM…"))
+        b = PushButton(FIF.DEVELOPER_TOOLS, _T("Прошивка ESP32-CAM…"))
         b.clicked.connect(self.make_firmware)
         bar.addWidget(b)
         bar.addStretch(1)
@@ -54,7 +54,7 @@ class CamerasPage(QWidget):
         self.chk_burn.setChecked(bool(settings.get("cam_burn_overlay")))
         self.chk_burn.toggled.connect(lambda v: settings.put(cam_burn_overlay=v))
         bar.addWidget(self.chk_burn)
-        b = PushButton(_T("📁 Знімки"))
+        b = PushButton(FIF.FOLDER, _T("Знімки"))
         b.setToolTip(_T("Відкрити папку зі знімками й записами"))
         b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(media_dir())))
         bar.addWidget(b)
@@ -72,11 +72,17 @@ class CamerasPage(QWidget):
         self.list.itemDoubleClicked.connect(self._show_item)
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._list_menu)
-        left.body.addWidget(self.list, 1)
+        self.list_empty = EmptyState(FIF.CAMERA, _T("Камер ще немає"),
+                                     _T("Додайте камеру або знайдіть ESP32-CAM у мережі."))
+        self.list_empty.layout().setContentsMargins(4, 8, 4, 8)
+        self.list_stack = QStackedWidget()
+        self.list_stack.addWidget(self.list_empty)
+        self.list_stack.addWidget(self.list)
+        left.body.addWidget(self.list_stack, 1)
         row = QHBoxLayout()
-        self.btn_edit = PushButton(_T("Змінити"))
+        self.btn_edit = PushButton(FIF.EDIT, _T("Змінити"))
         self.btn_edit.clicked.connect(self.edit_selected)
-        self.btn_del = PushButton(_T("Видалити"))
+        self.btn_del = PushButton(FIF.DELETE, _T("Видалити"))
         self.btn_del.clicked.connect(self.delete_selected)
         row.addWidget(self.btn_edit)
         row.addWidget(self.btn_del)
@@ -97,12 +103,12 @@ class CamerasPage(QWidget):
         split.addWidget(self.grid_host)
         # ---- налаштування активної камери
         right = Card(_T("Налаштування"))
-        self.lbl_active = QLabel(_T("Виберіть плитку з камерою"))
-        self.lbl_active.setStyleSheet("color: gray;")
+        self.lbl_active = set_secondary(CaptionLabel(_T("Виберіть плитку з камерою")))
         self.lbl_active.setWordWrap(True)
         right.body.addWidget(self.lbl_active)
         self.panels = QStackedWidget()
-        self.p_empty = QWidget()
+        self.p_empty = EmptyState(FIF.CAMERA, _T("Камеру не вибрано"),
+                                  _T("Клацніть плитку з камерою — тут з'являться налаштування сенсора й діагностика."))
         self.p_esp = Esp32Panel()
         self.p_esp.firmware_requested.connect(self.make_firmware)
         self.p_rpi = RpiPanel()
@@ -155,17 +161,14 @@ class CamerasPage(QWidget):
         cur = self.list.currentItem().data(Qt.ItemDataRole.UserRole) if self.list.currentItem() else None
         self.list.clear()
         for c in self.cameras():
-            it = QListWidgetItem(f"{KIND_ICON.get(c['kind'], '📷')} {c.get('name', '')}")
+            it = QListWidgetItem(KIND_FIF.get(c["kind"], FIF.CAMERA).qicon(), c.get("name", ""))
             it.setToolTip(KINDS.get(c["kind"], c["kind"]) + "\n" + (c.get("host") or c.get("url") or
                                                                      c.get("profile") or c.get("device_name") or ""))
             it.setData(Qt.ItemDataRole.UserRole, c["id"])
             self.list.addItem(it)
             if c["id"] == cur:
                 self.list.setCurrentItem(it)
-        if not self.cameras():
-            it = QListWidgetItem(_T("Камер ще немає — «＋ Додати камеру» або «🔎 Знайти ESP32-CAM»"))
-            it.setFlags(Qt.ItemFlag.NoItemFlags)
-            self.list.addItem(it)
+        self.list_stack.setCurrentWidget(self.list if self.cameras() else self.list_empty)
 
     def _upsert(self, cfg, show=True):
         cams = [c for c in self.cameras() if c["id"] != cfg["id"]]
@@ -327,7 +330,7 @@ class CamerasPage(QWidget):
             self.lbl_active.setText(_T("Виберіть плитку з камерою"))
             self.panels.setCurrentWidget(self.p_empty)
             return
-        self.lbl_active.setText(f"{KIND_ICON.get(cfg['kind'], '')} <b>{cfg.get('name', '')}</b> · "
+        self.lbl_active.setText(f"<b>{cfg.get('name', '')}</b> · "
                                 f"{KINDS.get(cfg['kind'], '')}")
         panel = {"esp32": self.p_esp, "rpi": self.p_rpi, "usb": self.p_usb}.get(cfg["kind"], self.p_info)
         if panel is not self.panels.currentWidget() or panel.tile is not tile or panel.cfg.get("id") != cfg["id"]:

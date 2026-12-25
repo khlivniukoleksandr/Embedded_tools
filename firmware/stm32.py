@@ -7,13 +7,15 @@ import tempfile
 import time
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QScrollArea, QFrame, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QSplitter,
-                             QStackedWidget, QVBoxLayout, QWidget, QInputDialog, QButtonGroup)
-from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PrimaryPushButton, PushButton,
-                            SegmentedWidget)
+from PyQt6.QtWidgets import (QScrollArea, QFrame, QFileDialog, QGridLayout, QHBoxLayout, QMessageBox, QProgressBar,
+                             QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout, QWidget, QInputDialog, QButtonGroup)
+from qfluentwidgets import (FluentIcon as FIF, BodyLabel, CaptionLabel, CheckBox, ComboBox, EditableComboBox, LineEdit,
+                            PrimaryPushButton, PushButton, SegmentedWidget)
 
 from core.app_settings import settings
-from core.ui import Card, Chip, LogView, PageHeader, field, human_size, mono_font, parse_int
+from core.theme import color
+from core.ui import (Card, LogView, PageHeader, StatusBadge, field, human_size, kind_color, mono_font, parse_int,
+                     set_secondary)
 from serial_tools.ports import PortWatcher, list_usb_noserial
 from serial_tools.serial_io import make_serial, open_error_hint
 from .common import FirmwareJob, PortLease, PortPicker, find_tool, load_image, run_tool
@@ -52,12 +54,12 @@ class Stm32Page(QWidget):
         root.setContentsMargins(16, 12, 16, 12)
         root.setSpacing(10)
         hdr = PageHeader("🔷", "STM32", _T("UART-загрузчик (вбудований, без утиліт) · ST-Link / SWD · USB DFU"))
-        self.chip_state = Chip(_T("Чип не визначено"), "dim")
-        b_design = PushButton(_T("🧩 Конструктор плат"))
+        self.chip_state = StatusBadge(_T("Чип не визначено"), "neutral")
+        b_design = PushButton(FIF.LAYOUT, _T("Конструктор плат"))
         b_design.setToolTip(_T("Проєкт підключень: розпіновка плати, датчики, дроти, pins.h"))
         b_design.clicked.connect(self.open_designer)
-        hdr.right.addWidget(b_design)
-        hdr.right.addWidget(self.chip_state)
+        hdr.right.addWidget(self.chip_state, 0, Qt.AlignmentFlag.AlignVCenter)
+        hdr.right.addWidget(b_design, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addWidget(hdr)
 
         # ---------------- файл прошивки (спільне) ----------------
@@ -68,7 +70,7 @@ class Stm32Page(QWidget):
         self.file_edit.setText(settings.get("stm32_last_file") or "")
         self.file_edit.textChanged.connect(self._file_changed)
         fr.addLayout(field(_T("Файл прошивки"), self.file_edit), 4)
-        b = PushButton(_T("📂 Обрати…"))
+        b = PushButton(FIF.FOLDER, _T("Обрати…"))
         b.clicked.connect(self.pick_file)
         fr.addLayout(field(" ", b))
         self.addr_edit = LineEdit()
@@ -77,16 +79,15 @@ class Stm32Page(QWidget):
         self.addr_edit.setToolTip(_T("Початкова адреса для .bin (для .hex адреси беруться з файлу)"))
         fr.addLayout(field(_T("Адреса (.bin)"), self.addr_edit))
         fcard.body.addLayout(fr)
-        self.file_info = QLabel("")
-        self.file_info.setStyleSheet("color: gray;")
+        self.file_info = set_secondary(CaptionLabel(""))
         fcard.body.addWidget(self.file_info)
         root.addWidget(fcard)
 
         self.seg = SegmentedWidget()
         self.stack = QStackedWidget()
-        for key, title, w in (("uart", _T("🔌 UART-загрузчик"), self._build_uart()),
-                              ("swd", "🧷 ST-Link / SWD", self._build_swd()),
-                              ("dfu", "🔗 USB DFU", self._build_dfu())):
+        for key, title, w in (("uart", _T("UART-загрузчик"), self._build_uart()),
+                              ("swd", "ST-Link / SWD", self._build_swd()),
+                              ("dfu", "USB DFU", self._build_dfu())):
             self.stack.addWidget(w)
             self.seg.addItem(routeKey=key, text=title,
                              onClick=lambda *_, k=key: self._switch(k))
@@ -97,31 +98,38 @@ class Stm32Page(QWidget):
         _sc.setWidgetResizable(True)
         _sc.setFrameShape(QFrame.Shape.NoFrame)
         _sc.setWidget(self.stack)
-        _sc.setMinimumWidth(360)
+        _sc.setMinimumWidth(380)
         split.addWidget(_sc)
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(6, 0, 0, 0)
-        info = Card(_T("🧾 Чип"))
-        self.info_lbl = QLabel(_T("Натисніть «Визначити»"))
+        info = Card(_T("Чип"))
+        self.info_lbl = BodyLabel(_T("Натисніть «Визначити»"))
         self.info_lbl.setWordWrap(True)
         self.info_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         info.body.addWidget(self.info_lbl)
         rl.addWidget(info)
         pr = QHBoxLayout()
+        pr.setSpacing(10)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         pr.addWidget(self.progress, 1)
-        self.btn_cancel = PushButton(_T("✖ Скасувати"))
+        self.job_state = StatusBadge(_T("Очікування"), "neutral")
+        pr.addWidget(self.job_state)
+        self.btn_cancel = PushButton(FIF.CLOSE, _T("Скасувати"))
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(lambda: self.job and self.job.cancel())
         pr.addWidget(self.btn_cancel)
         rl.addLayout(pr)
         self.log = LogView()
+        self.log.setPlaceholderText(_T("Тут з'явиться хід операцій: визначення чипа, стирання, запис, перевірка…"))
         rl.addWidget(self.log, 1)
         split.addWidget(right)
         split.setSizes([560, 760])
+        # бажана висота тіла не роздуває сторінку (інакше на 1366×768 з'являється прокрутка) — лише мінімум
+        split.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        split.setMinimumHeight(320)
         root.addWidget(split, 1)
 
         backend = settings.get("stm32_backend") or "uart"
@@ -169,22 +177,25 @@ class Stm32Page(QWidget):
         o.body.addWidget(self.u_go)
         self.u_monitor = CheckBox(_T("Відкрити Serial-монітор після прошивки (115200 8N1)"))
         o.body.addWidget(self.u_monitor)
-        lay.addWidget(o)
 
         a = Card(_T("Дії"))
         grid = QGridLayout()
         self.u_buttons = []
-        items = [(_T("🔍 Визначити чип"), self.uart_detect, True), (_T("⚡ Прошити"), self.uart_flash, True),
-                 (_T("🧽 Стерти все"), self.uart_erase, False), (_T("💾 Бекап flash → файл"), self.uart_read, False),
-                 (_T("▶ Запустити (Go)"), self.uart_go, False), (_T("🔓 Зняти захист читання"), self.uart_unprotect, False),
-                 (_T("🔏 Зняти захист запису"), self.uart_wunprotect, False)]
-        for i, (t, fn, primary) in enumerate(items):
-            b = PrimaryPushButton(t) if primary else PushButton(t)
+        items = [(FIF.SEARCH, _T("Визначити чип"), self.uart_detect, True), (FIF.SEND, _T("Прошити"), self.uart_flash, True),
+                 (FIF.ERASE_TOOL, _T("Стерти все"), self.uart_erase, False),
+                 (FIF.SAVE, _T("Бекап flash → файл"), self.uart_read, False),
+                 (FIF.PLAY, _T("Запустити (Go)"), self.uart_go, False),
+                 (FIF.VPN, _T("Зняти захист читання"), self.uart_unprotect, False),
+                 (FIF.VPN, _T("Зняти захист запису"), self.uart_wunprotect, False)]
+        for i, (ic, t, fn, primary) in enumerate(items):
+            b = PrimaryPushButton(ic, t) if primary else PushButton(ic, t)
             b.clicked.connect(fn)
             grid.addWidget(b, i // 2, i % 2)
             self.u_buttons.append(b)
         a.body.addLayout(grid)
+        # дії — одразу під підключенням, щоб «Прошити» було видно без прокрутки
         lay.addWidget(a)
+        lay.addWidget(o)
         lay.addStretch(1)
         return w
 
@@ -197,9 +208,8 @@ class Stm32Page(QWidget):
         self.s_tool = ComboBox()
         self.s_tool.currentIndexChanged.connect(self._update_cmd_preview)
         c.body.addLayout(field(_T("Утиліта"), self.s_tool))
-        self.s_tools_lbl = QLabel("")
+        self.s_tools_lbl = set_secondary(CaptionLabel(""))
         self.s_tools_lbl.setWordWrap(True)
-        self.s_tools_lbl.setStyleSheet("color: gray;")
         c.body.addWidget(self.s_tools_lbl)
         self.s_target = ComboBox()
         self.s_target.addItems(OPENOCD_TARGETS)
@@ -214,31 +224,31 @@ class Stm32Page(QWidget):
         self.s_verify = CheckBox(_T("Перевірити після запису"))
         self.s_verify.setChecked(True)
         c.body.addWidget(self.s_verify)
-        self.s_cmd = QLabel("")
+        self.s_cmd = set_secondary(CaptionLabel(""))
         self.s_cmd.setFont(mono_font(9))
         self.s_cmd.setWordWrap(True)
         self.s_cmd.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.s_cmd.setStyleSheet("color: gray;")
         c.body.addWidget(self.s_cmd)
         for wdg in (self.s_ur, self.s_verify):
             wdg.toggled.connect(self._update_cmd_preview)
-        lay.addWidget(c)
         a = Card(_T("Дії"))
         grid = QGridLayout()
         self.s_buttons = []
-        for i, (t, fn, primary) in enumerate(((_T("🔍 Знайти програматор / чип"), self.swd_probe, True),
-                                              (_T("⚡ Прошити"), self.swd_flash, True),
-                                              (_T("🧽 Стерти все"), self.swd_erase, False),
-                                              ("🔄 Reset", self.swd_reset, False))):
-            b = PrimaryPushButton(t) if primary else PushButton(t)
+        for i, (ic, t, fn, primary) in enumerate(((FIF.SEARCH, _T("Знайти програматор / чип"), self.swd_probe, True),
+                                                  (FIF.SEND, _T("Прошити"), self.swd_flash, True),
+                                                  (FIF.ERASE_TOOL, _T("Стерти все"), self.swd_erase, False),
+                                                  (FIF.UPDATE, "Reset", self.swd_reset, False))):
+            b = PrimaryPushButton(ic, t) if primary else PushButton(ic, t)
             b.clicked.connect(fn)
             grid.addWidget(b, i // 2, i % 2)
             self.s_buttons.append(b)
         a.body.addLayout(grid)
-        b = PushButton(_T("↻ Перевірити утиліти ще раз"))
+        b = PushButton(FIF.SYNC, _T("Перевірити утиліти ще раз"))
         b.clicked.connect(self.refresh_tools)
         a.body.addWidget(b)
+        # дії — над довгою карткою налаштувань, щоб «Прошити» було видно без прокрутки
         lay.addWidget(a)
+        lay.addWidget(c)
         lay.addStretch(1)
         return w
 
@@ -248,7 +258,7 @@ class Stm32Page(QWidget):
         lay.setContentsMargins(0, 0, 6, 0)
         c = Card(_T("USB DFU (вбудований USB-загрузчик)"), _T("Для чипів з USB (F0x2, F4, F7, G4, H7, L4…): BOOT0=1, "
                                                      "підключіть USB → пристрій 0483:DF11. Потрібен dfu-util."))
-        self.d_tool_lbl = QLabel("")
+        self.d_tool_lbl = BodyLabel("")
         self.d_tool_lbl.setWordWrap(True)
         c.body.addWidget(self.d_tool_lbl)
         self.d_alt = LineEdit()
@@ -265,9 +275,9 @@ class Stm32Page(QWidget):
         a = Card(_T("Дії"))
         grid = QGridLayout()
         self.d_buttons = []
-        for i, (t, fn, primary) in enumerate(((_T("🔍 Знайти DFU-пристрої"), self.dfu_list, True),
-                                              (_T("⚡ Прошити"), self.dfu_flash, True))):
-            b = PrimaryPushButton(t) if primary else PushButton(t)
+        for i, (ic, t, fn, primary) in enumerate(((FIF.SEARCH, _T("Знайти DFU-пристрої"), self.dfu_list, True),
+                                                  (FIF.SEND, _T("Прошити"), self.dfu_flash, True))):
+            b = PrimaryPushButton(ic, t) if primary else PushButton(ic, t)
             b.clicked.connect(fn)
             grid.addWidget(b, 0, i)
             self.d_buttons.append(b)
@@ -295,7 +305,7 @@ class Stm32Page(QWidget):
         missing = [k for k, v in self.tools.items() if not v and k != "dfuutil"]
         txt = "<br>".join(found) if found else ""
         if not any(self.tools.get(k) for k in ("cubeprog", "stflash", "openocd")):
-            txt += (_T("<b>Жодної SWD-утиліти не знайдено.</b> Встановіть одну: STM32CubeProgrammer (st.com), "
+            txt += ("<br>" if txt else "") + (_T("<b>Жодної SWD-утиліти не знайдено.</b> Встановіть одну: STM32CubeProgrammer (st.com), "
                     "stlink-tools (<code>sudo apt install stlink-tools</code>) або OpenOCD "
                     "(<code>sudo apt install openocd</code>)."))
         self.s_tools_lbl.setText(txt)
@@ -325,23 +335,27 @@ class Stm32Page(QWidget):
                 self.file_edit.setText(u.toLocalFile())
                 break
 
+    def _set_file_info(self, text):
+        self.file_info.setText(text)
+        self.file_info.setVisible(bool(text))
+
     def _file_changed(self, *_):
         p = self.file_edit.text().strip()
         settings.put(stm32_last_file=p)
         if not p:
-            self.file_info.setText("")
+            self._set_file_info("")
             return
         if not os.path.isfile(p):
-            self.file_info.setText(_T("⚠ Файл не знайдено"))
+            self._set_file_info(_T("⚠ Файл не знайдено"))
             return
         try:
             segs = self.segments()
             total = sum(len(d) for _, d in segs)
             ranges = ", ".join(f"0x{a:08X}–0x{a + len(d) - 1:08X}" for a, d in segs[:4])
             more = f" (+{len(segs) - 4})" if len(segs) > 4 else ""
-            self.file_info.setText(_TF('{0} · {1} сегмент(и): {2}{3}', human_size(total), len(segs), ranges, more))
+            self._set_file_info(_TF('{0} · {1} сегмент(и): {2}{3}', human_size(total), len(segs), ranges, more))
         except Exception as e:
-            self.file_info.setText(f"⚠ {e}")
+            self._set_file_info(f"⚠ {e}")
         self._update_cmd_preview()
 
     def segments(self):
@@ -380,6 +394,7 @@ class Stm32Page(QWidget):
         self.job.finished_ok.connect(lambda r: self._done(True, r, on_ok))
         self.job.failed.connect(lambda m: self._done(False, m, None))
         self._busy(True)
+        self.job_state.set(title + "…", "accent")
         self.log.log(f"▶ {title}", "sys")
         self.progress.setValue(0)
         self._t0 = time.time()
@@ -408,6 +423,7 @@ class Stm32Page(QWidget):
         self.progress.setRange(0, 100)
         dt = time.time() - getattr(self, "_t0", time.time())
         if ok:
+            self.job_state.set(_T("Готово"), "success")
             self.log.log(_TF('✔ Готово за {0:.1f} с', dt), "ok")
             if on_ok:
                 try:
@@ -416,6 +432,7 @@ class Stm32Page(QWidget):
                     self.log.log(str(e), "err")
         else:
             self.progress.setFormat(_T("помилка"))
+            self.job_state.set(_T("Помилка"), "danger")
             self.log.log(f"✖ {res}", "err")
         if self._lease:
             lease, self._lease = self._lease, None
@@ -431,14 +448,16 @@ class Stm32Page(QWidget):
         if info.get("bootloader"):
             rows.append(_TF('Загрузчик: v{0}', info['bootloader']))
         if info.get("rdp"):
-            rows.append(_T("<span style='color:#f87171'>🔒 Увімкнено захист читання (RDP). Читання недоступне; "
-                        "«Зняти захист читання» зітре всю flash.</span>"))
+            rows.append(f"<span style='color:{kind_color('err')}'>"
+                        + _T("Увімкнено захист читання (RDP). Читання недоступне; «Зняти захист читання» зітре всю flash.")
+                        + "</span>")
         if info.get("commands"):
-            rows.append(_T("<span style='color:gray'>Команди: ") + ", ".join(info["commands"]) + "</span>")
+            rows.append(f"<span style='color:{color('text_secondary')}'>" + _T("Команди: ") + ", ".join(info["commands"])
+                        + "</span>")
         if info.get("raw"):
             rows.append(f"<pre>{info['raw']}</pre>")
         self.info_lbl.setText("<br>".join(rows))
-        self.chip_state.set(f"✔ {info['name']}", "ok")
+        self.chip_state.set(info['name'], "ok")
         if info.get("family") and info["family"] in OPENOCD_TARGETS:
             self.s_target.setCurrentText(info["family"])
         self.notify.emit(_T("STM32 визначено"), info["name"], "info")
@@ -531,7 +550,7 @@ class Stm32Page(QWidget):
 
         def ok(info):
             self._show_info(info)
-            self.chip_state.set(_T("✔ Прошито"), "ok")
+            self.chip_state.set(_T("Прошито"), "ok")
             self.notify.emit(_T("STM32 прошито"), _TF('{0} через {1}', info['name'], port), "online")
             if monitor:
                 QTimer.singleShot(400, lambda: self.open_monitor.emit(port, 115200))
@@ -706,7 +725,7 @@ class Stm32Page(QWidget):
             if info:
                 self._show_info(info)
             if action == "flash":
-                self.chip_state.set(_T("✔ Прошито"), "ok")
+                self.chip_state.set(_T("Прошито"), "ok")
                 self.notify.emit(_T("STM32 прошито"), _T("через ST-Link"), "online")
         self._start(title, work, on_ok=ok)
 
@@ -770,7 +789,7 @@ class Stm32Page(QWidget):
                 raise RuntimeError(_TF('dfu-util завершився з кодом {0}', code))
             return out
         self._start(_T("Прошивка через USB DFU"), work,
-                    on_ok=lambda _: (self.chip_state.set(_T("✔ Прошито (DFU)"), "ok"),
+                    on_ok=lambda _: (self.chip_state.set(_T("Прошито (DFU)"), "ok"),
                                      self.notify.emit(_T("STM32 прошито"), _T("через USB DFU"), "online")))
 
     def busy(self):

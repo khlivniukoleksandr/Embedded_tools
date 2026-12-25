@@ -6,11 +6,11 @@ import uuid
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
                              QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QVBoxLayout)
-from qfluentwidgets import (CheckBox, ComboBox, EditableComboBox, LineEdit, PasswordLineEdit, PrimaryPushButton,
+from qfluentwidgets import (FluentIcon as FIF, CaptionLabel, CheckBox, ComboBox, EditableComboBox, LineEdit, PasswordLineEdit, PrimaryPushButton,
                             PushButton, SpinBox)
 
 from core.app_settings import settings
-from core.ui import kind_color
+from core.ui import kind_color, set_secondary
 from . import esp32cam, onvif, rpi
 from .streams import ssh_run, video_inputs
 from .view import KINDS, Jobs, camera_password
@@ -60,10 +60,9 @@ class CameraDialog(QDialog):
         self.name.setText(self.cfg.get("name", ""))
         self.name.setPlaceholderText(_T("Назва, напр. «Майстерня» або «ESP32-CAM #1»"))
         self.form.addRow(_T("Назва"), self.name)
-        self.hint = QLabel("")
+        self.hint = set_secondary(CaptionLabel(""))
         self.hint.setWordWrap(True)
         self.hint.setTextFormat(Qt.TextFormat.RichText)
-        self.hint.setStyleSheet("color: gray;")
         getattr(self, f"_build_{kind}")()
         lay.addWidget(self.hint)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -153,7 +152,7 @@ class CameraDialog(QDialog):
         self.profile.setCurrentIndex(max(0, self.profile.findData(self.cfg.get("profile"))))
         row = QHBoxLayout()
         row.addWidget(self.profile, 1)
-        self.btn_probe = PushButton(_T("🔎 Знайти камери"))
+        self.btn_probe = PushButton(FIF.SEARCH, _T("Знайти камери"))
         self.btn_probe.clicked.connect(self._probe)
         row.addWidget(self.btn_probe)
         self.form.addRow(_T("Плата (SSH)"), row)
@@ -382,7 +381,7 @@ class OnvifDialog(QDialog):
         form.addRow(_T("Пароль"), self.pw)
         lay.addLayout(form)
         row = QHBoxLayout()
-        self.btn_again = PushButton(_T("🔎 Шукати знову"))
+        self.btn_again = PushButton(FIF.SEARCH, _T("Шукати знову"))
         self.btn_again.clicked.connect(self._discover)
         self.btn_get = PrimaryPushButton(_T("Отримати потоки"))
         self.btn_get.clicked.connect(self._resolve)
@@ -473,12 +472,12 @@ class FirmwareDialog(QDialog):
         self.setMinimumWidth(560)
         self.folder = None
         lay = QVBoxLayout(self)
-        info = QLabel(_T("Створює проєкт PlatformIO з веб-сервером камери, сумісним з прикладом CameraWebServer, і "
+        info = CaptionLabel(_T("Створює проєкт PlatformIO з веб-сервером камери, сумісним з прикладом CameraWebServer, і "
                          "додатково показує в /status силу Wi-Fi (RSSI), час роботи й причину останнього "
                          "перезавантаження — тож brownout видно одразу. Проєкт відкриється в розділі «Збірка»: "
                          "«Зібрати → Прошити → Монітор»."))
         info.setWordWrap(True)
-        info.setStyleSheet("color: gray;")
+        set_secondary(info)
         lay.addWidget(info)
         form = QFormLayout()
         self.board = ComboBox()

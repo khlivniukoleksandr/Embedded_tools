@@ -149,8 +149,9 @@ class NetTools:
         self.sc_stack = QStackedWidget()
         self.sc_stack.addWidget(self.sc_empty)
         self.sc_stack.addWidget(self.sc_tbl)
-        for sig in (self.sc_tbl.model().rowsInserted, self.sc_tbl.model().modelReset):
-            sig.connect(self._sc_show_table)
+        model = self.sc_tbl.model()
+        for sig in (model.rowsInserted, model.rowsRemoved, model.modelReset):
+            sig.connect(self._sc_sync_empty)
         lay.addWidget(self.sc_stack, 1)
         row3 = QHBoxLayout()
         for ic, text, fn in ((FIF.SEARCH, _T("Порти"), self._sc_ports), (FIF.MARKET, _T("Ping"), self._sc_ping),
@@ -175,9 +176,10 @@ class NetTools:
         QTimer.singleShot(0, self._show_oui_source)
         return w
 
-    def _sc_show_table(self, *_):
-        if not sip.isdeleted(self.sc_stack):     # модель таблиці скидається й під час закриття вікна
-            self.sc_stack.setCurrentWidget(self.sc_tbl)
+    def _sc_sync_empty(self, *_):
+        if sip.isdeleted(self.sc_stack):     # модель таблиці скидається й під час закриття вікна
+            return
+        self.sc_stack.setCurrentWidget(self.sc_tbl if self.sc_tbl.rowCount() else self.sc_empty)
 
     def _show_oui_source(self):
         if sip.isdeleted(self.sc_oui_lbl):      # вікно закрили до того, як спрацював відкладений виклик
@@ -205,6 +207,7 @@ class NetTools:
         self.sc_btn.setText(_T("Зупинити") if running else _T("Знайти пристрої"))
         self.sc_btn.setIcon(FIF.CLOSE if running else FIF.SEARCH)
         self.sc_chip.set(text, "ok" if running else "dim")
+        self.sc_chip.setVisible(bool(text))      # без тексту бейдж показав би самотню крапку
 
     def _scan_toggle(self):
         if self.sc_job and self.sc_job.isRunning():

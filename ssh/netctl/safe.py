@@ -11,7 +11,12 @@
  4. Зачекайте 3–5 с після завершення кроків (DHCP/Wi-Fi стабілізуються), відкрийте НОВЕ SSH-з'єднання і лише
     якщо воно працює — build_confirm(op_id) (sudo). Не підтверджено за timeout с → відкат. Результат підтвердження —
     за надрукованим токеном (EDT_CONFIRMED / EDT_REVERTED / EDT_BUSY / EDT_UNKNOWN), а не за кодом виходу.
-    build_revert_now(op_id) — відкотити негайно (кнопка «Скасувати»).
+    build_revert_now(op_id) — відкотити негайно (кнопка «Скасувати»): рішення фіксується атомарно, відкат іде
+    відокремлено від SSH-каналу (EDT_REVERTING), підсумок — через build_status.
+ 5. Відлік рахує сторож НА ПЛАТІ: build_status для pending друкує `left=<с>` (parse_left) — синхронізуйте за ним
+    таймер UI. Фінальні стани — лише confirmed / reverted / aborted; pending / reverting / busy, обрив чи відсутність
+    токена (status_token/decision_token повертають "") — опитуйте далі. Поки операція не вирішена, нова зміна
+    отримає EDT_ABORT pending (захист від накладання бекапів).
 
 МЕХАНІЗМИ ВІДКАТУ (режим mode у виводі: cp | file):
  * cp (основний, NetworkManager ≥ 1.12 + busctl/gdbus): CheckpointCreate (rollback-таймер веде демон NM — переживає
@@ -57,7 +62,7 @@ TIMEOUT_MIN, TIMEOUT_MAX, TIMEOUT_DEFAULT = 15, 600, 60
 _ID_RE = re.compile(r"^[0-9a-f]{16}$")
 
 #: Види операцій для risk/affects_session
-OP_KINDS = frozenset({"wifi_radio_off", "wifi_connect", "disconnect", "ip_change", "priority", "forget",
+OP_KINDS = frozenset({"wifi_radio_off", "wifi_radio_on", "wifi_connect", "disconnect", "ip_change", "priority", "forget",
                       "autoconnect", "hotspot_start", "bluetooth"})
 
 
@@ -80,7 +85,7 @@ class Risk:
     reboot: bool
 
 
-_RISKY = {"wifi_radio_off", "wifi_connect", "disconnect", "ip_change", "priority", "forget", "hotspot_start"}
+_RISKY = {"wifi_radio_off", "wifi_radio_on", "wifi_connect", "disconnect", "ip_change", "priority", "forget", "hotspot_start"}
 
 
 def risk(op: Op, caps: Capabilities) -> Risk:
@@ -105,7 +110,8 @@ def _session_risk(op: Op, caps: Capabilities) -> bool:
     if op.kind == "bluetooth":
         return sess.startswith("bnep")
     if op.kind == "autoconnect":
-        return False
+        # увімкнене автопідключення може одразу підняти профіль і змінити маршрут за замовчуванням
+        return op.enable and caps.session_routed
     if not sess or caps.session_virtual:
         return True
     if caps.backend != "nm" and caps.session_is_wifi:
@@ -114,6 +120,9 @@ def _session_risk(op: Op, caps: Capabilities) -> bool:
     default_devs = {r.dev for r in caps.default_routes}
     wifi_default = any(d in default_devs for d in caps.wifi_devices)
     active = set(caps.active_conns.values())
+    if op.kind == "wifi_radio_on":
+        # Wi-Fi після ввімкнення сам підключається й може перехопити маршрут сесії, що йде через шлюз
+        return routed
     if op.kind == "wifi_radio_off":
         return caps.session_is_wifi or (routed and wifi_default)
     if op.kind in ("wifi_connect", "hotspot_start"):
@@ -223,6 +232,40 @@ fi
 """
 
 
+#: Перед бекапом: інша операція (вкладка/екземпляр програми) ще чекає рішення — її сторож чи скрипт живі, а
+#: `decided` немає. Інакше файловий бекап зберіг би вже зламану конфігурацію і відкат повернув би саме її.
+_OVERLAP_GUARD = r"""for o in /run/edt-net-* /tmp/edt-net-*; do
+  [ -d "$o" ] || continue
+  [ "$o" = "$D" ] && continue
+  [ -d "$o/decided" ] && continue
+  for pf in "$o/wd_pid" "$o/pid"; do
+    p=$(cat "$pf" 2>/dev/null)
+    case $p in ''|*[!0-9]*) continue ;; esac
+    if kill -0 "$p" 2>/dev/null; then abort pending; fi
+  done
+done
+"""
+
+#: Стан уже ухваленого рішення (друкується, якщо mkdir decided не вдався)
+_DECIDED_STATE = ('  if [ -e "$D/reverted" ]; then echo EDT_REVERTED\n'
+                  '  elif [ "$(cat "$D/decided/by" 2>/dev/null)" = confirm ]; then echo EDT_CONFIRMED\n'
+                  '  else echo EDT_BUSY; fi\n')
+
+
+def _detached_revert() -> str:
+    """Запуск revert.sh поза SSH-каналом (обрив сесії не зупинить відкат посередині); вивід — у $D/log."""
+    cmd = 'sh "$D/revert.sh" have'
+    return ('started=0\n'
+            'if [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then\n'
+            f'  systemd-run --quiet --collect --unit "edt-net-$ID-rv" {cmd} >/dev/null 2>&1 && started=1\nfi\n'
+            'if [ "$started" = 0 ]; then\n'
+            '  if command -v setsid >/dev/null 2>&1; then\n'
+            f'    setsid {cmd} >> "$D/log" 2>&1 < /dev/null &\n'
+            '  else\n'
+            f"    ( trap '' HUP PIPE; exec {cmd} ) < /dev/null >> \"$D/log\" 2>&1 &\n"
+            '  fi\nfi\n')
+
+
 def _wpa_restore(ifname: str) -> str:
     w = f"wpa_cli -i {ifname}"
     return ('if [ -f "$D/wpa.path" ] && [ -s "$D/wpa.conf" ]; then cp -a "$D/wpa.conf" "$(cat "$D/wpa.path")"; fi\n'
@@ -231,7 +274,7 @@ def _wpa_restore(ifname: str) -> str:
 
 def _revert_body(backend: str, ifname: str | None) -> str:
     restore = _NM_RESTORE if backend == "nm" else _wpa_restore(ifname or "")
-    return ("export LC_ALL=C\n" + (_CP_LIB if backend == "nm" else "")
+    return ("export LC_ALL=C\ntrap '' HUP PIPE\n" + (_CP_LIB if backend == "nm" else "")
             + 'if [ "$1" != have ]; then mkdir "$D/decided" 2>/dev/null || { echo EDT_BUSY; exit 0; }; fi\n'
             'echo revert > "$D/decided/by"\nMODE=$(cat "$D/mode" 2>/dev/null)\n'
             + restore
@@ -239,16 +282,16 @@ def _revert_body(backend: str, ifname: str | None) -> str:
 
 
 def _watchdog_body(timeout: int) -> str:
-    return ('export LC_ALL=C\ntouch "$D/wd_up"\nw=0\n'
+    return ('export LC_ALL=C\necho $$ > "$D/wd_pid"\ntouch "$D/wd_up"\nw=0\n'
             'while [ ! -e "$D/steps_done" ] && kill -0 "$(cat "$D/pid" 2>/dev/null)" 2>/dev/null && [ "$w" -lt 300 ]; do\n'
             '  sleep 1; w=$((w+1))\ndone\n'
             f'T={timeout}\n'
-            'i=0\nwhile [ "$i" -lt "$T" ] && [ ! -d "$D/decided" ]; do sleep 1; i=$((i+1)); done\n'
+            'i=0\nwhile [ "$i" -lt "$T" ] && [ ! -d "$D/decided" ]; do echo "$i" > "$D/wd_i"; sleep 1; i=$((i+1)); done\n'
             '[ -d "$D/decided" ] && exit 0\nsh "$D/revert.sh"\n')
 
 
 def _find_dir(op_id: str) -> str:
-    return f'D=/tmp/edt-net-{op_id}\n[ -d /run/edt-net-{op_id} ] && D=/run/edt-net-{op_id}\n'
+    return f'ID={op_id}\nD=/tmp/edt-net-{op_id}\n[ -d /run/edt-net-{op_id} ] && D=/run/edt-net-{op_id}\n'
 
 
 def _check_id(op_id: str) -> str:
@@ -317,12 +360,14 @@ def build_guarded(steps: Sequence[str | Cmd], backend: str = "nm", timeout: int 
            "find /tmp /run -maxdepth 1 -name 'edt-net-*' -mmin +1440 -exec rm -rf {} \\; 2>/dev/null\n",
            f'ID={oid}\nD=/tmp/edt-net-$ID\nif [ -d /run ] && [ -w /run ]; then D=/run/edt-net-$ID; fi\n',
            'mkdir -m 700 "$D" || { echo "EDT_ABORT dir"; exit 1; }\n',
-           'echo "EDT_ID=$ID"\necho $$ > "$D/pid"\necho file > "$D/mode"\n']
+           'echo "EDT_ID=$ID"\necho $$ > "$D/pid"\necho file > "$D/mode"\n',
+           f'echo {timeout} > "$D/T"\n']
     if backend == "nm":
         out.append(_CP_LIB)
     out.append('abort() {\n  mkdir "$D/decided" 2>/dev/null && echo abort > "$D/decided/by"\n'
                '  if [ -e "$D/cp" ]; then cpcall CheckpointDestroy "$(cat "$D/cp")" >/dev/null 2>&1; fi\n'
                '  rm -rf "$D/conns" "$D/netplan" "$D/wpa.conf" "$D/active"\n  echo "EDT_ABORT $1"\n  exit 3\n}\n')
+    out.append(_OVERLAP_GUARD)
     if backend == "nm":
         out.append(_NM_BACKUP)
     else:
@@ -363,10 +408,10 @@ def build_guarded(steps: Sequence[str | Cmd], backend: str = "nm", timeout: int 
                    'nmcli() { command nmcli -w 45 "$@"; }\n')
     out.append('echo "EDT_MODE=$(cat "$D/mode")"\nfails=0\n')
     out.extend(step_txt)
-    out.append('touch "$D/steps_done"\n')
     if backend == "nm":
         out.append(f'if [ "$(cat "$D/mode")" = cp ]; then\n'
                    f'  cpcall CheckpointAdjustRollbackTimeout "$(cat "$D/cp")" {timeout + 30} >/dev/null 2>&1 || echo "EDT_WARN adjust"\nfi\n')
+    out.append('touch "$D/steps_done"\n')        # після adjust: відлік сторожа (і left= у build_status) — звідси
     out.append(f'if [ "$fails" -ge {n_steps} ]; then sh "$D/revert.sh"; echo "EDT_ABORT allfailed"; exit 4; fi\n')
     script = "".join(out)
     stdin = stdin_payload(nonce, all_secrets) if all_secrets else None
@@ -374,29 +419,36 @@ def build_guarded(steps: Sequence[str | Cmd], backend: str = "nm", timeout: int 
 
 
 def build_confirm(op_id: str) -> str:
-    """Підтвердити зміни (скасовує відкат; sudo). Друкує EDT_CONFIRMED | EDT_REVERTED | EDT_BUSY | EDT_UNKNOWN.
-    У режимі cp — CheckpointDestroy; якщо він не вдався (NM уже відкотив) → файловий відкат радіо та EDT_REVERTED."""
+    """Підтвердити зміни (скасовує відкат; sudo). Друкує EDT_CONFIRMED | EDT_REVERTED | EDT_REVERTING | EDT_BUSY |
+    EDT_UNKNOWN. У режимі cp — CheckpointDestroy; якщо він не вдався (NM уже відкотив) → відокремлений файловий
+    відкат радіо та EDT_REVERTING (результат — через build_status)."""
     return sh_c(
-        _find_dir(_check_id(op_id)) + '[ -d "$D" ] || { echo EDT_UNKNOWN; exit 0; }\n' + _CP_LIB
+        _find_dir(_check_id(op_id)) + '[ -d "$D" ] || { echo EDT_UNKNOWN; exit 0; }\n' + "trap '' HUP PIPE\n" + _CP_LIB
         + 'if mkdir "$D/decided" 2>/dev/null; then\n'
         '  echo confirm > "$D/decided/by"\n'
         '  if [ "$(cat "$D/mode" 2>/dev/null)" = cp ]; then\n'
-        '    if ! cpcall CheckpointDestroy "$(cat "$D/cp")" >/dev/null 2>&1; then sh "$D/revert.sh" have; exit 0; fi\n'
+        '    if ! cpcall CheckpointDestroy "$(cat "$D/cp")" >/dev/null 2>&1; then\n'
+        '      echo revert > "$D/decided/by"\n' + _detached_revert() + '      echo EDT_REVERTING\n      exit 0\n    fi\n'
         '  fi\n'
         '  touch "$D/confirmed"\n  rm -rf "$D/conns" "$D/netplan" "$D/wpa.conf" "$D/active"\n  echo EDT_CONFIRMED\n'
-        'else\n'
-        '  if [ -e "$D/reverted" ]; then echo EDT_REVERTED\n'
-        '  elif [ "$(cat "$D/decided/by" 2>/dev/null)" = confirm ]; then echo EDT_CONFIRMED\n'
-        '  else echo EDT_BUSY; fi\nfi\n')
+        'else\n' + _DECIDED_STATE + 'fi\n')
 
 
 def build_revert_now(op_id: str) -> str:
-    """Відкотити негайно (sudo). Друкує EDT_REVERTED | EDT_BUSY (рішення вже ухвалене) | EDT_UNKNOWN."""
-    return sh_c(_find_dir(_check_id(op_id)) + '[ -d "$D" ] || { echo EDT_UNKNOWN; exit 0; }\nsh "$D/revert.sh"\n')
+    """Відкотити негайно (sudo): рішення фіксується атомарно, а сам відкат іде відокремлено від SSH-каналу.
+    Друкує EDT_REVERTING (відкат запущено — результат через build_status) | EDT_REVERTED | EDT_CONFIRMED |
+    EDT_BUSY (рішення вже ухвалене) | EDT_UNKNOWN."""
+    return sh_c(
+        _find_dir(_check_id(op_id)) + '[ -d "$D" ] || { echo EDT_UNKNOWN; exit 0; }\n' + "trap '' HUP PIPE\n"
+        + 'if mkdir "$D/decided" 2>/dev/null; then\n'
+        '  echo revert > "$D/decided/by"\n' + _detached_revert() + '  echo EDT_REVERTING\n'
+        'else\n' + _DECIDED_STATE + 'fi\n')
 
 
 def build_status(op_id: str) -> str:
-    """Статус операції (sudo): pending | confirmed | reverting | reverted | aborted | unknown."""
+    """Статус операції (sudo): pending | confirmed | reverting | reverted | aborted | unknown.
+    Для pending додатково `left=<с>` — скільки лишилось до відкату за лічильником сторожа на платі
+    (`left=wait` — кроки ще виконуються, відлік не почався)."""
     return sh_c(
         _find_dir(_check_id(op_id)) + '[ -d "$D" ] || { echo unknown; exit 0; }\n'
         'if [ -d "$D/decided" ]; then\n'
@@ -404,27 +456,54 @@ def build_status(op_id: str) -> str:
         '    confirm) echo confirmed ;;\n'
         '    revert) if [ -e "$D/reverted" ]; then echo reverted; else echo reverting; fi ;;\n'
         '    abort) echo aborted ;;\n    *) echo pending ;;\n  esac\n'
-        'else echo pending; fi\n')
+        'else\n'
+        '  echo pending\n'
+        '  if [ -e "$D/steps_done" ] && [ -s "$D/T" ]; then\n'
+        '    i=$(cat "$D/wd_i" 2>/dev/null); case $i in \'\'|*[!0-9]*) i=0 ;; esac\n'
+        '    t=$(cat "$D/T" 2>/dev/null); case $t in \'\'|*[!0-9]*) t=0 ;; esac\n'
+        '    echo "left=$((t - i))"\n'
+        '  else echo left=wait; fi\n'
+        'fi\n')
 
 
 _STATUSES = ("pending", "confirmed", "reverting", "reverted", "aborted", "unknown")
 
 
-def parse_status(out: str) -> str:
-    """→ pending | confirmed | reverting | reverted | aborted | unknown."""
+def status_token(out: str) -> str:
+    """Статус із виводу build_status або "" — якщо токена немає (обрив, помилка sudo/shell)."""
     for line in reversed(strip_ansi(out).strip().splitlines()):
         if line.strip() in _STATUSES:
             return line.strip()
-    return "unknown"
+    return ""
+
+
+def parse_status(out: str) -> str:
+    """→ pending | confirmed | reverting | reverted | aborted | unknown."""
+    return status_token(out) or "unknown"
+
+
+def parse_left(out: str) -> int | None:
+    """`left=N` із build_status → секунд до відкату (≥ 0); None — відлік ще не почався або значення немає."""
+    m = re.search(r"(?m)^left=(-?\d+)\s*$", strip_ansi(out))
+    return max(0, int(m.group(1))) if m else None
+
+
+_DECISIONS = (("EDT_CONFIRMED", "confirmed"), ("EDT_REVERTING", "reverting"), ("EDT_REVERTED", "reverted"),
+              ("EDT_BUSY", "busy"), ("EDT_UNKNOWN", "unknown"))
+
+
+def decision_token(out: str) -> str:
+    """Підсумок build_confirm/build_revert_now або "" — якщо токена немає (обрив, помилка sudo/shell)."""
+    t = strip_ansi(out)
+    for tok, res in _DECISIONS:
+        if tok in t:
+            return res
+    return ""
 
 
 def parse_decision(out: str) -> str:
-    """Підсумок build_confirm/build_revert_now → 'confirmed' | 'reverted' | 'busy' | 'unknown'."""
-    t = strip_ansi(out)
-    for tok, res in (("EDT_CONFIRMED", "confirmed"), ("EDT_REVERTED", "reverted"), ("EDT_BUSY", "busy")):
-        if tok in t:
-            return res
-    return "unknown"
+    """Підсумок build_confirm/build_revert_now → 'confirmed' | 'reverting' | 'reverted' | 'busy' | 'unknown'."""
+    return decision_token(out) or "unknown"
 
 
 @dataclass

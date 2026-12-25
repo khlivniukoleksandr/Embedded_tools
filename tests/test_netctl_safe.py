@@ -1,4 +1,5 @@
 """netctl.safe: класифікація ризику та генерація скриптів відкату (без виконання мережевих команд)."""
+import os
 import re
 import shlex
 import shutil
@@ -207,7 +208,7 @@ def test_decision_protocol_is_atomic(tmp_path):
         assert safe.parse_decision(_sh(safe.build_confirm(oid))) == "confirmed"      # ідемпотентно
         assert safe.parse_status(_sh(safe.build_status(oid))) == "confirmed"
         out = _sh(safe.build_revert_now(oid))
-        assert "EDT_BUSY" in out and not os.path.exists(f"{d}/reverted")            # рішення вже ухвалене
+        assert safe.parse_decision(out) == "confirmed" and not os.path.exists(f"{d}/reverted")   # рішення вже є
     finally:
         subprocess.run(["rm", "-rf", d], check=False)
     assert safe.parse_status(_sh(safe.build_status(oid))) == "unknown"
@@ -261,3 +262,97 @@ def test_cp_ordering_and_pending_check():
     _syntax_ok(s)
     _syntax_ok(rv)
     assert "очікує" in safe.abort_message("pending")
+
+
+def test_new_risk_kinds():
+    routed = caps(session_routed=True)
+    assert safe.affects_session(safe.Op("wifi_radio_on"), routed)
+    assert not safe.affects_session(safe.Op("wifi_radio_on"), caps())
+    assert safe.affects_session(safe.Op("autoconnect", uuid=U2, enable=True), routed)
+    assert not safe.affects_session(safe.Op("autoconnect", uuid=U2, enable=False), routed)
+    assert not safe.affects_session(safe.Op("autoconnect", uuid=U2, enable=True), caps())
+
+
+def test_tokens_left_and_ordering():
+    assert safe.status_token("") == "" and safe.status_token("garbage") == "" and safe.status_token("unknown\n") == "unknown"
+    assert safe.parse_left("pending\nleft=42\n") == 42 and safe.parse_left("pending\nleft=-3\n") == 0
+    assert safe.parse_left("pending\nleft=wait\n") is None and safe.parse_left("pending\n") is None
+    assert safe.decision_token("") == "" and safe.decision_token("EDT_UNKNOWN") == "unknown"
+    assert safe.parse_decision("EDT_REVERTING") == "reverting" and safe.decision_token("EDT_REVERTED") == "reverted"
+    s = safe.build_guarded(["true"], "nm", 45, op_id=OID).script
+    assert s.index("CheckpointAdjustRollbackTimeout \"$(cat") < s.rindex('touch "$D/steps_done"')
+    assert 'echo 45 > "$D/T"' in s and s.index("edt-net-*; do") < s.index("cp -a")
+    wd = _embedded(s, "watchdog.sh")
+    assert 'echo $$ > "$D/wd_pid"' in wd and 'echo "$i" > "$D/wd_i"' in wd
+    rn = shlex.split(safe.build_revert_now(OID))[2]
+    assert "EDT_REVERTING" in rn and "setsid sh" in rn and "trap '' HUP PIPE" in rn and "edt-net-$ID-rv" in rn
+    c = shlex.split(safe.build_confirm(OID))[2]
+    assert 'echo revert > "$D/decided/by"' in c and "EDT_REVERTING" in c and "trap '' HUP PIPE" in c
+    for script in (rn, c, shlex.split(safe.build_status(OID))[2], s):
+        _syntax_ok(script)
+        if shutil.which("busybox"):
+            r = subprocess.run(["busybox", "sh", "-n", "-c", script], capture_output=True, text=True, check=False)
+            assert r.returncode == 0, r.stderr
+
+
+def _run_in(cmd, bindir):
+    """Як _sh, але з підставним PATH (заглушка systemd-run, щоб не запускати справжній)."""
+    import os
+    env = dict(os.environ, PATH=f"{bindir}:/usr/bin:/bin")
+    return subprocess.run(["sh", "-c", shlex.split(cmd)[2]], check=False, capture_output=True, text=True,
+                          env=env).stdout
+
+
+@pytest.mark.skipif(not shutil.which("sh") or not shutil.which("setsid"), reason="немає sh/setsid")
+def test_status_left_and_detached_revert(tmp_path):
+    """left= рахується з лічильника сторожа; revert_now фіксує рішення і запускає revert.sh відокремлено."""
+    import os
+    import time
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "systemd-run").write_text("#!/bin/sh\nexit 1\n")
+    (bindir / "systemd-run").chmod(0o755)
+    oid = os.urandom(8).hex()
+    d = f"/tmp/edt-net-{oid}"
+    os.makedirs(d, mode=0o700)
+    try:
+        with open(f"{d}/T", "w") as f:
+            f.write("60\n")
+        out = _run_in(safe.build_status(oid), bindir)
+        assert safe.parse_status(out) == "pending" and "left=wait" in out and safe.parse_left(out) is None
+        open(f"{d}/steps_done", "w").close()
+        with open(f"{d}/wd_i", "w") as f:
+            f.write("15\n")
+        assert safe.parse_left(_run_in(safe.build_status(oid), bindir)) == 45
+        with open(f"{d}/revert.sh", "w") as f:
+            f.write(f"D={d}\nsleep 0.2\ntouch \"$D/reverted\"\necho EDT_REVERTED\n")
+        assert safe.parse_decision(_run_in(safe.build_revert_now(oid), bindir)) == "reverting"
+        assert safe.parse_status(_run_in(safe.build_status(oid), bindir)) in ("reverting", "reverted")
+        for _ in range(50):
+            if os.path.exists(f"{d}/reverted"):
+                break
+            time.sleep(0.1)
+        assert safe.parse_status(_run_in(safe.build_status(oid), bindir)) == "reverted"
+        assert safe.parse_decision(_run_in(safe.build_revert_now(oid), bindir)) == "reverted"
+    finally:
+        subprocess.run(["rm", "-rf", d], check=False)
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="немає sh")
+def test_overlap_guard_aborts_when_other_op_alive(tmp_path):
+    """Фрагмент захисту від накладання: жива нерішена операція → abort pending; вирішена чи мертва — ні."""
+    other = tmp_path / "edt-net-other"
+    other.mkdir()
+    guard = safe._OVERLAP_GUARD.replace("/run/edt-net-* /tmp/edt-net-*", f"{tmp_path}/edt-net-*")
+    script = 'D=/nonexistent\nabort() { echo "EDT_ABORT $1"; exit 3; }\n' + guard + "echo GO\n"
+
+    def run():
+        return subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False).stdout
+
+    (other / "wd_pid").write_text(f"{os.getpid()}\n")      # живий процес
+    assert "EDT_ABORT pending" in run()
+    (other / "decided").mkdir()
+    assert run().strip() == "GO"
+    (other / "decided").rmdir()
+    (other / "wd_pid").write_text("999999999\n")           # мертвий
+    assert run().strip() == "GO"

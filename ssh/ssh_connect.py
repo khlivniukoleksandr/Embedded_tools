@@ -16,6 +16,7 @@ def connect(target, jump=None, timeout=10):
     """target/jump: dict(host, port, username, auth_type, password, key_path). Повертає paramiko.SSHClient.
     Закриття клієнта закриває і з'єднання з jump-хостом."""
     jump_client = None
+    client = None
     sock = None
     try:
         if jump:
@@ -33,6 +34,11 @@ def connect(target, jump=None, timeout=10):
             kw["sock"] = sock
         client.connect(**kw)
     except Exception:
+        if client is not None:          # невдалий connect лишає відкритий транспорт/сокет
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001, S110 — помилка закриття не повинна підмінити виняток connect
+                pass
         if jump_client:
             try:
                 jump_client.close()

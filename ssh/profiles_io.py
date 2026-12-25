@@ -8,7 +8,7 @@ import shutil
 import threading
 import time
 
-from . import secrets_store
+from . import secrets_store, term_rules
 from core.app_paths import data_file
 from core.app_settings import settings
 
@@ -200,6 +200,8 @@ def upsert(name, profile, old_name=None):
                 p["jump"] = name
     profs[name] = _normalize(profile)
     save_profiles(profs)
+    if old_name and old_name != name:
+        term_rules.rename_profile_rules(old_name, name)   # правила підсвічування / тригерів профілю
 
 
 def update_fields(names, **fields):
@@ -218,6 +220,7 @@ def delete(names):
         if p.get("jump") in names:
             p["jump"] = ""
     save_profiles(profs)
+    term_rules.drop_profile_rules(names)
 
 
 def duplicate(name):

@@ -20,6 +20,7 @@ from PyQt6.QtGui import QAction
 from core.app_settings import settings
 from core.theme import is_dark, mix, tok
 from . import ansi_console as _ac
+from .term_rules_view import TermRules
 
 UBUNTU_BG = "#300a24"   # залишено для сумісності; реальні кольори беруться з налаштувань
 UBUNTU_FG = "#eeeeec"
@@ -184,11 +185,15 @@ class ScrollScreen(pyte.Screen):
         self.scrollback = deque(maxlen=self.MAX_SCROLLBACK)
         self.alt_active = False
         self._saved_main = None
+        # скільки рядків уже випало з початку прокрутки: номер рядка «назавжди» = dropped + абсолютний рядок
+        self.dropped = 0
 
     def index(self):
         top, bottom = self.margins or Margins(0, self.lines - 1)
         if self.cursor.y == bottom and top == 0 and not self.alt_active:
             row = self.buffer.get(0)
+            if len(self.scrollback) == self.scrollback.maxlen:
+                self.dropped += 1
             self.scrollback.append(dict(row) if row else {})
         super().index()
 
@@ -232,9 +237,18 @@ class TerminalView(QWidget):
     resized = pyqtSignal(int, int)  # cols, rows
     send_bytes = pyqtSignal(bytes)
     app_shortcut = pyqtSignal(str)
+    rule_notify = pyqtSignal(str, str, str)   # заголовок, текст, вид — сповіщення тригера
+    markers_changed = pyqtSignal()
 
-    def __init__(self, cols=100, rows=30, font_size=None, parent=None):
+    MAX_MARKERS = 500
+    MARK_FLASH_MS = 1200
+
+    def __init__(self, cols=100, rows=30, font_size=None, parent=None, live_rules=True):
         super().__init__(parent)
+        self.profile_name_cb = None        # () -> назва профілю: правила профілю й заголовок сповіщень
+        self.connected_cb = None           # () -> чи жива сесія: команди тригерів не йдуть у закрите з'єднання
+        self.markers = []                  # [{"g": dropped + рядок, "label": str, "ts": float}]
+        self._flash_g = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, True)
         self.setCursor(Qt.CursorShape.IBeamCursor)
@@ -252,6 +266,7 @@ class TerminalView(QWidget):
         self._timer.timeout.connect(self._flush)
         self._timer.start()
         self.setMinimumSize(int(self.cw * 20), self.ch * 5)
+        self.rules = TermRules(self, live=live_rules)
 
     # ------------------------------------------------------------- шрифт
     def _init_font(self):
@@ -278,7 +293,9 @@ class TerminalView(QWidget):
     # --------------------------------------------------------- дані/екран
     def feed(self, data: bytes):
         before = len(self.screen.scrollback)
+        alt_before = self.screen.alt_active
         self.stream.feed(data)
+        self.rules.on_output(data, alt_before or self.screen.alt_active)
         grown = len(self.screen.scrollback) - before
         if self._offset > 0 and grown > 0:
             self._offset = min(self._offset + grown, len(self.screen.scrollback))
@@ -293,15 +310,94 @@ class TerminalView(QWidget):
         self.screen.reset()
         self.screen.scrollback.clear()
         self.screen.alt_active = False
+        self.screen.dropped = 0
         self._offset = 0
         self._clear_sel()
+        self.rules.reset()
+        self.clear_markers()
         self._dirty = True
 
     def clear_scrollback(self):
+        self.screen.dropped += len(self.screen.scrollback)
         self.screen.scrollback.clear()
         self._offset = 0
         self._clear_sel()
+        self._prune_markers()
         self.update()
+
+    # ---------------------------------------------------------------- позначки
+    def marker_rows(self):
+        """[(абсолютний рядок, позначка)] для позначок, що ще є в прокрутці / на екрані (від старих до нових)."""
+        base = self.screen.dropped
+        total = self._abs_total()
+        return [(m["g"] - base, m) for m in self.markers if 0 <= m["g"] - base < total]
+
+    def add_marker(self, absrow, label=""):
+        absrow = max(0, min(self._abs_total() - 1, int(absrow)))
+        g = self.screen.dropped + absrow
+        if any(m["g"] == g for m in self.markers):
+            return
+        self.markers.append({"g": g, "label": str(label), "ts": time.time()})
+        self.markers.sort(key=lambda m: m["g"])
+        del self.markers[:-self.MAX_MARKERS]
+        self.markers_changed.emit()
+        self._dirty = True
+
+    def add_marker_for(self, line, lines_after, partial, label=""):
+        """Позначка для рядка, щойно знайденого тригером. Рядок оцінюємо від курсора (pyte уже отримав пакет),
+        а потім уточнюємо пошуком тексту вище — довгі рядки займають кілька рядків екрана."""
+        est = len(self.screen.scrollback) + self.screen.cursor.y - (0 if partial else 1 + lines_after)
+        snippet = line.strip()[:min(40, self.screen.columns)]
+        row = est
+        if snippet:
+            for r in range(est, max(-1, est - 80), -1):
+                if 0 <= r < self._abs_total() and snippet in self._row_text(r, 0, self.screen.columns):
+                    row = r
+                    break
+        self.add_marker(row, label)
+
+    def clear_markers(self):
+        if self.markers:
+            self.markers.clear()
+            self.markers_changed.emit()
+            self.update()
+
+    def _prune_markers(self):
+        n = len(self.markers)
+        self.markers = [m for m in self.markers if m["g"] >= self.screen.dropped]
+        if len(self.markers) != n:
+            self.markers_changed.emit()
+
+    def scroll_to_row(self, absrow):
+        """Прокрутити так, щоб рядок був у верхній третині екрана, і коротко підсвітити його."""
+        if self.screen.alt_active:
+            return
+        sb = len(self.screen.scrollback)
+        top = absrow - self.screen.lines // 3
+        self._offset = max(0, min(sb, sb - top))
+        self._flash_g = self.screen.dropped + absrow
+        QTimer.singleShot(self.MARK_FLASH_MS, self._end_flash)
+        self.update()
+
+    def _end_flash(self):
+        self._flash_g = None
+        self.update()
+
+    def goto_marker(self, step):
+        """step = -1 — попередня позначка (вище), +1 — наступна, відносно рядка в фокусі перегляду."""
+        rows = [r for r, _m in self.marker_rows()]
+        if not rows:
+            return
+        focus = len(self.screen.scrollback) - self._offset + self.screen.lines // 3
+        if self._flash_g is not None:
+            focus = self._flash_g - self.screen.dropped
+        if step < 0:
+            cand = [r for r in rows if r < focus]
+            target = cand[-1] if cand else rows[0]
+        else:
+            cand = [r for r in rows if r > focus]
+            target = cand[0] if cand else rows[-1]
+        self.scroll_to_row(target)
 
     def _flush(self):
         if self._dirty:
@@ -396,10 +492,16 @@ class TerminalView(QWidget):
         show_cursor = (self._offset == 0 and not cur.hidden)
         has_focus = self.hasFocus()
         bright_map = ("black", "red", "green", "brown", "blue", "magenta", "cyan", "white")
+        # підсвічування правил — не в повноекранних програмах (vim, htop малюють власні кольори)
+        self.rules.sync_profile()
+        use_hl = bool(self.rules.highlighter) and not scr.alt_active
+        marks = {r for r, _m in self.marker_rows()} if self.markers else ()
+        flash_row = self._flash_g - scr.dropped if self._flash_g is not None else None
 
         for vy in range(scr.lines):
             absrow = sb_len - self._offset + vy
             row = self._row(absrow)
+            hl = self.rules.row_overlay(row, scr.columns) if use_hl and row else None
             runs = []
             cur_key = None
             cur_cells = None
@@ -409,13 +511,22 @@ class TerminalView(QWidget):
                 bg = _color(c.bg, None)
                 if c.bold and c.fg in bright_map:
                     fg = _PALETTE.get("bright" + c.fg, fg)
+                bold = bool(c.bold)
                 if c.reverse:
                     fg, bg = (bg or bg_default), (fg or fg_default)
+                elif hl and x in hl:
+                    # накладка лише там, де віддалена сторона не задала свій колір
+                    hfg, hbg, hbold = hl[x]
+                    if hfg and c.fg == "default":
+                        fg = hfg
+                    if hbg and c.bg == "default":
+                        bg = hbg
+                    bold = bold or hbold
                 if sel and (absrow, x) >= sel[0] and (absrow, x) <= sel[1]:
                     fg, bg = on_accent, accent
                 elif show_cursor and has_focus and x == cur.x and vy == cur.y:
                     fg, bg = bg_default, fg_default
-                key = (fg, bg, bool(c.bold), bool(c.underscore))
+                key = (fg, bg, bold, bool(c.underscore))
                 if key != cur_key:
                     cur_key = key
                     cur_cells = []
@@ -436,6 +547,15 @@ class TerminalView(QWidget):
                 if under:
                     p.drawLine(QPointF(x0 * self.cw, y0 + self.ch - 1),
                                QPointF((x0 + len(cells)) * self.cw, y0 + self.ch - 1))
+            if absrow == flash_row:
+                fl = QColor(accent)
+                fl.setAlpha(60)
+                p.fillRect(QRectF(0, y0, self.width(), self.ch), fl)
+            if absrow in marks:                # позначка: ледь помітне тло рядка й смужка акценту зліва
+                band = QColor(accent)
+                band.setAlpha(28)
+                p.fillRect(QRectF(0, y0, self.width(), self.ch), band)
+                p.fillRect(QRectF(0, y0, 2, self.ch), QColor(accent))
 
         if show_cursor and not has_focus:
             p.setPen(QColor(fg_default))
@@ -447,6 +567,10 @@ class TerminalView(QWidget):
             bar_h = max(20, int(h * scr.lines / total))
             top = int((h - bar_h) * (1 - self._offset / max(1, len(scr.scrollback))))
             p.fillRect(self.width() - 6, top, 4, bar_h, QColor(128, 128, 128, 160))
+        if self.markers and sb_len:                # позначки на смузі прокрутки (як у редакторах коду)
+            total = self._abs_total()
+            for r, _m in self.marker_rows():
+                p.fillRect(QRectF(self.width() - 7, r * self.height() / total, 6, 2), QColor(accent))
         p.end()
 
     def focusInEvent(self, e):
@@ -527,6 +651,7 @@ class TerminalView(QWidget):
         m.addSeparator()
         m.addAction(a_clear_screen)
         m.addAction(a_clr)
+        self.rules.extend_menu(m, self._cell_at(e.pos())[0])
         m.exec(e.globalPos())
 
     # ------------------------------------------------------------- клавіатура
@@ -599,6 +724,9 @@ class TerminalView(QWidget):
         if (cmd and key == K.Key_V) or (not IS_MAC and ctrl and shift and key == K.Key_V) or (shift and key == K.Key_Insert):
             self._to_bottom()
             self.paste_clipboard()
+            return
+        if ctrl and shift and key in (K.Key_PageUp, K.Key_PageDown) and not self.screen.alt_active:
+            self.goto_marker(-1 if key == K.Key_PageUp else 1)
             return
         if shift and key in (K.Key_PageUp, K.Key_PageDown) and not self.screen.alt_active:
             page = max(1, self.screen.lines - 1)
